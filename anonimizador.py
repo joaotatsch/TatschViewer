@@ -2,6 +2,7 @@
 Módulo para anonimização de arquivos DICOM.
 """
 import os
+from typing import Any, Callable, List, Optional
 from PyQt6.QtCore import QObject
 import pydicom
 
@@ -10,10 +11,10 @@ class AnonimizadorDicom(QObject):
     Tornará os arquivos DICOM anônimos utilizando o pydicom, removendo
     metadados confidenciais com preservação absoluta de UIDs e estrutura.
     """
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
 
-    def anonimizar_arquivo(self, caminho_origem: str, diretorio_destino: str) -> str:
+    def anonimizar_arquivo(self, caminho_origem: str, diretorio_destino: str) -> Optional[str]:
         try:
             import pydicom
             import traceback
@@ -113,7 +114,13 @@ class AnonimizadorDicom(QObject):
             print(f"[DROP] Erro fatal ao anonimizar arquivo {caminho_origem}: {e}\nTraceback:\n{traceback.format_exc()}")
             return None
 
-    def anonimizar_serie(self, caminhos_origem: list, diretorio_destino: str, progress_callback=None, check_cancel=None) -> bool:
+    def anonimizar_serie(
+        self,
+        caminhos_origem: List[str],
+        diretorio_destino: str,
+        progress_callback: Optional[Callable[[int, int], Any]] = None,
+        check_cancel: Optional[Callable[[], bool]] = None
+    ) -> bool:
         """
         Lê e anonimiza uma série completa de arquivos DICOM, salvando-os no diretório de destino.
         Permite enviar o progresso atual através do progress_callback opcional e checar cancelamento.
@@ -131,7 +138,7 @@ class AnonimizadorDicom(QObject):
                 
         sucessos = 0
         total = len(caminhos_origem)
-        arquivos_salvos = []
+        arquivos_salvos: List[str] = []
         
         print(f"[ANONIMIZADOR] Iniciando anonimização de {total} fatias para {diretorio_destino}...")
         for idx, caminho in enumerate(caminhos_origem):

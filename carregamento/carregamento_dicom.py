@@ -2,6 +2,7 @@ import logging
 import vtk, numpy as np, SimpleITK as sitk
 import concurrent.futures, os, json, hashlib
 import sys
+from typing import Any, Dict, List, Optional, Tuple
 from core.utils_profiling import profiler_time
 
 class MriSequenceClassifier:
@@ -31,7 +32,7 @@ class CarregadorDicom:
 
     @staticmethod
     @profiler_time
-    def _caminho_cache_raw(arquivos_limpos, series_id=""):
+    def _caminho_cache_raw(arquivos_limpos: List[str], series_id: str = "") -> str:
         """Deriva um caminho de cache determinístico baseado no hash do diretório, series_id e características dos arquivos."""
         pasta = os.path.dirname(arquivos_limpos[0])
         identificador = f"{series_id}_{pasta}_{len(arquivos_limpos)}_{os.path.basename(arquivos_limpos[0])}_{os.path.basename(arquivos_limpos[-1])}"
@@ -43,14 +44,14 @@ class CarregadorDicom:
         return os.path.join(dir_cache, serie_hash)   # prefixo sem extensão
 
     @profiler_time
-    def salvar_cache_raw(self, np_array, spacing, origin_vtk, direction, propriedades, prefixo):
+    def salvar_cache_raw(self, np_array: Any, spacing: Any, origin_vtk: Any, direction: Any, propriedades: Dict[str, Any], prefixo: str) -> None:
         """Persiste o volume em (prefixo.raw, prefixo.json) de forma assíncrona e atômica.
         
         Escrita atômica: grava em .tmp e usa os.replace() garantido pelo NTFS.
         Isso impede que indexadores (Defender, indexador Windows) leiam um .raw incompleto.
         """
         import threading, time
-        def _gravar():
+        def _gravar() -> None:
             t0 = time.perf_counter()
             caminho_raw  = prefixo + ".raw"
             caminho_json = prefixo + ".json"
@@ -87,7 +88,7 @@ class CarregadorDicom:
                     except: pass
         threading.Thread(target=_gravar, daemon=True).start()
 
-    def carregar_cache_raw(self, prefixo):
+    def carregar_cache_raw(self, prefixo: str) -> Optional[Tuple[Any, Any, Dict[str, Any]]]:
         """Carrega (prefixo.raw + prefixo.json) via numpy.fromfile com verificações de segurança.
         
         Retorna (vtk_image, np_array, meta) ou None se o cache não existir/estiver inválido.
@@ -178,7 +179,7 @@ class CarregadorDicom:
             return None
 
     @profiler_time
-    def carregar_serie(self, diretorio_ou_arquivos, series_id="", ignorar_cache=False):
+    def carregar_serie(self, diretorio_ou_arquivos: List[str], series_id: str = "", ignorar_cache: bool = False) -> Tuple[Any, Any, Any, Dict[str, Any]]:
         import time
         if not isinstance(diretorio_ou_arquivos, list):
             raise ValueError("Erro de otimização: Passe a lista de arquivos limpos.")
@@ -203,7 +204,7 @@ class CarregadorDicom:
                 import io
                 import concurrent.futures
 
-                def _ler_tags_dedup(arquivo):
+                def _ler_tags_dedup(arquivo: str) -> Tuple[int, float, int, bool, str]:
                     try:
                         try:
                             with open(arquivo, 'rb') as f:
@@ -321,7 +322,7 @@ class CarregadorDicom:
                          direction[2], direction[3], 0.0,
                          0.0,          0.0,          1.0)
 
-        def _ler_fatia(caminho):
+        def _ler_fatia(caminho: str) -> Any:
             r = sitk.ImageFileReader()
             r.SetFileName(caminho)
             array = sitk.GetArrayFromImage(r.Execute())
@@ -460,7 +461,7 @@ class CarregadorDicom:
         except Exception as e:
             logging.getLogger(__name__).warning(f"Erro ao definir metadados geometricos SimpleITK: {e}")
 
-        propriedades = {"Nome": "Desconhecido", "Inst": "", "Data": "", "Hora": "", "SeriesInstanceUID": ""}
+        propriedades: Dict[str, Any] = {"Nome": "Desconhecido", "Inst": "", "Data": "", "Hora": "", "SeriesInstanceUID": ""}
         try:
             r_meta = sitk.ImageFileReader()
             r_meta.SetFileName(arquivos_limpos[0])
@@ -520,7 +521,7 @@ class CarregadorDicom:
         return vtk_image, sitk_image, np_array, propriedades
 
 
-def is_scout_ou_localizer_ou_secundario(caminho_arquivo):
+def is_scout_ou_localizer_ou_secundario(caminho_arquivo: str) -> bool:
     import SimpleITK as sitk
     try:
         reader = sitk.ImageFileReader()
@@ -536,7 +537,7 @@ def is_scout_ou_localizer_ou_secundario(caminho_arquivo):
         return True
 
 
-def verificar_integridade_fase(vtk_image, nome_fase_esperada, uid_solicitado=None):
+def verificar_integridade_fase(vtk_image: Any, nome_fase_esperada: str, uid_solicitado: Optional[str] = None) -> Optional[str]:
     """
     Extrai uma amostra tridimensional (11x11x11 voxels) do centro do volume usando numpy_support,
     calcula a densidade média (HU) e valida se as regras clínicas estão satisfeitas.

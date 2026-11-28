@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Script de Compilação Automatizada do TatschViewer 1.5 (Release Candidate).
+Script de Compilação Automatizada do TatschViewer 1.7 (Release Candidate).
 Empacota a aplicação com todas as dependências ocultas de C++ (VTK, SimpleITK)
-e os recursos visuais (icones) em um diretório executável standalone.
+e os recursos visuais (icones, arte) em um diretório executável standalone.
 """
 import os
 import sys
@@ -37,7 +37,7 @@ def compilar_aplicativo():
         sys.exit(1)
         
     print("\n" + "="*70)
-    print("[COMPILAÇÃO] Iniciando empacotamento do TatschViewer 1.5 para Grau Médico...")
+    print("[COMPILAÇÃO] Iniciando empacotamento do TatschViewer 1.7 para Grau Médico...")
     print("="*70)
     
     # Definição do separador de arquivos correto para --add-data (; no Windows, : no Unix)
@@ -78,10 +78,28 @@ def compilar_aplicativo():
         "exibicao.layout_4_up",
         "exibicao.multiplas_telas",
         "navegacao",
+        "navegacao.ferramentas",
+        "navegacao.ferramentas.ferramenta_bisturi",
+        "navegacao.ferramentas.ferramenta_cropbox",
+        "navegacao.ferramentas.ferramenta_crosshair",
+        "navegacao.ferramentas.ferramenta_elipse",
+        "navegacao.ferramentas.ferramenta_normal",
+        "navegacao.ferramentas.ferramenta_regua",
+        "navegacao.ferramentas.ferramenta_reslice",
+        "navegacao.ferramentas.ferramenta_semente",
         "manipulacao_da_imagem",
         "medidas",
         "ajuda",
-        "anonimizador"
+        "anonimizador",
+        "core",
+        "core.thread_manager",
+        "core.utils_profiling",
+        "controladores",
+        "controladores.gerenciador_eventos_arquivos",
+        "controladores.gerenciador_eventos_teclado",
+        "controladores.gerenciador_ferramentas",
+        "controladores.gerenciador_layouts",
+        "controladores.gerenciador_processamento"
     ]
     
     # Montagem do comando base
@@ -95,6 +113,7 @@ def compilar_aplicativo():
         "--windowed",  # Desativa o console de terminal em segundo plano (GUI pura)
         "--icon=icones/logo_tatsch.ico",  # Ícone do executável para Windows Explorer
         f"--add-data=icones{separador}icones",  # Copia os arquivos de ícones clínicos
+        f"--add-data=arte{separador}arte",  # Copia arte visual extra (cursores, etc)
         "--clean"  # Limpa o cache do PyInstaller para evitar conflitos de cache
     ]
     
@@ -112,7 +131,7 @@ def compilar_aplicativo():
         subprocess.run(comando, check=True)
         
         print("\n" + "="*70)
-        print("[SUCESSO] O TatschViewer 1.5 foi compilado com êxito!")
+        print("[SUCESSO] O TatschViewer 1.7 foi compilado com êxito!")
         print("A pasta standalone (otimizada para inicialização rápida) está localizada em:")
         print(f" -> {os.path.abspath('dist/TatschViewer')}")
         print("="*70 + "\n")

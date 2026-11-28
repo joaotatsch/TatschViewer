@@ -1,6 +1,7 @@
 """
 Módulo de coordenação de navegação bidimensional (MPR).
 """
+from typing import Any, Dict, List, Optional, Tuple
 from PyQt6.QtCore import QObject
 import vtk
 import math
@@ -17,7 +18,7 @@ _EIXOS_RAS = [
     (0, 0, -1, "I"),  # -Z = Inferior
 ]
 
-def _letra_anatomica(vetor):
+def _letra_anatomica(vetor: Tuple[float, float, float]) -> str:
     """
     Retorna a letra RAS da direção anatômica predominante do vetor dado.
     Usa o maior produto escalar para encontrar o eixo mais alinhado.
@@ -42,26 +43,30 @@ class Navegador2D(QObject):
     Coordenará como o usuário navegará e interagirá com a visualização 2D (Multiplanar Reconstruction),
     gerenciando troca de fatias (scrolling), pan, zoom e seleção de plano.
     """
-    def __init__(self):
+    indicadores: Dict[str, Any]
+    meta_actors: Dict[str, Any]
+    bussola_actors: Dict[str, Dict[str, Any]]
+    _observadores: List[Tuple[Any, int]]
+    def __init__(self) -> None:
         super().__init__()
         # Guarda referências dos mappers, planos e atores para interações futuras
-        self.mappers = {}
-        self.planos = {}
-        self.atores = {}
-        self.volume_ativo = None
-        self.operador_reslice = None
+        self.mappers: Dict[str, Any] = {}
+        self.planos: Dict[str, Any] = {}
+        self.atores: Dict[str, Any] = {}
+        self.volume_ativo: Any = None
+        self.operador_reslice: Any = None
         self.indicadores = {}
         self.meta_actors = {}
-        self.border_actors = {}
-        self.quadrados_atores = {}
+        self.border_actors: Dict[str, Any] = {}
+        self.quadrados_atores: Dict[str, Any] = {}
         # Bússola: dicionário de {nome_plano: {direcao: vtkTextActor}}
         self.bussola_actors = {}
         # Referências aos renderers 2D para atualizações de bússola
-        self.renderers_2d = {}
+        self.renderers_2d: Dict[str, Any] = {}
         # Observers VTK para atualização dinâmica de bússola
         self._observadores = []
 
-    def atualizar_volume(self, novo_vtk_image):
+    def atualizar_volume(self, novo_vtk_image: vtk.vtkImageData) -> None:
         self.volume_ativo = novo_vtk_image
         self.operador_reslice.dados = novo_vtk_image
         center = novo_vtk_image.GetCenter()
@@ -91,7 +96,7 @@ class Navegador2D(QObject):
             cam.Zoom(1.6)
             self.renderers_2d[visao].ResetCameraClippingRange()
 
-    def configurar_mpr(self, vtk_image: vtk.vtkImageData, renderers_2d: dict) -> dict:
+    def configurar_mpr(self, vtk_image: vtk.vtkImageData, renderers_2d: Dict[str, Any]) -> Dict[str, Any]:
         """
         Recebe o volume carregado e os renderizadores do Layout 4-Up (Axial, Sagital, Coronal).
         Instancia vtkImageResliceMapper e vtkImageSlice para cada plano, configurando as câmeras.
@@ -262,7 +267,7 @@ class Navegador2D(QObject):
         self.atualizar_bussola()
         return self.atores
 
-    def adicionar_visao_independente(self, nome_visao, vtk_image, renderer):
+    def adicionar_visao_independente(self, nome_visao: str, vtk_image: vtk.vtkImageData, renderer: Any) -> None:
         t0 = time.perf_counter()
         renderer.RemoveAllViewProps()
         
@@ -351,7 +356,7 @@ class Navegador2D(QObject):
         self.atualizar_bussola()
         
 
-    def inicializar_orientadores(self, interactor, nome_plano: str):
+    def inicializar_orientadores(self, interactor: Any, nome_plano: str) -> None:
         """
         Chamado pelo CoordenadorNavegacao quando o interactor Qt estiver ativo.
         Instala um Observer de RenderEvent para atualizar a bússola dinamicamente
@@ -366,7 +371,7 @@ class Navegador2D(QObject):
         obs_id = renderer.AddObserver("ModifiedEvent", lambda obj, evt: self.atualizar_bussola())
         self._observadores.append((renderer, obs_id))
 
-    def atualizar_bussola(self):
+    def atualizar_bussola(self) -> None:
         """
         Recalcula as letras anatômicas das 4 bordas para cada plano 2D
         de acordo com a orientação atual da câmera (ViewUp e Right vector).
@@ -417,7 +422,7 @@ class Navegador2D(QObject):
             bussola["esq"].SetInput(letra_esq)
             bussola["dir"].SetInput(letra_dir)
 
-    def navegar_fatia(self, visao: str, incremento: int):
+    def navegar_fatia(self, visao: str, incremento: int) -> None:
         """
         Navega o plano ortogonal independente empurrando (Push) o vtkPlane espacialmente.
         """
@@ -431,7 +436,7 @@ class Navegador2D(QObject):
             plane.Push(incremento * esp)
             return None
 
-    def atualizar_janelamento(self, visao: str, ww: float, wl: float):
+    def atualizar_janelamento(self, visao: str, ww: float, wl: float) -> None:
         """
         Atualiza o janelamento (ColorWindow e ColorLevel) do ator de uma visão específica,
         atualizando também o texto do indicador visual.
@@ -442,21 +447,21 @@ class Navegador2D(QObject):
             ator.GetProperty().SetColorLevel(wl)
             self.indicadores[visao].atualizar_valores(ww, wl)
 
-    def aplicar_preset(self, ww: float, wl: float):
+    def aplicar_preset(self, ww: float, wl: float) -> None:
         """
         Aplica os valores de WW e WL em todas as visões 2D ativas simultaneamente.
         """
         for visao in list(self.atores.keys()):
             self.atualizar_janelamento(visao, ww, wl)
 
-    def atualizar_metadados_hud(self, texto: str):
+    def atualizar_metadados_hud(self, texto: str) -> None:
         """
         Atualiza o texto dos metadados clínicos HUD em todos os renderizadores 2D.
         """
         for visao, actor in self.meta_actors.items():
             actor.SetInput(texto)
 
-    def rotacionar_plano(self, visao_base, visao_alvo, p1, p2):
+    def rotacionar_plano(self, visao_base: str, visao_alvo: str, p1: Any, p2: Any) -> None:
         """
         Rotaciona o plano alvo em torno da normal do plano base, calculando o
         ângulo incremental entre dois pontos de mundo capturados pelo mouse.
@@ -501,7 +506,7 @@ class Navegador2D(QObject):
         # Recalcula letras do HUD para refletir o novo ângulo
         self.atualizar_bussola()
 
-    def update_volume_data(self, novo_vtk_image):
+    def update_volume_data(self, novo_vtk_image: vtk.vtkImageData) -> None:
         self.volume_ativo = novo_vtk_image
         self.operador_reslice.dados = novo_vtk_image
         center = novo_vtk_image.GetCenter()

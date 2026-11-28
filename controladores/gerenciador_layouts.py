@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
+from typing import Any
 from PyQt6.QtWidgets import QApplication, QAbstractButton
 
 class GerenciadorLayouts:
-    def __init__(self, main_window):
-        self.main_window = main_window
-        self.sincronizacao_ativa = False
+    def __init__(self, main_window: Any) -> None:
+        self.main_window: Any = main_window
+        self.sincronizacao_ativa: bool = False
 
-    def alterar_layout_modo(self, tipo_layout: str):
+    def alterar_layout_modo(self, tipo_layout: str) -> None:
         if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao:
             if hasattr(self.main_window.coordenador_navegacao, 'filtros_eventos'):
                 for filtro in self.main_window.coordenador_navegacao.filtros_eventos.values():
@@ -43,7 +44,7 @@ class GerenciadorLayouts:
                 espessura_callback=self.main_window.gerenciador_ferramentas.on_mouse_espessura_changed
             )
 
-    def on_visualizacao_changed(self, modo: str):
+    def on_visualizacao_changed(self, modo: str) -> None:
         if hasattr(self.main_window, 'coordenador_exibicao') and hasattr(self.main_window.coordenador_exibicao, 'widget_layout_ativo'):
             layout_ativo = self.main_window.coordenador_exibicao.widget_layout_ativo
             if hasattr(layout_ativo, 'aplicar_modo_visualizacao'):
@@ -57,7 +58,7 @@ class GerenciadorLayouts:
                             except Exception:
                                 pass
 
-    def on_layout_selecionado(self, modo: str):
+    def on_layout_selecionado(self, modo: str) -> None:
         if not hasattr(self.main_window, 'coordenador_exibicao'):
             return
             
@@ -72,10 +73,10 @@ class GerenciadorLayouts:
                 if hasattr(widget_vtk, "GetRenderWindow") and widget_vtk.GetRenderWindow():
                     widget_vtk.GetRenderWindow().Render()
 
-    def on_sync_scroll_toggled(self, checked):
+    def on_sync_scroll_toggled(self, checked: bool) -> None:
         self.sincronizacao_ativa = checked
 
-    def is_sincronizacao_ativa(self):
+    def is_sincronizacao_ativa(self) -> bool:
         if getattr(self, "sincronizacao_ativa", False):
             return True
             
@@ -87,7 +88,7 @@ class GerenciadorLayouts:
                     return True
         return False
 
-    def sincronizar_rolagem_global(self, coordenador_origem, nome_visao, delta_mm):
+    def sincronizar_rolagem_global(self, coordenador_origem: Any, nome_visao: str, delta_mm: float) -> None:
         from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
         interactors = self.main_window.findChildren(QVTKRenderWindowInteractor)
         

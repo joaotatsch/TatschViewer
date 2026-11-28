@@ -4,6 +4,7 @@ Módulo para descompactar e extrair arquivos DICOM de pacotes compactados .zip.
 import os
 import zipfile
 import tempfile
+from typing import Any, Dict, List, Optional, Tuple
 from PyQt6.QtCore import QObject
 from carregamento.carregamento_pastas_dicom import CarregadorPastasDicom
 
@@ -11,10 +12,10 @@ class CarregadorArquivosZip(QObject):
     """
     Responsável por gerenciar o fluxo de descompactação e leitura temporária de arquivos DICOM contidos em arquivos .zip.
     """
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
 
-    def extrair_e_carregar(self, caminho_zip: str) -> tuple[list, tempfile.TemporaryDirectory]:
+    def extrair_e_carregar(self, caminho_zip: str) -> Tuple[List[Dict[str, Any]], Optional[tempfile.TemporaryDirectory]]:
         """
         Descompacta o arquivo zip em um diretório temporário e realiza o carregamento
         dos arquivos DICOM encontrados. Retorna a lista de séries e a referência do

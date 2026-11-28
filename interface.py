@@ -2,8 +2,10 @@
 import sys
 import os
 import ctypes
+import atexit
 import traceback
-from PyQt6.QtWidgets import QMainWindow, QApplication, QMessageBox, QFileDialog, QProgressDialog, QDialog, QVBoxLayout, QLabel, QDialogButtonBox, QListWidgetItem
+from typing import Any, Dict, List, Optional
+from PyQt6.QtWidgets import QMainWindow, QApplication, QMessageBox, QFileDialog, QInputDialog, QProgressDialog, QDialog, QVBoxLayout, QLabel, QDialogButtonBox, QListWidgetItem
 from PyQt6.QtCore import Qt
 
 from traducoes import tr
@@ -15,6 +17,8 @@ from controladores.gerenciador_processamento import GerenciadorProcessamento
 from controladores.gerenciador_ferramentas import GerenciadorFerramentas
 from controladores.gerenciador_layouts import GerenciadorLayouts
 from controladores.gerenciador_eventos_teclado import FiltroTeclado
+from controladores.utils_disco import remover_diretorio_seguro
+from carregamento.threads_copia_cd import ThreadCopiarCD
 from core.utils_profiling import profiler_time
 
 class MainWindow(QMainWindow):
@@ -63,6 +67,12 @@ class MainWindow(QMainWindow):
         self.modo_projecao_atual = "Normal"
         self.coordenador_navegacao = None
         self.cache_series = {}
+        self.diretorios_temporarios_cd: List[str] = []
+        self.thread_copia_cd: Optional[ThreadCopiarCD] = None
+        self.progresso_cd_dialog: Optional[QProgressDialog] = None
+        self.progresso_dialog: Optional[QProgressDialog] = None
+        self.list_series: Any = None
+        atexit.register(self.limpar_diretorios_temporarios_cd)
 
         # Constrói a interface delegando ao UIBuilder
         UIBuilder.setup_ui(self)
@@ -70,12 +80,22 @@ class MainWindow(QMainWindow):
 
 
     def alterar_idioma(self, idioma):
-        traducoes.IDIOMA_ATUAL = idioma
-        self.statusBar().showMessage(tr("status_pronto"))
+        traducoes._tradutor_global.definir_idioma(idioma)
+        self.on_status_mensagem(tr("status_pronto"))
         QMessageBox.information(self, tr("btn_idioma"), tr("btn_idioma") + f" alterado para {idioma.upper()}. Algumas mudanças podem exigir reinicialização.")
 
+    def limpar_diretorios_temporarios_cd(self) -> None:
+        for temp_dir in list(getattr(self, "diretorios_temporarios_cd", [])):
+            remover_diretorio_seguro(temp_dir)
+        if hasattr(self, "diretorios_temporarios_cd"):
+            self.diretorios_temporarios_cd.clear()
+
     def closeEvent(self, event):
+        t_cd = getattr(self, "thread_copia_cd", None)
+        if t_cd is not None and t_cd.isRunning():
+            t_cd.cancelar()
         self.thread_manager.close_all()
+        self.limpar_diretorios_temporarios_cd()
         event.accept()
 
     def conectar_sinais_arquivos(self):
@@ -119,8 +139,10 @@ class MainWindow(QMainWindow):
             self.progresso_dialog.close()
             self.progresso_dialog = None
 
-    def on_status_mensagem(self, msg):
-        self.statusBar().showMessage(msg)
+    def on_status_mensagem(self, msg: str) -> None:
+        sb = self.statusBar()
+        if sb is not None:
+            sb.showMessage(msg)
 
     def on_erro(self, titulo, msg):
         QMessageBox.warning(self, titulo, msg)
@@ -160,14 +182,105 @@ class MainWindow(QMainWindow):
         if diretorio:
             self.gerenciador_arquivos.carregar_diretorio_dicom(diretorio)
 
+    def carregar_cd_dvd_dialog(self) -> None:
+        unidades = self.gerenciador_arquivos.detectar_unidades_cd()
+        caminho_origem = ""
+
+        if len(unidades) == 1:
+            caminho_origem = unidades[0]
+        elif len(unidades) > 1:
+            escolha, ok = QInputDialog.getItem(
+                self,
+                "Selecionar Unidade de CD/DVD",
+                "Múltiplas unidades ópticas detectadas. Selecione a unidade:",
+                unidades,
+                0,
+                False,
+            )
+            if ok and escolha:
+                caminho_origem = escolha
+        else:
+            caminho_origem = QFileDialog.getExistingDirectory(
+                self,
+                "Nenhuma Unidade Óptica Detectada — Selecione a Unidade ou Pasta do CD/DVD",
+            )
+
+        if caminho_origem:
+            self.iniciar_copia_cd(caminho_origem)
+
+    def iniciar_copia_cd(self, caminho_origem: str) -> None:
+        self._fechar_dialogo_cd()
+        self.on_status_mensagem(f"Copiando arquivos do CD/DVD ({caminho_origem}) para buffer local...")
+
+        self.progresso_cd_dialog = QProgressDialog(
+            "Copiando arquivos do CD/DVD para buffer local (SSD/RAM)...",
+            "Cancelar",
+            0,
+            100,
+            self,
+        )
+        self.progresso_cd_dialog.setWindowTitle("Carregando Exame de CD/DVD")
+        self.progresso_cd_dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        self.progresso_cd_dialog.setMinimumDuration(0)
+        self.progresso_cd_dialog.setValue(0)
+        self.progresso_cd_dialog.show()
+
+        thread_cd = ThreadCopiarCD(caminho_origem, self)
+        self.thread_copia_cd = thread_cd
+        self.thread_manager.active_threads.append(thread_cd)
+
+        self.progresso_cd_dialog.canceled.connect(thread_cd.cancelar)
+        thread_cd.progresso.connect(self.on_progresso_copia_cd)
+        thread_cd.concluido.connect(self.on_copia_cd_concluida)
+        thread_cd.erro.connect(self.on_erro_copia_cd)
+        thread_cd.cancelado.connect(self.on_copia_cd_cancelada)
+        thread_cd.finished.connect(lambda t=thread_cd: self.thread_manager.cleanup_thread(t))
+        thread_cd.finished.connect(thread_cd.deleteLater)
+        thread_cd.start()
+
+    def _fechar_dialogo_cd(self) -> None:
+        dlg = getattr(self, "progresso_cd_dialog", None)
+        if dlg is not None:
+            try:
+                dlg.canceled.disconnect()
+            except Exception:
+                pass
+            dlg.close()
+            self.progresso_cd_dialog = None
+
+    def on_progresso_copia_cd(self, atual: int, total: int) -> None:
+        if self.progresso_cd_dialog is not None:
+            self.progresso_cd_dialog.setMaximum(total)
+            self.progresso_cd_dialog.setValue(atual)
+            self.progresso_cd_dialog.setLabelText(
+                f"Copiando arquivos do CD/DVD para buffer local ({atual}/{total})..."
+            )
+            QApplication.processEvents()
+
+    def on_copia_cd_concluida(self, temp_dir_path: str) -> None:
+        self._fechar_dialogo_cd()
+        if temp_dir_path not in self.diretorios_temporarios_cd:
+            self.diretorios_temporarios_cd.append(temp_dir_path)
+        self.on_status_mensagem("Cópia do CD/DVD concluída. Iniciando leitura DICOM local...")
+        self.gerenciador_arquivos.carregar_diretorio_dicom(temp_dir_path)
+
+    def on_erro_copia_cd(self, msg_erro: str) -> None:
+        self._fechar_dialogo_cd()
+        self.on_status_mensagem("Falha ao copiar exame do CD/DVD.")
+        self.on_erro("Erro no Carregamento de CD/DVD", msg_erro)
+
+    def on_copia_cd_cancelada(self) -> None:
+        self._fechar_dialogo_cd()
+        self.on_status_mensagem("Cópia do CD/DVD cancelada pelo usuário.")
+
     def iniciar_exportacao_anonimizada(self):
         item = self.list_series.currentItem()
         if not item:
-            self.statusBar().showMessage("Nenhuma série carregada para anonimizar.")
+            self.on_status_mensagem("Nenhuma série carregada para anonimizar.")
             return
             
         if not hasattr(self, "series_carregadas") or not self.series_carregadas:
-            self.statusBar().showMessage("Erro: Séries não localizadas.")
+            self.on_status_mensagem("Erro: Séries não localizadas.")
             return
 
         dados = item.data(Qt.ItemDataRole.UserRole)
@@ -204,7 +317,7 @@ class MainWindow(QMainWindow):
         if not diretorio_destino:
             return
 
-        series_alvo = self.series_carregadas if exportar_todas else [serie_ativa]
+        series_alvo = self.series_carregadas if exportar_todas else ([serie_ativa] if serie_ativa is not None else [])
         self.gerenciador_arquivos.anonimizar_e_exportar(series_alvo, diretorio_destino, exportar_todas)
 
     def popular_lista_series_ui(self, series):
@@ -243,15 +356,15 @@ class MainWindow(QMainWindow):
             for url in urls:
                 path = url.toLocalFile()
                 if os.path.isdir(path):
-                    self.statusBar().showMessage(f"Diretório arrastado detectado: {path}")
+                    self.on_status_mensagem(f"Diretório arrastado detectado: {path}")
                     self.gerenciador_arquivos.carregar_diretorio_dicom(path)
                     break
                 elif path.lower().endswith(".zip"):
-                    self.statusBar().showMessage(f"Arquivo ZIP arrastado detectado: {path}")
+                    self.on_status_mensagem(f"Arquivo ZIP arrastado detectado: {path}")
                     self.gerenciador_arquivos.carregar_arquivo_zip(path)
                     break
                 elif path.lower().endswith((".nrrd", ".nii.gz")):
-                    self.statusBar().showMessage(f"Volume Médico arrastado detectado: {path}")
+                    self.on_status_mensagem(f"Volume Médico arrastado detectado: {path}")
                     self.gerenciador_arquivos.carregar_arquivo_nrrd(path)
                     break
             event.acceptProposedAction()

@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from typing import Any, Callable, Dict, List, Optional
 from PyQt6.QtCore import QObject
 import vtk
 
@@ -11,14 +12,17 @@ class CoordenadorNavegacao(QObject):
     Coordenará as interações globais de navegação, mapeando os inputs de teclado/mouse
     para direcionar as atualizações nos modos 2D (MPR) e 3D do visualizador.
     """
-    def __init__(self, parent=None):
+    filtros_eventos: Dict[str, Any]
+    def __init__(self, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         # Conecta as classes de navegação subalternas
         self.navegador_2d = Navegador2D()
         self.navegador_3d = Navegador3D()
         self.filtros_eventos = {}
-        self.lista_sementes = []
-        self.atores_sementes = []
+        self.lista_sementes: List[List[int]] = []
+        self.atores_sementes: List[Any] = []
+        self.pontos_corte: List[ Any ] = []
+        self.renderer_corte: Any = None
 
         
         from medidas import CoordenadorMedidas
@@ -27,7 +31,7 @@ class CoordenadorNavegacao(QObject):
         from manipulacao_da_imagem.reslice import OperadorInteracaoReslice
         self.operador_interacao_reslice = OperadorInteracaoReslice(self.navegador_2d)
 
-    def inicializar_visualizacao(self, vtk_image: vtk.vtkImageData, quadrantes_interactors: dict, janelamento_callback=None, espessura_callback=None):
+    def inicializar_visualizacao(self, vtk_image: vtk.vtkImageData, quadrantes_interactors: Dict[str, Any], janelamento_callback: Optional[Callable[[float, float], None]] = None, espessura_callback: Optional[Callable[[float], None]] = None) -> None:
         """
         Distribui o volume para os quadrantes corretos, adiciona os atores
         aos renderizadores e atualiza as janelas de exibição imediatamente.
@@ -115,13 +119,13 @@ class CoordenadorNavegacao(QObject):
         for nome, quadrante in quadrantes_interactors.items():
             quadrante.interactor.GetRenderWindow().Render()
 
-    def alternar_modo_navegacao(self, modo: str):
+    def alternar_modo_navegacao(self, modo: str) -> None:
         """
         Alterna as ferramentas e interações do usuário de acordo com o modo ativo.
         """
         pass
 
-    def inicializar_tela_dinamica(self, nome_visao, vtk_image, quadrante, janelamento_cb, espessura_cb):
+    def inicializar_tela_dinamica(self, nome_visao: str, vtk_image: vtk.vtkImageData, quadrante: Any, janelamento_cb: Optional[Callable[[float, float], None]], espessura_cb: Optional[Callable[[float], None]]) -> None:
         self.navegador_2d.adicionar_visao_independente(nome_visao, vtk_image, quadrante.renderer)
         filtro = FiltroEventosDicom(nome_visao, self.navegador_2d, quadrante.interactor, self.operador_interacao_reslice, janelamento_cb, espessura_cb, parent=self)
         quadrante.interactor.installEventFilter(filtro)
@@ -130,7 +134,7 @@ class CoordenadorNavegacao(QObject):
         self.navegador_2d.inicializar_orientadores(quadrante.interactor, nome_visao)
         quadrante.interactor.GetRenderWindow().Render()
 
-    def aplicar_bisturi(self, cortar_fora=False):
+    def aplicar_bisturi(self, cortar_fora: bool = False) -> None:
         """Coleta os pontos, repassa ao OperadorBisturi e atualiza mappers."""
         if not hasattr(self, 'pontos_corte') or len(self.pontos_corte) < 3:
             return
@@ -171,7 +175,7 @@ class CoordenadorNavegacao(QObject):
         t_fim = time.time()
         print(f"[PROFILING BISTURI] 5. Atualização da Engine 3D (GPU Rebuild): {t_fim - t_inicio:.4f}s")
         
-    def resetar_bisturi(self):
+    def resetar_bisturi(self) -> None:
         """Restaura o volume original do exame."""
         if hasattr(self, 'volume_original_bisturi'):
             import vtk
@@ -189,15 +193,15 @@ class CoordenadorNavegacao(QObject):
                             renderer.RemoveActor(filtro.bisturi_actor)
                         filtro.interactor.GetRenderWindow().Render()
 
-    def disparar_extracao_semente(self, pos):
+    def disparar_extracao_semente(self, pos: Any) -> None:
         if self.parent() and hasattr(self.parent(), 'disparar_extracao_semente'):
-            self.parent().disparar_extracao_semente(pos)
+            getattr(self.parent(), 'disparar_extracao_semente')(pos)
 
-    def adicionar_semente(self, pos, actor):
+    def adicionar_semente(self, pos: List[int], actor: Any) -> None:
         self.lista_sementes.append(pos)
         self.atores_sementes.append(actor)
 
-    def limpar_sementes(self, renderers_2d=None):
+    def limpar_sementes(self, renderers_2d: Any = None) -> None:
         if renderers_2d is None:
             renderers_2d = list(self.navegador_2d.renderers_2d.values())
         elif isinstance(renderers_2d, dict):

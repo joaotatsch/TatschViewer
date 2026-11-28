@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 import traceback
+from typing import Any, Dict, Optional
 
 class GerenciadorFerramentas:
-    def __init__(self, main_window):
-        self.main_window = main_window
+    def __init__(self, main_window: Any) -> None:
+        self.main_window: Any = main_window
 
-    def on_preset_changed(self, chave_preset):
+    def on_preset_changed(self, chave_preset: Any) -> None:
         try:
             if not isinstance(chave_preset, str):
                 return
@@ -29,7 +30,7 @@ class GerenciadorFerramentas:
             traceback.print_exc()
             self.main_window.statusBar().showMessage("Falha ao aplicar preset em múltiplas telas.")
 
-    def aplicar_ww_wl(self, ww: float, wl: float):
+    def aplicar_ww_wl(self, ww: float, wl: float) -> None:
         try:
             if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao:
                 if hasattr(self.main_window.coordenador_navegacao, 'navegador_2d') and self.main_window.coordenador_navegacao.navegador_2d:
@@ -51,7 +52,7 @@ class GerenciadorFerramentas:
             traceback.print_exc()
             self.main_window.statusBar().showMessage("Falha ao propagar preset nas telas ativas.")
 
-    def aplicar_preset_por_nome(self, nome_preset: str):
+    def aplicar_preset_por_nome(self, nome_preset: str) -> None:
         try:
             if not hasattr(self.main_window, 'presets_clinicos'):
                 return
@@ -67,11 +68,11 @@ class GerenciadorFerramentas:
             traceback.print_exc()
             self.main_window.statusBar().showMessage("Falha ao aplicar preset em múltiplas telas.")
 
-    def on_mouse_janelamento_changed(self, ww, wl):
+    def on_mouse_janelamento_changed(self, ww: float, wl: float) -> None:
         if not hasattr(self.main_window, 'presets_clinicos'):
             return
             
-        preset_encontrado = None
+        preset_encontrado: Optional[Dict[str, Any]] = None
         for chave, preset in self.main_window.presets_clinicos.items():
             if chave == "customizado":
                 continue
@@ -84,12 +85,12 @@ class GerenciadorFerramentas:
         else:
             self.main_window.btn_presets.setToolTip("Preset: Customizado")
 
-    def on_mouse_espessura_changed(self, esp_val):
+    def on_mouse_espessura_changed(self, esp_val: float) -> None:
         self.main_window.spin_espessura.blockSignals(True)
         self.main_window.spin_espessura.setValue(int(esp_val))
         self.main_window.spin_espessura.blockSignals(False)
 
-    def on_projecao_changed(self, modo=None):
+    def on_projecao_changed(self, modo: Optional[str] = None) -> None:
         if modo is not None:
             self.main_window.modo_projecao_atual = modo
         else:
@@ -124,8 +125,8 @@ class GerenciadorFerramentas:
                     for nome, quadrante in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes.items():
                         quadrante.interactor.GetRenderWindow().Render()
 
-    def _desativar_outras_ferramentas(self, ignorar=None):
-        ferramentas = {
+    def _desativar_outras_ferramentas(self, ignorar: Optional[str] = None) -> None:
+        ferramentas: Dict[str, Any] = {
             'btn_crosshair': self.main_window.btn_crosshair,
             'btn_regua': self.main_window.btn_regua,
             'btn_elipse': self.main_window.btn_elipse,
@@ -142,7 +143,7 @@ class GerenciadorFerramentas:
                 elif nome == 'action_bisturi_desenhar':
                     self.on_bisturi_toggled(False)
 
-    def on_crosshair_toggled(self, checked):
+    def on_crosshair_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas('btn_crosshair')
         if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao:
@@ -157,7 +158,7 @@ class GerenciadorFerramentas:
                         for nome, quadrante in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes.items():
                             quadrante.interactor.GetRenderWindow().Render()
 
-    def on_regua_toggled(self, checked):
+    def on_regua_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas('btn_regua')
         if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao:
@@ -165,7 +166,7 @@ class GerenciadorFerramentas:
                 if hasattr(filtro, 'ferramenta_ativa'):
                     filtro.ferramenta_ativa = "Regua" if checked else "Normal"
                 
-    def on_elipse_toggled(self, checked):
+    def on_elipse_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas('btn_elipse')
         if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao:
@@ -173,7 +174,7 @@ class GerenciadorFerramentas:
                 if hasattr(filtro, 'ferramenta_ativa'):
                     filtro.ferramenta_ativa = "Elipse" if checked else "Normal"
 
-    def on_reslice_toggled(self, checked):
+    def on_reslice_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas('btn_reslice')
         if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao:
@@ -188,7 +189,7 @@ class GerenciadorFerramentas:
                 for quadrante in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes.values():
                     quadrante.interactor.GetRenderWindow().Render()
 
-    def on_semente_toggled(self, checked):
+    def on_semente_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas('action_adicionar_semente')
         if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao:
@@ -196,7 +197,7 @@ class GerenciadorFerramentas:
                 if hasattr(filtro, 'ferramenta_ativa'):
                     filtro.ferramenta_ativa = "Semente" if checked else "Normal"
 
-    def on_box_adjust_toggled(self, checked):
+    def on_box_adjust_toggled(self, checked: bool) -> None:
         try:
             import vtk
             if checked:
@@ -226,7 +227,7 @@ class GerenciadorFerramentas:
                 layout_ativo = getattr(self.main_window.coordenador_exibicao, 'widget_layout_ativo', None)
                 visoes = getattr(layout_ativo, 'visoes', {}) if layout_ativo else {}
                 
-                def renderizar_todas_as_telas(obj, event):
+                def renderizar_todas_as_telas(obj: Any, event: Any) -> None:
                     for visao in visoes.values():
                         if hasattr(visao, 'interactor') and visao.interactor and visao.interactor.GetRenderWindow():
                             visao.interactor.GetRenderWindow().Render()
@@ -264,7 +265,7 @@ class GerenciadorFerramentas:
         except Exception as e:
             print(f"[CROP 3D] Erro ao ajustar caixa: {e}")
 
-    def on_box_apply_clicked(self):
+    def on_box_apply_clicked(self) -> None:
         try:
             if not hasattr(self.main_window, 'coordenador_navegacao') or getattr(self.main_window, 'coordenador_navegacao') is None:
                 return
@@ -279,7 +280,7 @@ class GerenciadorFerramentas:
         except Exception as e:
             print(f"[CROP 3D] Erro ao aplicar recorte: {e}")
 
-    def on_box_reset_clicked(self):
+    def on_box_reset_clicked(self) -> None:
         try:
             if not hasattr(self.main_window, 'coordenador_navegacao') or getattr(self.main_window, 'coordenador_navegacao') is None:
                 return
@@ -294,7 +295,7 @@ class GerenciadorFerramentas:
         except Exception as e:
             print(f"[CROP 3D] Erro ao resetar recorte: {e}")
 
-    def on_bisturi_toggled(self, checked):
+    def on_bisturi_toggled(self, checked: bool) -> None:
         try:
             if checked:
                 self._desativar_outras_ferramentas('action_bisturi_desenhar')
@@ -317,7 +318,7 @@ class GerenciadorFerramentas:
         except Exception as e:
             print(f"[BISTURI] Erro ao alternar bisturi: {e}")
 
-    def on_bisturi_aplicar_clicked(self, cortar_fora=False):
+    def on_bisturi_aplicar_clicked(self, cortar_fora: bool = False) -> None:
         try:
             if not hasattr(self.main_window, 'coordenador_navegacao') or getattr(self.main_window, 'coordenador_navegacao') is None:
                 return
@@ -330,7 +331,7 @@ class GerenciadorFerramentas:
         except Exception as e:
             print(f"[BISTURI] Erro ao aplicar corte: {e}")
 
-    def on_bisturi_reset_clicked(self):
+    def on_bisturi_reset_clicked(self) -> None:
         try:
             if not hasattr(self.main_window, 'coordenador_navegacao') or getattr(self.main_window, 'coordenador_navegacao') is None:
                 return

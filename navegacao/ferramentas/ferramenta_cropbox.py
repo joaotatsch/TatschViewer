@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
+from typing import Any
 from PyQt6.QtCore import Qt
 import vtk
 from ..ferramentas_base import FerramentaBase
 
 class FerramentaCropBox(FerramentaBase):
-    def on_mouse_press(self, event, filtro) -> bool:
+    def on_mouse_press(self, event: Any, filtro: Any) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
             nav2d = filtro.navegador_2d
             if hasattr(nav2d, 'crop_widgets') and filtro.nome_visao in nav2d.crop_widgets:
@@ -44,7 +45,7 @@ class FerramentaCropBox(FerramentaBase):
             return True
         return False
 
-    def on_mouse_move(self, event, filtro) -> bool:
+    def on_mouse_move(self, event: Any, filtro: Any) -> bool:
         nav2d = filtro.navegador_2d
         if hasattr(nav2d, 'crop_widgets') and filtro.nome_visao in nav2d.crop_widgets:
             widget = nav2d.crop_widgets[filtro.nome_visao]
@@ -117,7 +118,7 @@ class FerramentaCropBox(FerramentaBase):
                         filtro.interactor.setCursor(cursor)
         return False
 
-    def on_mouse_release(self, event, filtro) -> bool:
+    def on_mouse_release(self, event: Any, filtro: Any) -> bool:
         if getattr(filtro, 'drag_crop_index', None) is not None:
             filtro.drag_crop_index = None
             if hasattr(filtro.parent(), 'sincronizar_cropbox_3d'):

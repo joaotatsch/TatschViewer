@@ -2,31 +2,32 @@
 import os
 import re
 import SimpleITK as sitk
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from PyQt6.QtCore import QObject
 from carregamento.carregamento_arquivos_zip import CarregadorArquivosZip
 from carregamento.carregamento_pastas_dicom import CarregadorPastasDicom
 from core.utils_profiling import profiler_time
 
 class ControladorArquivos(QObject):
-    def __init__(self, main_window=None):
+    def __init__(self, main_window: Any = None) -> None:
         super().__init__()
         self.main_window = main_window
 
     @profiler_time
-    def descompactar_zip(self, caminho_zip: str):
+    def descompactar_zip(self, caminho_zip: str) -> Tuple[Any, Any]:
         carregador = CarregadorArquivosZip()
         return carregador.extrair_e_carregar(caminho_zip)
 
     @profiler_time
-    def carregar_nrrd(self, caminho_nrrd: str):
+    def carregar_nrrd(self, caminho_nrrd: str) -> sitk.Image:
         return sitk.ReadImage(caminho_nrrd)
 
     @profiler_time
-    def escanear_dicom(self, diretorio: str, progress_callback=None):
+    def escanear_dicom(self, diretorio: str, progress_callback: Optional[Callable[[int, int], bool]] = None) -> List[Dict[str, Any]]:
         varredor = CarregadorPastasDicom()
         return varredor.escanear_pasta(diretorio, progress_callback=progress_callback)
 
-    def anonimizar_e_exportar(self, series_alvo, diretorio_ativo, diretorio_destino, exportar_todas, progress_callback, check_canceled):
+    def anonimizar_e_exportar(self, series_alvo: List[Dict[str, Any]], diretorio_ativo: str, diretorio_destino: str, exportar_todas: bool, progress_callback: Callable[[int], None], check_canceled: Callable[[], bool]) -> bool:
         from anonimizador import AnonimizadorDicom
         anonimizador = AnonimizadorDicom()
         arquivos_processados = 0
@@ -50,7 +51,7 @@ class ControladorArquivos(QObject):
             pasta_alvo = os.path.join(diretorio_destino, nome_pasta)
 
             # Closure de progresso com os valores acumulados
-            def callback_progresso(idx, total_serie, atual=arquivos_processados):
+            def callback_progresso(idx: int, total_serie: int, atual: int = arquivos_processados) -> None:
                 progress_callback(atual + idx)
 
             sucesso_serie = anonimizador.anonimizar_serie(

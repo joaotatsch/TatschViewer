@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
+from typing import Any
 from PyQt6.QtCore import Qt
 import vtk
 from ..ferramentas_base import FerramentaBase
 
 class FerramentaCrosshair(FerramentaBase):
-    def on_mouse_press(self, event, filtro) -> bool:
+    def on_mouse_press(self, event: Any, filtro: Any) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
             filtro.arrastando_crosshair = True
             
@@ -36,7 +37,7 @@ class FerramentaCrosshair(FerramentaBase):
             return True
         return False
 
-    def on_mouse_move(self, event, filtro) -> bool:
+    def on_mouse_move(self, event: Any, filtro: Any) -> bool:
         if getattr(filtro, 'arrastando_crosshair', False):
             dpr = filtro.interactor.devicePixelRatioF()
             x_vtk = event.position().x() * dpr
@@ -62,7 +63,7 @@ class FerramentaCrosshair(FerramentaBase):
             return True
         return False
 
-    def on_mouse_release(self, event, filtro) -> bool:
+    def on_mouse_release(self, event: Any, filtro: Any) -> bool:
         if getattr(filtro, 'arrastando_crosshair', False):
             filtro.arrastando_crosshair = False
             return True

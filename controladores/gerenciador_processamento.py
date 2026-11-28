@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from typing import Any, Dict, Tuple
 from PyQt6.QtWidgets import QMessageBox, QProgressDialog, QDialog, QVBoxLayout, QLabel, QComboBox, QDialogButtonBox, QListWidgetItem
 from PyQt6.QtCore import Qt
 import SimpleITK as sitk
@@ -13,10 +14,10 @@ from processamento_imagem.threads_subtracao import (
 
 class GerenciadorProcessamento:
     @profiler_time
-    def __init__(self, main_window):
-        self.main_window = main_window
+    def __init__(self, main_window: Any) -> None:
+        self.main_window: Any = main_window
 
-    def processar_sementes(self):
+    def processar_sementes(self) -> None:
         if self.main_window._sitk_img_ref is None:
             QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada para processamento.")
             return
@@ -42,7 +43,7 @@ class GerenciadorProcessamento:
         self.main_window.thread_semente.finished.connect(self.main_window.thread_semente.deleteLater)
         self.main_window.thread_semente.start()
 
-    def on_semente_concluida(self, sitk_img_result):
+    def on_semente_concluida(self, sitk_img_result: sitk.Image) -> None:
         if hasattr(self.main_window, 'progresso_subtracao') and self.main_window.progresso_subtracao:
             self.main_window.progresso_subtracao.close()
 
@@ -57,18 +58,18 @@ class GerenciadorProcessamento:
 
         self.on_subtracao_concluida(sitk_img_result)
 
-    def on_erro_semente(self, mensagem):
+    def on_erro_semente(self, mensagem: str) -> None:
         if hasattr(self.main_window, 'progresso_subtracao') and self.main_window.progresso_subtracao:
             self.main_window.progresso_subtracao.close()
         if hasattr(self.main_window, 'action_processar_sementes'):
             self.main_window.action_processar_sementes.setEnabled(True)
         QMessageBox.critical(self.main_window, "Erro de Processamento", f"Falha na extração por semente: {mensagem}")
 
-    def limpar_sementes(self):
+    def limpar_sementes(self) -> None:
         if hasattr(self.main_window, 'coordenador_navegacao'):
             self.main_window.coordenador_navegacao.limpar_sementes()
 
-    def iniciar_subtracao_lenta(self):
+    def iniciar_subtracao_lenta(self) -> None:
         if not hasattr(self.main_window, "series_carregadas") or not self.main_window.series_carregadas:
             QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada. Abra uma pasta DICOM primeiro.")
             return
@@ -112,7 +113,7 @@ class GerenciadorProcessamento:
                 QMessageBox.warning(self.main_window, "Aviso", "Por favor, selecione séries diferentes para o Registro.")
                 return
 
-            def get_sitk_img(serie_dados):
+            def get_sitk_img(serie_dados: Dict[str, Any]) -> Any:
                 s_id = serie_dados["id"]
                 if hasattr(self.main_window, "cache_series") and s_id in self.main_window.cache_series:
                     return self.main_window.cache_series[s_id][1]
@@ -145,7 +146,7 @@ class GerenciadorProcessamento:
             self.main_window.thread_dsa.finished.connect(self.main_window.thread_dsa.deleteLater)
             self.main_window.thread_dsa.start()
 
-    def ativar_ferramenta_semente_dsa(self):
+    def ativar_ferramenta_semente_dsa(self) -> None:
         if not hasattr(self.main_window, 'coordenador_navegacao') or not self.main_window.coordenador_navegacao: return
         self.main_window.statusBar().showMessage("Semente Vascular ativada: Clique na Aorta na visão 2D.")
         
@@ -155,12 +156,12 @@ class GerenciadorProcessamento:
             if hasattr(filtro, 'ferramenta_ativa'):
                 filtro.ferramenta_ativa = "SementeDSA"
 
-    def atualizar_progresso_dsa(self, valor, mensagem):
+    def atualizar_progresso_dsa(self, valor: int, mensagem: str) -> None:
         if hasattr(self.main_window, 'progress_dsa'):
             self.main_window.progress_dsa.setValue(valor)
             self.main_window.progress_dsa.setLabelText(mensagem)
 
-    def iniciar_subtracao_semente(self, index_itk):
+    def iniciar_subtracao_semente(self, index_itk: Tuple[int, int, int]) -> None:
         if not hasattr(self.main_window, '_sitk_img_ref') or self.main_window._sitk_img_ref is None:
             QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada para subtração.")
             return
@@ -192,14 +193,14 @@ class GerenciadorProcessamento:
         self.main_window.thread_semente_dsa.finished.connect(self.main_window.thread_semente_dsa.deleteLater)
         self.main_window.thread_semente_dsa.start()
 
-    def iniciar_subtracao_rapida(self):
+    def iniciar_subtracao_rapida(self) -> None:
         if not hasattr(self.main_window, '_sitk_img_ref') or self.main_window._sitk_img_ref is None:
             QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada para subtração.")
             return
             
         self.ativar_ferramenta_semente_dsa()
 
-    def on_serie_virtual_criada(self, vtk_image, sitk_image, nome):
+    def on_serie_virtual_criada(self, vtk_image: vtk.vtkImageData, sitk_image: sitk.Image, nome: str) -> None:
         if hasattr(self.main_window, "progresso_dsa"):
             self.main_window.progresso_dsa.close()
             
@@ -211,7 +212,7 @@ class GerenciadorProcessamento:
                     filtro.interactor.GetRenderWindow().Render()
                     
         item = QListWidgetItem(nome)
-        dados = {
+        dados: Dict[str, Any] = {
             "virtual": True, 
             "vtk_image": vtk_image, 
             "sitk_image": sitk_image,
@@ -235,7 +236,7 @@ class GerenciadorProcessamento:
         
         QMessageBox.information(self.main_window, "Sucesso", f"{nome} processada e anexada na lista com sucesso!")
 
-    def on_subtracao_erro(self, erro):
+    def on_subtracao_erro(self, erro: str) -> None:
         if hasattr(self.main_window, "progresso_dsa"):
             self.main_window.progresso_dsa.close()
         self.main_window.statusBar().showMessage("Erro no processamento da subtração.")
@@ -243,17 +244,17 @@ class GerenciadorProcessamento:
         if hasattr(self.main_window, 'btn_subtracao_ossea') and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
 
-    def aplicar_subtracao_ossea_legada(self):
+    def aplicar_subtracao_ossea_legada(self) -> None:
         pass
 
-    def on_erro_subtracao(self, mensagem):
+    def on_erro_subtracao(self, mensagem: str) -> None:
         if hasattr(self.main_window, 'progresso_subtracao') and self.main_window.progresso_subtracao:
             self.main_window.progresso_subtracao.close()
         if hasattr(self.main_window, 'btn_subtracao_ossea') and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
         QMessageBox.critical(self.main_window, "Erro de Processamento", f"Falha na subtração óssea: {mensagem}")
 
-    def on_subtracao_concluida(self, sitk_img_result):
+    def on_subtracao_concluida(self, sitk_img_result: sitk.Image) -> None:
         if hasattr(self.main_window, 'progresso_subtracao') and self.main_window.progresso_subtracao:
             self.main_window.progresso_subtracao.close()
         

@@ -1,3 +1,4 @@
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from PyQt6.QtCore import QObject
 import os
 import concurrent.futures
@@ -10,7 +11,7 @@ import hashlib
 from core.utils_profiling import profiler_time
 
 @profiler_time
-def _ler_meta_rapido(caminho):
+def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
     try:
         # Tenta a otimização extrema: lê apenas os primeiros 4096 bytes do arquivo
         try:
@@ -81,7 +82,7 @@ def _ler_meta_rapido(caminho):
         return None
 
 @profiler_time
-def _listar_arquivos_recursivo(caminho_pasta):
+def _listar_arquivos_recursivo(caminho_pasta: str) -> List[str]:
     arquivos = []
     pilha = [caminho_pasta]
     while pilha:
@@ -98,11 +99,11 @@ def _listar_arquivos_recursivo(caminho_pasta):
     return arquivos
 
 class CarregadorPastasDicom(QObject):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
     
     @staticmethod
-    def _obter_caminho_cache(caminho_pasta):
+    def _obter_caminho_cache(caminho_pasta: str) -> str:
         home = os.path.expanduser("~")
         dir_cache = os.path.join(home, ".tatschviewer_cache")
         os.makedirs(dir_cache, exist_ok=True)
@@ -110,7 +111,7 @@ class CarregadorPastasDicom(QObject):
         return os.path.join(dir_cache, f"{hash_nome}.json")
     
     @profiler_time
-    def escanear_pasta(self, caminho_pasta: str, progress_callback=None) -> list:
+    def escanear_pasta(self, caminho_pasta: str, progress_callback: Optional[Callable[[int, int], bool]] = None) -> List[Dict[str, Any]]:
         t_scan_total = time.perf_counter()
         t_walk = time.perf_counter()
         arquivos = _listar_arquivos_recursivo(caminho_pasta)
@@ -121,11 +122,12 @@ class CarregadorPastasDicom(QObject):
                 with open(caminho_cache, 'r', encoding='utf-8') as f:
                     dados = json.load(f)
                 if dados.get("qtd_arquivos") == len(arquivos):
-                    return dados.get("series", [])
+                    series_cache: List[Dict[str, Any]] = list(dados.get("series", []))
+                    return series_cache
             except Exception as e:
                 print(f"Erro ao ler cache: {e}")
                 
-        grupos = {}
+        grupos: Dict[Tuple[str, Any, bool], List[Dict[str, Any]]] = {}
         t_threads = time.perf_counter()
         
         # ThreadPoolExecutor: evita o overhead de processos do Windows

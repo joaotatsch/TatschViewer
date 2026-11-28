@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
+from typing import Any
 from PyQt6.QtCore import Qt
 import vtk
 from ..ferramentas_base import FerramentaBase
 
 class FerramentaSemente(FerramentaBase):
-    def on_mouse_press(self, event, filtro) -> bool:
+    def on_mouse_press(self, event: Any, filtro: Any) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
             dpr = filtro.interactor.devicePixelRatioF()
             x_vtk = event.position().x() * dpr
@@ -39,12 +40,12 @@ class FerramentaSemente(FerramentaBase):
             return True
         return False
 
-    def on_mouse_move(self, event, filtro) -> bool:
+    def on_mouse_move(self, event: Any, filtro: Any) -> bool:
         filtro.interactor.setCursor(Qt.CursorShape.CrossCursor)
         return True
 
 class FerramentaSementeDSA(FerramentaBase):
-    def on_mouse_press(self, event, filtro) -> bool:
+    def on_mouse_press(self, event: Any, filtro: Any) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
             dpr = filtro.interactor.devicePixelRatioF()
             x_vtk = event.position().x() * dpr
@@ -73,6 +74,6 @@ class FerramentaSementeDSA(FerramentaBase):
                 return True
         return False
 
-    def on_mouse_move(self, event, filtro) -> bool:
+    def on_mouse_move(self, event: Any, filtro: Any) -> bool:
         filtro.interactor.setCursor(Qt.CursorShape.CrossCursor)
         return False

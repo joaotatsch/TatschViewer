@@ -1,6 +1,7 @@
 """
 Módulo de coordenação de navegação tridimensional.
 """
+from typing import Any, Optional
 from PyQt6.QtCore import QObject
 import vtk
 
@@ -9,16 +10,16 @@ class Navegador3D(QObject):
     Coordenará as interações tridimensionais do usuário na reconstrução 3D,
     lidando com operações de rotação de câmera, pan, zoom e cortes de volume.
     """
-    def __init__(self, renderizador_3d: vtk.vtkRenderer = None):
+    def __init__(self, renderizador_3d: Optional[vtk.vtkRenderer] = None) -> None:
         super().__init__()
-        self.renderizador = renderizador_3d
-        self.volume_ator = None
-        self.meta_actor = None
+        self.renderizador: Any = renderizador_3d
+        self.volume_ator: Any = None
+        self.meta_actor: Any = None
         self.ww_3d = 1000.0  # WW 3D padrão inicial
         self.wl_3d = 400.0   # WL 3D padrão inicial
-        self.marcador_orientacao = None
+        self.marcador_orientacao: Any = None
 
-    def atualizar_volume(self, novo_vtk_image):
+    def atualizar_volume(self, novo_vtk_image: vtk.vtkImageData) -> None:
         if self.volume_ator:
             mapper = self.volume_ator.GetMapper()
             mapper.SetInputData(novo_vtk_image)
@@ -171,7 +172,7 @@ class Navegador3D(QObject):
 
         return volume
 
-    def inicializar_orientadores(self, interactor):
+    def inicializar_orientadores(self, interactor: Any) -> None:
         """
         Associa o marcador ao interactor quando este estiver ativado pela UI.
         """
@@ -184,7 +185,7 @@ class Navegador3D(QObject):
         if hasattr(self, 'crop_widget') and getattr(self, 'crop_widget') is not None:
             self.crop_widget.SetInteractor(interactor)
 
-    def mostrar_caixa_recorte(self, mostrar: bool):
+    def mostrar_caixa_recorte(self, mostrar: bool) -> None:
         """
         Exibe ou oculta o gabarito interativo de recorte 3D (Box Widget).
         Não aplica o recorte ao volume ainda.
@@ -202,7 +203,7 @@ class Navegador3D(QObject):
         if self.renderizador and self.renderizador.GetRenderWindow():
             self.renderizador.GetRenderWindow().Render()
 
-    def aplicar_recorte_caixa(self):
+    def aplicar_recorte_caixa(self) -> None:
         """
         Extrai os planos do Box Widget e aplica como Clipping Planes no Volume 3D.
         Corrige o bug InsideOut garantindo que o interior da caixa seja preservado.
@@ -227,7 +228,7 @@ class Navegador3D(QObject):
         if self.renderizador and self.renderizador.GetRenderWindow():
             self.renderizador.GetRenderWindow().Render()
 
-    def resetar_recorte(self):
+    def resetar_recorte(self) -> None:
         """
         Limpa todos os recortes e restaura o volume 3D completo.
         """
@@ -242,7 +243,7 @@ class Navegador3D(QObject):
         if self.renderizador and self.renderizador.GetRenderWindow():
             self.renderizador.GetRenderWindow().Render()
 
-    def aplicar_preset_3d_anatomico(self):
+    def aplicar_preset_3d_anatomico(self) -> None:
         """
         Aplica o preset visual "Atlas Anatômico" ao volume 3D.
 
@@ -306,7 +307,7 @@ class Navegador3D(QObject):
         if self.renderizador and self.renderizador.GetRenderWindow():
             self.renderizador.GetRenderWindow().Render()
 
-    def aplicar_preset_dsa(self):
+    def aplicar_preset_dsa(self) -> None:
         """
         Aplica o preset 3D otimizado para DSA (Digital Subtraction Angiography).
         Remove tecidos moles residuais (opacidade 0 abaixo de 80 HU) e destaca
@@ -347,7 +348,7 @@ class Navegador3D(QObject):
         if self.renderizador and self.renderizador.GetRenderWindow():
             self.renderizador.GetRenderWindow().Render()
 
-    def aplicar_preset_angio(self):
+    def aplicar_preset_angio(self) -> None:
         """
         Aplica o preset de 'Angio VR' de alta performance isolando o Polígono de Willis e
         vasos iodados, removendo totalmente o ruído de tecidos moles e pele.
@@ -382,7 +383,7 @@ class Navegador3D(QObject):
         if self.renderizador and self.renderizador.GetRenderWindow():
             self.renderizador.GetRenderWindow().Render()
 
-    def atualizar_transfer_functions(self, ww: float, wl: float, is_mr: bool = False):
+    def atualizar_transfer_functions(self, ww: float, wl: float, is_mr: bool = False) -> None:
         """
         Recalcula e atualiza as funções de transferência de cor e opacidade do volume 3D
         dinamicamente com base nos valores WW/WL fornecidos.
@@ -446,7 +447,7 @@ class Navegador3D(QObject):
         if self.renderizador and self.renderizador.GetRenderWindow():
             self.renderizador.GetRenderWindow().Render()
 
-    def atualizar_metadados_hud(self, texto: str):
+    def atualizar_metadados_hud(self, texto: str) -> None:
         """
         Atualiza o texto dos metadados clínicos HUD no renderizador 3D.
         """
@@ -455,7 +456,7 @@ class Navegador3D(QObject):
             if self.renderizador and self.renderizador.GetRenderWindow():
                 self.renderizador.GetRenderWindow().Render()
 
-    def resetar_camera(self):
+    def resetar_camera(self) -> None:
         """
         Retorna a câmera para a posição padrão de visualização 3D anterior.
         """
@@ -463,7 +464,7 @@ class Navegador3D(QObject):
             self.renderizador.ResetCamera()
             self.renderizador.GetRenderWindow().Render()
 
-    def update_volume_data(self, novo_vtk_image):
+    def update_volume_data(self, novo_vtk_image: vtk.vtkImageData) -> None:
         if self.volume_ator:
             try:
                 mapper = self.volume_ator.GetMapper()

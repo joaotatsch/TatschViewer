@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
+from typing import Any
 from PyQt6.QtCore import Qt
 import vtk
 from ..ferramentas_base import FerramentaBase
 
 class FerramentaNormal(FerramentaBase):
-    def on_mouse_press(self, event, filtro) -> bool:
+    def on_mouse_press(self, event: Any, filtro: Any) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
             # Seleção de medidas existentes
             if hasattr(filtro.parent(), 'coordenador_medidas') and filtro.parent().coordenador_medidas.medidas:
@@ -65,7 +66,7 @@ class FerramentaNormal(FerramentaBase):
                 
         return False
 
-    def on_mouse_move(self, event, filtro) -> bool:
+    def on_mouse_move(self, event: Any, filtro: Any) -> bool:
         if event.buttons() == Qt.MouseButton.NoButton:
             # Hover sobre medidas
             renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
@@ -240,7 +241,7 @@ class FerramentaNormal(FerramentaBase):
             return True
         return False
 
-    def on_mouse_release(self, event, filtro) -> bool:
+    def on_mouse_release(self, event: Any, filtro: Any) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
             if getattr(filtro, 'arrastando_medida', False):
                 filtro.arrastando_medida = False

@@ -1,14 +1,18 @@
+from typing import Any, Optional
 from PyQt6.QtCore import QObject, QEvent, Qt
 
 class FiltroTeclado(QObject):
-    def __init__(self, main_window):
+    def __init__(self, main_window: Any) -> None:
         super().__init__(main_window)
-        self.main_window = main_window
+        self.main_window: Any = main_window
 
-    def eventFilter(self, obj, event):
+    def eventFilter(self, obj: Optional[QObject], event: Optional[QEvent]) -> bool:
+        if event is None:
+            return False
+        ev: Any = event
         # Rastreia o clique do mouse em qualquer lugar da aplicação para definir o quadrante ativo
-        if event.type() == QEvent.Type.MouseButtonPress:
-            parent_widget = obj
+        if ev.type() == QEvent.Type.MouseButtonPress:
+            parent_widget: Any = obj
             while parent_widget:
                 if type(parent_widget).__name__ == "QuadranteVisualizador":
                     if hasattr(self.main_window, 'active_quadrante'):
@@ -19,7 +23,7 @@ class FiltroTeclado(QObject):
                 else:
                     break
 
-        if event.type() == QEvent.Type.MouseButtonRelease:
+        if ev.type() == QEvent.Type.MouseButtonRelease:
             if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao:
                 coord = self.main_window.coordenador_navegacao
                 if hasattr(coord, 'filtros_eventos') and coord.filtros_eventos:
@@ -36,12 +40,12 @@ class FiltroTeclado(QObject):
                                 except Exception:
                                     pass
 
-        if event.type() == QEvent.Type.KeyPress:
-            if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+        if ev.type() == QEvent.Type.KeyPress:
+            if ev.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
                 try:
                     # Aceleração Balística: Passo normal 1, segurando a tecla salta mais rápido
-                    step = 3 if event.isAutoRepeat() else 1
-                    incremento = -1 if event.key() == Qt.Key.Key_Up else 1
+                    step = 3 if ev.isAutoRepeat() else 1
+                    incremento = -1 if ev.key() == Qt.Key.Key_Up else 1
                     
                     # Identifica viewport ativo focado pelo clique
                     if hasattr(self.main_window, 'active_quadrante') and self.main_window.active_quadrante:

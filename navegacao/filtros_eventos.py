@@ -2,7 +2,7 @@
 from __future__ import annotations
 from PyQt6.QtCore import QObject, QEvent, Qt
 import vtk
-from typing import TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
 if TYPE_CHECKING:
     from .navegacao_2d import Navegador2D
     from .navegacao_3d import Navegador3D
@@ -12,7 +12,7 @@ class FiltroEventosDicom(QObject):
     Instala o vtkInteractorStyleImage nativo e escuta seus eventos de janelamento,
     enquanto consome o scroll da roda do mouse para avanço de fatias e Ctrl+Left para roll 2D.
     """
-    def __init__(self, nome_visao: str, navegador_2d: Navegador2D, interactor: vtk.vtkRenderWindowInteractor, operador_interacao_reslice=None, janelamento_callback=None, espessura_callback=None, parent=None):
+    def __init__(self, nome_visao: str, navegador_2d: Navegador2D, interactor: vtk.vtkRenderWindowInteractor, operador_interacao_reslice: Any = None, janelamento_callback: Optional[Callable[[float, float], None]] = None, espessura_callback: Optional[Callable[[float], None]] = None, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         self.ativo = True
         self.nome_visao = nome_visao
@@ -68,11 +68,11 @@ class FiltroEventosDicom(QObject):
         self.interactor.SetInteractorStyle(self.style)
                 
     @property
-    def ferramenta_ativa(self):
+    def ferramenta_ativa(self) -> str:
         return getattr(self, '_ferramenta_ativa', 'Normal')
 
     @ferramenta_ativa.setter
-    def ferramenta_ativa(self, value):
+    def ferramenta_ativa(self, value: str) -> None:
         self._ferramenta_ativa = value
         if hasattr(self, 'ferramentas') and value in self.ferramentas:
             if hasattr(self, 'ferramenta_atual') and hasattr(self.ferramenta_atual, 'on_exit'):
@@ -82,11 +82,11 @@ class FiltroEventosDicom(QObject):
                 self.ferramenta_atual.on_enter(self)
 
     @property
-    def modo_crosshair(self):
+    def modo_crosshair(self) -> bool:
         return getattr(self, '_modo_crosshair', False)
 
     @modo_crosshair.setter
-    def modo_crosshair(self, value):
+    def modo_crosshair(self, value: bool) -> None:
         self._modo_crosshair = value
         if value and hasattr(self, 'ferramentas'):
             if hasattr(self, 'ferramenta_atual') and hasattr(self.ferramenta_atual, 'on_exit'):
@@ -101,20 +101,21 @@ class FiltroEventosDicom(QObject):
             if hasattr(self.ferramenta_atual, 'on_enter'):
                 self.ferramenta_atual.on_enter(self)
 
-    def _renderizar_seguro(self):
+    def _renderizar_seguro(self) -> None:
         if "TELA" in self.nome_visao:
             rnd = self.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
             if rnd: rnd.ResetCameraClippingRange()
             self.interactor.GetRenderWindow().Render()
         else:
+            parent_obj: Any = self.parent()
             for v in ["Axial", "Coronal", "Sagital"]:
-                if hasattr(self.parent(), 'filtros_eventos') and v in self.parent().filtros_eventos:
-                    interactor = self.parent().filtros_eventos[v].interactor
+                if hasattr(parent_obj, 'filtros_eventos') and v in parent_obj.filtros_eventos:
+                    interactor = parent_obj.filtros_eventos[v].interactor
                     if interactor.GetRenderWindow():
                         rnd = interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
                         if rnd: rnd.ResetCameraClippingRange()
                         interactor.GetRenderWindow().Render()
-    def _hit_test(self, pos):
+    def _hit_test(self, pos: Any) -> Optional[str]:
         if "Sagital" not in self.navegador_2d.planos or "Coronal" not in self.navegador_2d.planos or "Axial" not in self.navegador_2d.planos:
             return None
         cx = self.navegador_2d.planos["Sagital"].GetOrigin()[0]
@@ -127,7 +128,7 @@ class FiltroEventosDicom(QObject):
         elif self.nome_visao == "Coronal": visoes_cruzadas = ["Sagital", "Axial"]
         elif self.nome_visao == "Sagital": visoes_cruzadas = ["Coronal", "Axial"]
         
-        proj = self.parent().operador_projecao if hasattr(self.parent(), 'operador_projecao') else None
+        proj: Any = getattr(self.parent(), 'operador_projecao', None)
         
         # Se a projeção estiver em modo Normal, ignora completamente as linhas
         if not proj or proj.modos.get(self.nome_visao, "Normal") == "Normal":
@@ -149,16 +150,18 @@ class FiltroEventosDicom(QObject):
                 return v_alvo
                 
         return None
-    def eventFilter(self, obj, event):
+    def eventFilter(self, obj: Optional[QObject], event: Optional[QEvent]) -> bool:
+        ev: Any = event
+        parent_obj: Any = self.parent()
         if not getattr(self, 'ativo', True):
             return True
         if not hasattr(self, 'interactor') or self.interactor is None:
             return super().eventFilter(obj, event)
         try:
             if obj == self.interactor:
-                if event.type() == QEvent.Type.Wheel:
+                if ev.type() == QEvent.Type.Wheel:
                     try:
-                        delta = event.angleDelta().y()
+                        delta = ev.angleDelta().y()
                         if delta != 0:
                             inc = 1 if delta > 0 else -1
                             nav = self.navegador_2d
@@ -178,12 +181,12 @@ class FiltroEventosDicom(QObject):
                                 plane.Push(delta_mm)
                                 
                                 # Atualiza as linhas do MIP apenas se todos os planos padrão existirem no navegador
-                                if hasattr(self.parent(), 'operador_projecao') and self.parent().operador_projecao:
+                                if hasattr(parent_obj, 'operador_projecao') and parent_obj.operador_projecao:
                                     if "Sagital" in nav.planos and "Coronal" in nav.planos and "Axial" in nav.planos:
                                         cx = nav.planos["Sagital"].GetOrigin()[0]
                                         cy = nav.planos["Coronal"].GetOrigin()[1]
                                         cz = nav.planos["Axial"].GetOrigin()[2]
-                                        self.parent().operador_projecao.atualizar_linhas(cx, cy, cz, nav.planos)
+                                        parent_obj.operador_projecao.atualizar_linhas(cx, cy, cz, nav.planos)
                                         
                                 # --- FILTRO DE VISIBILIDADE ATIVA E SINCRONIA DE QSCROLLBAR ---
                                 # Busca segura pela MainWindow para extrair as visões ativas na tela agora
@@ -246,20 +249,20 @@ class FiltroEventosDicom(QObject):
                         print(f"[Aviso] Erro capturado no scroll da fatia: {e}")
                     return True
                     
-                elif event.type() == QEvent.Type.MouseButtonPress:
+                elif ev.type() == QEvent.Type.MouseButtonPress:
                     if hasattr(self, 'ferramenta_atual'):
                         if self.ferramenta_atual.on_mouse_press(event, self):
                             return True
-                elif event.type() == QEvent.Type.MouseButtonDblClick:
+                elif ev.type() == QEvent.Type.MouseButtonDblClick:
                     # Impede que o duplo clique ative funções nativas do C++ do VTK 
                     # (como window/level nativo) que poderiam ficar com o mouse preso
                     return False
                     
-                elif event.type() == QEvent.Type.MouseMove:
+                elif ev.type() == QEvent.Type.MouseMove:
                     if hasattr(self, 'ferramenta_atual'):
                         if self.ferramenta_atual.on_mouse_move(event, self):
                             return True
-                elif event.type() == QEvent.Type.MouseButtonRelease:
+                elif ev.type() == QEvent.Type.MouseButtonRelease:
                     if hasattr(self, 'ferramenta_atual'):
                         if self.ferramenta_atual.on_mouse_release(event, self):
                             return True
@@ -268,31 +271,31 @@ class FiltroEventosDicom(QObject):
                         self.arrastando_janelamento = self.arrastando_zoom = self.arrastando_pan = self.arrastando_crosshair = False
                         self.interactor.setCursor(Qt.CursorShape.ArrowCursor)
                         return True
-                elif event.type() == QEvent.Type.KeyPress:
+                elif ev.type() == QEvent.Type.KeyPress:
                     # Pega a tecla 'C' (ignorando a repetição automática do teclado)
-                    if event.key() == Qt.Key.Key_C and not event.isAutoRepeat():
+                    if ev.key() == Qt.Key.Key_C and not ev.isAutoRepeat():
                         self.modo_crosshair = True
-                        if hasattr(self.parent(), 'operador_crosshair'):
-                            self.parent().operador_crosshair.ator.SetVisibility(True)
-                            for n, f in self.parent().filtros_eventos.items():
+                        if hasattr(parent_obj, 'operador_crosshair'):
+                            parent_obj.operador_crosshair.ator.SetVisibility(True)
+                            for n, f in parent_obj.filtros_eventos.items():
                                 f.interactor.GetRenderWindow().Render()
                         return True
                         
-                    if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-                        if self.medida_selecionada and hasattr(self.parent(), 'coordenador_medidas'):
-                            self.parent().coordenador_medidas.remover_medida(self.medida_selecionada)
+                    if ev.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                        if self.medida_selecionada and hasattr(parent_obj, 'coordenador_medidas'):
+                            parent_obj.coordenador_medidas.remover_medida(self.medida_selecionada)
                             self.medida_selecionada = None
                             self.arrastando_medida = False
                             self.ultima_posicao_medida = None
                             self.interactor.GetRenderWindow().Render()
                             return True
     
-                elif event.type() == QEvent.Type.KeyRelease:
-                    if event.key() == Qt.Key.Key_C and not event.isAutoRepeat():
+                elif ev.type() == QEvent.Type.KeyRelease:
+                    if ev.key() == Qt.Key.Key_C and not ev.isAutoRepeat():
                         self.modo_crosshair = False
-                        if hasattr(self.parent(), 'operador_crosshair'):
-                            self.parent().operador_crosshair.ator.SetVisibility(False)
-                            for n, f in self.parent().filtros_eventos.items():
+                        if hasattr(parent_obj, 'operador_crosshair'):
+                            parent_obj.operador_crosshair.ator.SetVisibility(False)
+                            for n, f in parent_obj.filtros_eventos.items():
                                 f.interactor.GetRenderWindow().Render()
                         return True
                     
@@ -306,7 +309,7 @@ class FiltroEventosDicom3D(QObject):
     Intercepta Shift + Clique Esquerdo para ajustar o janelamento 3D,
     deixando rotação nativa (Left Click comum), Pan (Middle) e Zoom (Right) fluírem.
     """
-    def __init__(self, navegador_3d: Navegador3D, interactor, janelamento_callback=None, parent=None):
+    def __init__(self, navegador_3d: Navegador3D, interactor: Any, janelamento_callback: Optional[Callable[[float, float], None]] = None, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         self.ativo = True
         self.navegador_3d = navegador_3d
@@ -329,7 +332,7 @@ class FiltroEventosDicom3D(QObject):
         self.ferramenta_atual = self.ferramentas['Normal']
 
 
-        self.bisturi_pontos = []
+        self.bisturi_pontos: List[Tuple[float, float]] = []
         self.bisturi_poly = vtk.vtkPolyData()
         mapper2d = vtk.vtkPolyDataMapper2D()
         mapper2d.SetInputData(self.bisturi_poly)
@@ -342,35 +345,37 @@ class FiltroEventosDicom3D(QObject):
         self.bisturi_actor.SetMapper(mapper2d)
         self.bisturi_actor.GetProperty().SetColor(1.0, 1.0, 0.0) # Amarelo
         self.bisturi_actor.GetProperty().SetLineWidth(2.0)
-    def eventFilter(self, obj, event):
+    def eventFilter(self, obj: Optional[QObject], event: Optional[QEvent]) -> bool:
+        ev: Any = event
+        parent_obj: Any = self.parent()
         if not getattr(self, 'ativo', True):
             return True
         if not hasattr(self, 'interactor') or self.interactor is None:
             return super().eventFilter(obj, event)
         try:
             if obj == self.interactor:
-                if event.type() == QEvent.Type.MouseButtonPress:
+                if ev.type() == QEvent.Type.MouseButtonPress:
                     if hasattr(self, 'ferramenta_atual'):
                         if self.ferramenta_atual.on_mouse_press(event, self):
                             return True
-                    if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                    if ev.modifiers() & Qt.KeyboardModifier.ShiftModifier:
                         self.arrastando_janelamento = True
-                        self.ultimo_pos_x = event.position().x()
-                        self.ultimo_pos_y = event.position().y()
+                        self.ultimo_pos_x = ev.position().x()
+                        self.ultimo_pos_y = ev.position().y()
                         return True
-                elif event.type() == QEvent.Type.MouseButtonDblClick:
+                elif ev.type() == QEvent.Type.MouseButtonDblClick:
                     # Impede que o duplo clique ative funções nativas do C++ do VTK
                     return False
                         
-                elif event.type() == QEvent.Type.MouseMove:
+                elif ev.type() == QEvent.Type.MouseMove:
                     if hasattr(self, 'ferramenta_atual'):
                         if self.ferramenta_atual.on_mouse_move(event, self):
                             return True
-                    if self.arrastando_janelamento and event.buttons() & Qt.MouseButton.LeftButton:
-                        dx = event.position().x() - self.ultimo_pos_x
-                        dy = event.position().y() - self.ultimo_pos_y
-                        self.ultimo_pos_x = event.position().x()
-                        self.ultimo_pos_y = event.position().y()
+                    if self.arrastando_janelamento and ev.buttons() & Qt.MouseButton.LeftButton:
+                        dx = ev.position().x() - self.ultimo_pos_x
+                        dy = ev.position().y() - self.ultimo_pos_y
+                        self.ultimo_pos_x = ev.position().x()
+                        self.ultimo_pos_y = ev.position().y()
                         ww_atual = self.navegador_3d.ww_3d
                         wl_atual = self.navegador_3d.wl_3d
                         sensibilidade = 2.0
@@ -379,7 +384,7 @@ class FiltroEventosDicom3D(QObject):
                         self.navegador_3d.atualizar_transfer_functions(novo_ww, novo_wl)
                         if self.janelamento_callback: self.janelamento_callback(novo_ww, novo_wl)
                         return True
-                elif event.type() == QEvent.Type.MouseButtonRelease:
+                elif ev.type() == QEvent.Type.MouseButtonRelease:
                     if hasattr(self, 'ferramenta_atual'):
                         if self.ferramenta_atual.on_mouse_release(event, self):
                             return True
@@ -397,11 +402,11 @@ class FiltroEventosDicom3D(QObject):
         return super().eventFilter(obj, event)
 
     @property
-    def ferramenta_ativa(self):
+    def ferramenta_ativa(self) -> str:
         return getattr(self, '_ferramenta_ativa', 'Normal')
 
     @ferramenta_ativa.setter
-    def ferramenta_ativa(self, value):
+    def ferramenta_ativa(self, value: str) -> None:
         self._ferramenta_ativa = value
         if hasattr(self, 'ferramentas') and value in self.ferramentas:
             if hasattr(self, 'ferramenta_atual') and hasattr(self.ferramenta_atual, 'on_exit'):

@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
+from typing import Any
 from PyQt6.QtCore import Qt
 import vtk
 from ..ferramentas_base import FerramentaBase
 
 class FerramentaBisturi(FerramentaBase):
-    def on_mouse_press(self, event, filtro) -> bool:
+    def on_mouse_press(self, event: Any, filtro: Any) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
             filtro.arrastando_bisturi = True
             
@@ -22,7 +23,7 @@ class FerramentaBisturi(FerramentaBase):
             return True
         return False
 
-    def on_mouse_move(self, event, filtro) -> bool:
+    def on_mouse_move(self, event: Any, filtro: Any) -> bool:
         if getattr(filtro, 'arrastando_bisturi', False):
             dpr = filtro.interactor.devicePixelRatioF()
             x_vtk = event.position().x() * dpr
@@ -47,7 +48,7 @@ class FerramentaBisturi(FerramentaBase):
             return True
         return False
 
-    def on_mouse_release(self, event, filtro) -> bool:
+    def on_mouse_release(self, event: Any, filtro: Any) -> bool:
         if getattr(filtro, 'arrastando_bisturi', False) and event.button() == Qt.MouseButton.LeftButton:
             filtro.arrastando_bisturi = False
             
@@ -75,3 +76,4 @@ class FerramentaBisturi(FerramentaBase):
                     
             filtro.interactor.GetRenderWindow().Render()
             return True
+        return False

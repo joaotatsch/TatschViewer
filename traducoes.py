@@ -87,6 +87,14 @@ class Tradutor:
                 "pt": "Seleciona um diretório contendo arquivos DICOM",
                 "en": "Select a directory containing DICOM files"
             },
+            "btn_cd": {
+                "pt": "Carregar CD/DVD",
+                "en": "Load CD/DVD"
+            },
+            "tip_cd": {
+                "pt": "Carregar Exame de CD/DVD",
+                "en": "Load Exam from CD/DVD"
+            },
             "btn_anonimizar": {
                 "pt": "Anonimizar",
                 "en": "Anonymize"

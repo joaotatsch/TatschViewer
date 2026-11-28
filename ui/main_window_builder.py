@@ -6,7 +6,8 @@ from PyQt6.QtWidgets import (
     QComboBox, QApplication
 )
 from PyQt6.QtCore import Qt, QSize
-from PyQt6.QtGui import QIcon, QAction
+from PyQt6.QtCore import Qt, QSize, QRectF
+from PyQt6.QtGui import QIcon, QAction, QPixmap, QPainter, QColor, QPen, QBrush, QPainterPath, QLinearGradient
 from traducoes import tr
 from ajuda import GerenciadorAjuda
 from ui.custom_widgets import LabelImagemResponsiva
@@ -48,6 +49,48 @@ class UIBuilder:
         UIBuilder._construir_painel_lateral(main_window)
 
     @staticmethod
+    def _criar_icone_cd() -> QIcon:
+        caminho_icone = os.path.join("icones", "cd_dvd.png")
+        if os.path.exists(caminho_icone):
+            return QIcon(caminho_icone)
+
+        tamanho = 72
+        pixmap = QPixmap(tamanho, tamanho)
+        pixmap.fill(Qt.GlobalColor.transparent)
+
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        caminho_disco = QPainterPath()
+        caminho_disco.addEllipse(QRectF(6, 6, 60, 60))
+        caminho_furo = QPainterPath()
+        caminho_furo.addEllipse(QRectF(29, 29, 14, 14))
+        caminho_anel = caminho_disco.subtracted(caminho_furo)
+
+        grad = QLinearGradient(6, 6, 66, 66)
+        grad.setColorAt(0.0, QColor("#d8e6f3"))
+        grad.setColorAt(0.35, QColor("#7ab8e6"))
+        grad.setColorAt(0.5, QColor("#f0f6fc"))
+        grad.setColorAt(0.65, QColor("#007acc"))
+        grad.setColorAt(1.0, QColor("#a8c6df"))
+
+        painter.setPen(QPen(QColor("#007acc"), 2.0))
+        painter.setBrush(QBrush(grad))
+        painter.drawPath(caminho_anel)
+
+        painter.setPen(QPen(QColor("#4a6b82"), 1.5))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(QRectF(23, 23, 26, 26))
+
+        pen_reflexo = QPen(QColor(255, 255, 255, 160), 2.5)
+        painter.setPen(pen_reflexo)
+        painter.drawArc(QRectF(14, 14, 44, 44), 45 * 16, 55 * 16)
+        painter.drawArc(QRectF(14, 14, 44, 44), 225 * 16, 55 * 16)
+
+        painter.end()
+        return QIcon(pixmap)
+
+    @staticmethod
     def _construir_toolbar(main_window):
         # 2. Barra de Status para feedback ao usuário
         main_window.statusBar().showMessage(tr("status_pronto"))
@@ -63,6 +106,14 @@ class UIBuilder:
         main_window.action_abrir.setIcon(QIcon(os.path.join("icones", "abrir_pasta.png")))
         main_window.action_abrir.setStatusTip(tr("tip_abrir"))
         main_window.action_abrir.triggered.connect(main_window.abrir_pasta_dialog)
+
+        # Botão: Carregar Exame de CD/DVD
+        main_window.btn_carregar_cd = QToolButton(main_window)
+        main_window.btn_carregar_cd.setIcon(UIBuilder._criar_icone_cd())
+        main_window.btn_carregar_cd.setIconSize(QSize(36, 36))
+        main_window.btn_carregar_cd.setToolTip(tr("tip_cd"))
+        main_window.btn_carregar_cd.setStatusTip(tr("tip_cd"))
+        main_window.btn_carregar_cd.clicked.connect(main_window.carregar_cd_dvd_dialog)
         
         # Ação: Anonimizar e Exportar
         main_window.action_anonimizar = QAction(tr("btn_anonimizar"), main_window)
@@ -299,6 +350,7 @@ class UIBuilder:
 
         # ORDENAÇÃO FINAL DA BARRA DE FERRAMENTAS
         main_window.toolbar.addAction(main_window.action_abrir)
+        main_window.toolbar.addWidget(main_window.btn_carregar_cd)
         main_window.toolbar.addAction(main_window.action_anonimizar)
         main_window.toolbar.addSeparator()
         
