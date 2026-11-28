@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
-import numpy as np
 from PyQt6.QtCore import Qt
-from vtkmodules.vtkCommonDataModel import vtkImageData
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -25,11 +23,15 @@ from core.utils_profiling import profiler_time
 from core.viewer_store import ViewerStore
 from core.volume_bridge import resolve_sitk_image, sitk_to_vtk_and_numpy
 from processamento_imagem.precheck_dsa import PrecheckResult, validate_dsa_pair
+from processamento_imagem.windowing_mr import calcular_auto_window_mr
 from processamento_imagem.threads_subtracao import (
     ThreadExtracaoVascularRMRapida,
     ThreadSubtracaoLenta,
     ThreadSubtracaoSemente,
 )
+
+if TYPE_CHECKING:
+    from vtkmodules.vtkCommonDataModel import vtkImageData
 
 logger = logging.getLogger(__name__)
 
@@ -452,11 +454,9 @@ class GerenciadorProcessamento:
 
         is_mr = prop_ref.get("Modality", "") == "MR"
         if is_mr:
-            min_val = float(np.min(np_array))
-            p99_9 = float(np.percentile(np_array, 99.9))
-            if p99_9 > min_val:
-                ww = p99_9 - min_val
-                wl = min_val + (ww / 2.0)
+            res_ww_wl = calcular_auto_window_mr(np_array)
+            if res_ww_wl is not None:
+                ww, wl = res_ww_wl
                 prop_ref["WindowWidth"] = str(ww)
                 prop_ref["WindowCenter"] = str(wl)
                 logger.info("[MR WINDOWING - PÓS-EXTRAÇÃO] WW=%.1f WL=%.1f", ww, wl)

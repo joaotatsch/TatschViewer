@@ -7,24 +7,27 @@ from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 
 from core.protocols import ViewerShellProtocol
 from core.render_scheduler import RenderScheduler
-from core.task_runner import TaskContext, TaskRunner
 from exibicao.hardware_profile import (
     detect_hardware_profile,
     get_active_hardware_profile,
     is_profile_pending,
 )
+from .disseccao_3d import executar_corte_bisturi, resetar_corte_bisturi
 from .navegacao_2d import Navegador2D
 from .navegacao_3d import Navegador3D
 from .filtros_eventos import FiltroEventosDicom, FiltroEventosDicom3D
 
 logger = logging.getLogger(__name__)
 
+
 class CoordenadorNavegacao(QObject):
     """
-    Coordenará as interações globais de navegação, mapeando os inputs de teclado/mouse
-    para direcionar as atualizações nos modos 2D (MPR) e 3D (lazy OpenGL) do visualizador.
+    Coordena as interações globais de navegação, mapeando inputs de teclado/mouse
+    para direcionar atualizações nos modos 2D (MPR) e 3D (lazy OpenGL) do visualizador.
     """
+
     filtros_eventos: Dict[str, Any]
+
     def __init__(
         self,
         parent: Optional[QObject] = None,
@@ -36,7 +39,6 @@ class CoordenadorNavegacao(QObject):
         self.render_scheduler: RenderScheduler = (
             sched_host if isinstance(sched_host, RenderScheduler) else RenderScheduler(interval_ms=16, parent=self)
         )
-        # Conecta as classes de navegação subalternas
         self.navegador_2d = Navegador2D()
         self.navegador_3d = Navegador3D()
         self.filtros_eventos = {}
@@ -45,7 +47,6 @@ class CoordenadorNavegacao(QObject):
         self.pontos_corte: List[Any] = []
         self.renderer_corte: Any = None
 
-        # Estado para inicialização lazy do viewport 3D
         self._vtk_image_ref: Any = None
         self._quadrante_3d_ref: Any = None
         self._janelamento_cb_ref: Optional[Callable[[float, float], None]] = None
@@ -56,9 +57,11 @@ class CoordenadorNavegacao(QObject):
         self._overlays_3d_pendente: bool = True
 
         from medidas import CoordenadorMedidas
+
         self.coordenador_medidas = CoordenadorMedidas()
 
         from manipulacao_da_imagem.reslice import OperadorInteracaoReslice
+
         self.operador_interacao_reslice = OperadorInteracaoReslice(self.navegador_2d)
 
     def _ativar_pipeline_3d(self, vtk_image: vtkImageData, quadrante_3d: Any) -> bool:
@@ -87,13 +90,15 @@ class CoordenadorNavegacao(QObject):
         )
         quadrante_3d.interactor.installEventFilter(filtro_3d)
         self.filtros_eventos["3D"] = filtro_3d
-        # Se o usuário já ativou o Bisturi antes do 3D lazy nascer, sincroniza o modo imediatamente
-        if any(getattr(f, "ferramenta_ativa", "Normal") == "Bisturi" for k, f in self.filtros_eventos.items() if k != "3D"):
+        if any(
+            getattr(f, "ferramenta_ativa", "Normal") == "Bisturi"
+            for k, f in self.filtros_eventos.items()
+            if k != "3D"
+        ):
             filtro_3d.ferramenta_ativa = "Bisturi"
         self.navegador_3d.inicializar_orientadores(quadrante_3d.interactor)
         self._3d_inicializado = True
 
-        # Aplica estado pendente acumulado enquanto o 3D estava em modo lazy
         if self._hud_3d_pendente is not None:
             self.navegador_3d.atualizar_metadados_hud(self._hud_3d_pendente)
         if self._preset_3d_pendente == "angio":
@@ -162,15 +167,21 @@ class CoordenadorNavegacao(QObject):
         if self._3d_inicializado and self.navegador_3d.is_configurado():
             self.navegador_3d.atualizar_transfer_functions(ww, wl, is_mr=is_mr)
 
-    def inicializar_visualizacao(self, vtk_image: vtkImageData, quadrantes_interactors: Dict[str, Any], janelamento_callback: Optional[Callable[[float, float], None]] = None, espessura_callback: Optional[Callable[[float], None]] = None) -> None:
+    def inicializar_visualizacao(
+        self,
+        vtk_image: vtkImageData,
+        quadrantes_interactors: Dict[str, Any],
+        janelamento_callback: Optional[Callable[[float, float], None]] = None,
+        espessura_callback: Optional[Callable[[float], None]] = None,
+    ) -> None:
         """
         Distribui o volume para os quadrantes 2D e configura o 3D apenas quando visível
         (Lazy OpenGL para economizar VRAM/GPU em modos 1-up e 3-up).
         """
-        if hasattr(self, 'filtros_eventos') and self.filtros_eventos:
-            for nome, filtro in list(self.filtros_eventos.items()):
+        if hasattr(self, "filtros_eventos") and self.filtros_eventos:
+            for _nome, filtro in list(self.filtros_eventos.items()):
                 try:
-                    if filtro and hasattr(filtro, 'interactor') and filtro.interactor:
+                    if filtro and hasattr(filtro, "interactor") and filtro.interactor:
                         filtro.interactor.removeEventFilter(filtro)
                 except Exception:
                     pass
@@ -180,7 +191,6 @@ class CoordenadorNavegacao(QObject):
         self._quadrante_3d_ref = quadrantes_interactors.get("3D")
         self._3d_inicializado = False
 
-        # 1. Filtra os renderizadores 2D e detecta HardwareProfile na primeira janela visível
         renderers_2d = {}
         primeiro_rw: Any = None
 
@@ -197,7 +207,6 @@ class CoordenadorNavegacao(QObject):
 
         self.navegador_2d.configurar_mpr(vtk_image, renderers_2d)
 
-        # 2. Instala os filtros de eventos 2D
         self.filtros_eventos = {}
         for nome, quadrante in quadrantes_interactors.items():
             if nome != "3D":
@@ -220,13 +229,11 @@ class CoordenadorNavegacao(QObject):
                 quadrante.coordenador_local = self
                 self.navegador_2d.inicializar_orientadores(quadrante.interactor, nome)
 
-        # 3. Viewport 3D: inicialização estritamente LAZY se estiver oculto!
         if self._quadrante_3d_ref is not None and not self._quadrante_3d_ref.isHidden():
             self._ativar_pipeline_3d(vtk_image, self._quadrante_3d_ref)
 
-        # 4. Inicializa Operador de MIP e Crosshair
-        from manipulacao_da_imagem.mip import OperadorProjecao
         from manipulacao_da_imagem.crosshair import OperadorCrosshair
+        from manipulacao_da_imagem.mip import OperadorProjecao
 
         self.operador_projecao = OperadorProjecao(self.navegador_2d.mappers, renderers_2d, vtk_image.GetBounds())
         cx, cy, cz = vtk_image.GetCenter()
@@ -236,7 +243,6 @@ class CoordenadorNavegacao(QObject):
         self.operador_crosshair = OperadorCrosshair()
         self.operador_crosshair.inicializar(todos_renderers)
 
-        # 5. Renderiza apenas os quadrantes fisicamente visíveis e sonda GPU com contexto OpenGL já ativo
         primeiro_rw_renderizado: Any = None
         for quadrante in quadrantes_interactors.values():
             if not quadrante.isHidden() and quadrante.interactor and quadrante.interactor.GetRenderWindow():
@@ -248,12 +254,17 @@ class CoordenadorNavegacao(QObject):
             detect_hardware_profile(primeiro_rw_renderizado)
 
     def alternar_modo_navegacao(self, modo: str) -> None:
-        """
-        Alterna as ferramentas e interações do usuário de acordo com o modo ativo.
-        """
+        """Alterna as ferramentas e interações do usuário de acordo com o modo ativo."""
         pass
 
-    def inicializar_tela_dinamica(self, nome_visao: str, vtk_image: vtkImageData, quadrante: Any, janelamento_cb: Optional[Callable[[float, float], None]], espessura_cb: Optional[Callable[[float], None]]) -> None:
+    def inicializar_tela_dinamica(
+        self,
+        nome_visao: str,
+        vtk_image: vtkImageData,
+        quadrante: Any,
+        janelamento_cb: Optional[Callable[[float, float], None]],
+        espessura_cb: Optional[Callable[[float], None]],
+    ) -> None:
         self.navegador_2d.adicionar_visao_independente(nome_visao, vtk_image, quadrante.renderer)
         filtro = FiltroEventosDicom(
             nome_visao,
@@ -272,7 +283,7 @@ class CoordenadorNavegacao(QObject):
         quadrante.filtro_dicom = filtro
         quadrante.interactor.coordenador_local = self
         quadrante.coordenador_local = self
-        
+
         self.navegador_2d.inicializar_orientadores(quadrante.interactor, nome_visao)
         rw = quadrante.interactor.GetRenderWindow()
         if rw is not None:
@@ -281,103 +292,16 @@ class CoordenadorNavegacao(QObject):
                 detect_hardware_profile(rw)
 
     def aplicar_bisturi(self, cortar_fora: bool = False) -> None:
-        """Coleta os pontos, executa o OperadorBisturi via TaskRunner (assíncrono) e atualiza mappers."""
-        if not hasattr(self, 'pontos_corte') or len(self.pontos_corte) < 3:
-            return
-        if self.renderer_corte is None:
-            return
+        """Delega execução do corte volumétrico 3D (Bisturi) para `navegacao.disseccao_3d`."""
+        executar_corte_bisturi(self, cortar_fora=cortar_fora)
 
-        if self.navegador_3d.volume_ator is None:
-            self.garantir_3d_inicializado()
-
-        volume_atual = (
-            self.navegador_3d.volume_ator.GetMapper().GetInput()
-            if self.navegador_3d.volume_ator is not None
-            else self.navegador_2d.volume_ativo
-        )
-        if volume_atual is None:
-            return
-
-        if not hasattr(self, 'volume_original_bisturi'):
-            self.volume_original_bisturi = vtkImageData()
-            self.volume_original_bisturi.DeepCopy(volume_atual)
-
-        from manipulacao_da_imagem.bisturi import OperadorBisturi
-
-        win = self.viewer_host if self.viewer_host is not None else self.parent()
-        prop_dicom = getattr(win, "_prop_dicom_ref", None) if win else None
-        is_mr = isinstance(prop_dicom, dict) and prop_dicom.get("Modality", "") == "MR"
-        bg_val = 0 if is_mr else -1024
-        manter_interior = cortar_fora
-        pontos_snapshot = list(self.pontos_corte)
-        renderer_snapshot = self.renderer_corte
-
-        def _finalizar_corte(novo_volume: Any) -> None:
-            if win and hasattr(win, "on_cursor_espera"):
-                win.on_cursor_espera(False)
-            if novo_volume is None:
-                return
-            self._vtk_image_ref = novo_volume
-            self.navegador_2d.update_volume_data(novo_volume)
-            self.navegador_3d.update_volume_data(novo_volume)
-            self.limpar_bisturi_todas_telas(render=True)
-            if win and hasattr(win, "on_status_mensagem"):
-                win.on_status_mensagem("Corte 3D (Bisturi) aplicado com sucesso.")
-
-        runner = getattr(win, "task_runner", None) if win else None
-        if isinstance(runner, TaskRunner):
-            if win and hasattr(win, "on_cursor_espera"):
-                win.on_cursor_espera(True)
-            if win and hasattr(win, "on_status_mensagem"):
-                win.on_status_mensagem("Aplicando corte volumétrico 3D (Bisturi)...")
-
-            # Extração da câmera ocorre na main thread (OpenGL/renderer) antes do worker CPU
-            operador = OperadorBisturi(volume_atual)
-            poly_extrudado = operador.preparar_geometria_corte(pontos_snapshot, renderer_snapshot)
-
-            def _worker_bisturi(ctx: TaskContext) -> Any:
-                ctx.check_cancelled()
-                return operador.aplicar_stencil_extrudado(
-                    poly_extrudado, manter_interior=manter_interior, background_value=bg_val
-                )
-
-            def _on_bisturi_err(err: str) -> None:
-                logger.error("Erro no corte 3D do Bisturi: %s", err)
-                if win and hasattr(win, "on_cursor_espera"):
-                    win.on_cursor_espera(False)
-                if win and hasattr(win, "on_status_mensagem"):
-                    win.on_status_mensagem(f"Erro ao aplicar bisturi: {err}")
-
-            handle = runner.submit(_worker_bisturi, name="bisturi_3d_cut")
-            handle.signals.finished.connect(_finalizar_corte)
-            handle.signals.error.connect(_on_bisturi_err)
-            return
-
-        # Fallback síncrono (ex.: testes isolados sem TaskRunner)
-        operador = OperadorBisturi(volume_atual)
-        novo_volume = operador.cortar(
-            pontos_snapshot,
-            renderer_snapshot,
-            manter_interior,
-            background_value=bg_val,
-        )
-        _finalizar_corte(novo_volume)
-        
     def resetar_bisturi(self) -> None:
-        """Restaura o volume original do exame e limpa qualquer contorno 2D pendente."""
-        if hasattr(self, 'volume_original_bisturi'):
-            volume_restaurado = vtkImageData()
-            volume_restaurado.DeepCopy(self.volume_original_bisturi)
-            self._vtk_image_ref = volume_restaurado
-
-            self.navegador_2d.update_volume_data(volume_restaurado)
-            self.navegador_3d.update_volume_data(volume_restaurado)
-
-        self.limpar_bisturi_todas_telas(render=True)
+        """Delega restauração do volume original do Bisturi para `navegacao.disseccao_3d`."""
+        resetar_corte_bisturi(self)
 
     def disparar_extracao_semente(self, pos: Any) -> None:
-        if self.parent() and hasattr(self.parent(), 'disparar_extracao_semente'):
-            getattr(self.parent(), 'disparar_extracao_semente')(pos)
+        if self.parent() and hasattr(self.parent(), "disparar_extracao_semente"):
+            getattr(self.parent(), "disparar_extracao_semente")(pos)
 
     def adicionar_semente(self, pos: List[int], actor: Any) -> None:
         self.lista_sementes.append(pos)
@@ -396,11 +320,10 @@ class CoordenadorNavegacao(QObject):
                 for actor in self.atores_sementes:
                     if renderer.HasViewProp(actor):
                         renderer.RemoveActor(actor)
-        
+
         self.lista_sementes.clear()
         self.atores_sementes.clear()
-        
+
         for visao in self.navegador_2d.renderers_2d.values():
             if visao and visao.GetRenderWindow():
                 visao.GetRenderWindow().Render()
-

@@ -11,7 +11,6 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import pydicom
-from PyQt6.QtCore import QObject
 
 from core.session_cache import get_session_index_dir
 from core.utils_profiling import profiler_time
@@ -204,9 +203,9 @@ def _listar_arquivos_recursivo(caminho_pasta: str) -> List[str]:
     return arquivos
 
 
-class CarregadorPastasDicom(QObject):
+class CarregadorPastasDicom:
     def __init__(self) -> None:
-        super().__init__()
+        pass
 
     @staticmethod
     def _obter_caminho_cache(caminho_pasta: str) -> str:

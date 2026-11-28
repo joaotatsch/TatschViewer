@@ -1,22 +1,18 @@
 # -*- coding: utf-8 -*-
 """
 Study Browser clínico (inspiração OHIF):
-- Agrupamento hierárquico por Estudo.
-- Cards com thumbnail assíncrona 64x64 (gerada via TaskRunner), badge de modalidade
-  (CT/MR/[SUB]), descrição em até 2 linhas e contagem de fatias + espessura.
-- Drag & Drop explícito via QMimeData (`application/x-tatschviewer-series`) levando
-  `series_key` (não depende de `currentItem()`).
+- Agrupamento hierárquico por Estudo (delegado a `core.study_grouping`).
+- Cards com thumbnail assíncrona 64x64 (gerada via `TaskRunner` + `carregamento.thumbnails`),
+  badge de modalidade (`CT`/`MR`/`SUB`), descrição em até 2 linhas e contagem de fatias + espessura.
+- Drag & Drop explícito via `QMimeData` (`application/x-tatschviewer-series`) levando `series_key`.
 - Facade compatível com a interface legada de `QListWidget` (`count`, `item`, `currentItem`,
-  `setCurrentRow`, `addItem`, `clear`) para migração zero-risco.
+  `setCurrentRow`, `addItem`, `clear`).
 """
 from __future__ import annotations
 
 import json
-import logging
-import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import numpy as np
 from PyQt6.QtCore import QByteArray, QMimeData, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QDrag, QImage, QPixmap
 from PyQt6.QtWidgets import (
@@ -29,80 +25,19 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from carregamento.thumbnails import gerar_thumbnail_bytes_dicom, gerar_thumbnail_bytes_sitk
+from core.study_grouping import agrupar_series_por_estudo, numero_serie_sort_key
 from core.task_runner import TaskContext, TaskRunner
 from ui.textos_e_estilos import QSS_SCROLLBAR_VIEWPORT
 
-logger = logging.getLogger(__name__)
-
 SERIES_MIME_TYPE: str = "application/x-tatschviewer-series"
 
+# Aliases de retrocompatibilidade
+_numero_serie_sort_key = numero_serie_sort_key
+_agrupar_series_por_estudo = agrupar_series_por_estudo
 
-def _numero_serie_sort_key(serie: Dict[str, Any]) -> Tuple[int, int, str]:
-    raw = str(serie.get("Number", "") or "").strip()
-    try:
-        return (0, int(raw), str(serie.get("Description", "") or ""))
-    except ValueError:
-        return (1, 0, str(serie.get("Description", "") or ""))
-
-
-def _agrupar_series_por_estudo(series: List[Dict[str, Any]]) -> List[Tuple[str, str, str, List[Dict[str, Any]]]]:
-    """
-    Agrupa séries por estudo de forma determinística e sem duplicação de cabeçalhos:
-    - Normaliza `StudyInstanceUID` (strip).
-    - Se houver exatamente 1 `StudyInstanceUID` não-vazio no exame, séries sem UID são
-      anexadas ao mesmo estudo (evitando dividir séries acima e abaixo de `"Estudo DICOM"`).
-    - Caso múltiplas séries não possuam UID, agrupa pelo diretório comum em vez de subpastas.
-    - Seleciona a melhor `StudyDescription` e `StudyDate` não-vazias dentro de cada estudo,
-      devolvendo `(chave, descricao_estudo, data_dd_mm_aaaa, itens)` para exibição em subtítulo
-      sem jamais truncar a data completa.
-    """
-    uids_validos = {
-        str(s.get("StudyInstanceUID") or "").strip()
-        for s in series
-        if str(s.get("StudyInstanceUID") or "").strip()
-    }
-    uid_unico = next(iter(uids_validos)) if len(uids_validos) == 1 else ""
-
-    dirs_sem_uid = [
-        str(s.get("Directory") or "").strip()
-        for s in series
-        if not str(s.get("StudyInstanceUID") or "").strip() and str(s.get("Directory") or "").strip()
-    ]
-    raiz_comum = "Estudo"
-    if dirs_sem_uid:
-        try:
-            raiz_comum = os.path.commonpath(dirs_sem_uid)
-        except ValueError:
-            raiz_comum = dirs_sem_uid[0]
-
-    grupos: Dict[str, List[Dict[str, Any]]] = {}
-    ordem_chaves: List[str] = []
-    for s in series:
-        uid = str(s.get("StudyInstanceUID") or "").strip()
-        if not uid:
-            uid = uid_unico if uid_unico else f"__dir__:{raiz_comum}"
-        if uid not in grupos:
-            grupos[uid] = []
-            ordem_chaves.append(uid)
-        grupos[uid].append(s)
-
-    resultado: List[Tuple[str, str, str, List[Dict[str, Any]]]] = []
-    for chave in ordem_chaves:
-        itens = sorted(grupos[chave], key=_numero_serie_sort_key)
-        study_desc = next(
-            (str(x.get("StudyDescription") or "").strip() for x in itens if str(x.get("StudyDescription") or "").strip()),
-            "Estudo DICOM",
-        )
-        study_date = next(
-            (str(x.get("StudyDate") or "").strip() for x in itens if str(x.get("StudyDate") or "").strip()),
-            "",
-        )
-        if len(study_date) == 8 and study_date.isdigit():
-            study_date_fmt = f"{study_date[6:8]}/{study_date[4:6]}/{study_date[0:4]}"
-        else:
-            study_date_fmt = study_date
-        resultado.append((chave, study_desc, study_date_fmt, itens))
-    return resultado
+ThumbDicomFn = Callable[[str, int], Optional[Tuple[bytes, int, int]]]
+ThumbSitkFn = Callable[[Any, int], Optional[Tuple[bytes, int, int]]]
 
 
 class _ElidedStudyTitleLabel(QLabel):
@@ -154,8 +89,7 @@ class StudyHeaderWidget(QWidget):
         if data_fmt:
             partes_sub.append(data_fmt)
         if qtd_series > 0:
-            suf = "série" if qtd_series == 1 else "séries"
-            partes_sub.append(f"{qtd_series} {suf}")
+            partes_sub.append(f"{qtd_series} {'série' if qtd_series == 1 else 'séries'}")
 
         self.lbl_data = QLabel(" · ".join(partes_sub), self)
         self.lbl_data.setStyleSheet("color: #7cc7ff; font-size: 10px; font-weight: 600; background: transparent;")
@@ -163,70 +97,6 @@ class StudyHeaderWidget(QWidget):
             lay.addWidget(self.lbl_data)
         else:
             self.lbl_data.hide()
-
-
-def gerar_thumbnail_bytes_dicom(caminho_arquivo: str, size: int = 64) -> Optional[Tuple[bytes, int, int]]:
-    """
-    Decodifica apenas 1 fatia central (baixo custo de RAM/CPU) e devolve
-    `(bytes_uint8_grayscale, largura, altura)` pronto para criar `QImage` na main thread.
-    """
-    try:
-        import SimpleITK as sitk
-
-        img = sitk.ReadImage(caminho_arquivo)
-        arr = sitk.GetArrayFromImage(img)
-        if arr.ndim == 3:
-            arr = arr[arr.shape[0] // 2]
-        elif arr.ndim == 4:
-            arr = arr[arr.shape[0] // 2, :, :, 0]
-        if arr.ndim == 3 and arr.shape[-1] in (3, 4):
-            arr = 0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
-        if arr.ndim != 2 or arr.size == 0:
-            return None
-
-        arr_f = arr.astype(np.float32, copy=False)
-        p_lo, p_hi = float(np.percentile(arr_f, 2.0)), float(np.percentile(arr_f, 98.0))
-        if p_hi <= p_lo:
-            p_hi = p_lo + 1.0
-        norm = np.clip((arr_f - p_lo) / (p_hi - p_lo), 0.0, 1.0)
-        u8 = (norm * 255.0).astype(np.uint8)
-
-        # Subamostragem simples por stride para caber em ~64x64 antes do QImage
-        h, w = u8.shape
-        step_y = max(1, h // size)
-        step_x = max(1, w // size)
-        sub = np.ascontiguousarray(u8[::step_y, ::step_x])
-        return sub.tobytes(), int(sub.shape[1]), int(sub.shape[0])
-    except Exception as exc:
-        logger.debug("Thumbnail ignorada para '%s': %s", caminho_arquivo, exc)
-        return None
-
-
-def gerar_thumbnail_bytes_sitk(sitk_image: Any, size: int = 64) -> Optional[Tuple[bytes, int, int]]:
-    """Gera thumbnail da fatia central de um volume SimpleITK virtual em RAM."""
-    try:
-        import SimpleITK as sitk
-
-        arr = sitk.GetArrayViewFromImage(sitk_image)
-        if arr.ndim == 3:
-            sl = arr[arr.shape[0] // 2]
-        elif arr.ndim == 2:
-            sl = arr
-        else:
-            return None
-        if sl.size == 0:
-            return None
-
-        arr_f = sl.astype(np.float32, copy=False)
-        p_lo, p_hi = float(np.percentile(arr_f, 5.0)), float(np.percentile(arr_f, 99.0))
-        if p_hi <= p_lo:
-            p_hi = p_lo + 1.0
-        u8 = (np.clip((arr_f - p_lo) / (p_hi - p_lo), 0.0, 1.0) * 255.0).astype(np.uint8)
-        h, w = u8.shape
-        sub = np.ascontiguousarray(u8[:: max(1, h // size), :: max(1, w // size)])
-        return sub.tobytes(), int(sub.shape[1]), int(sub.shape[0])
-    except Exception:
-        return None
 
 
 class SeriesCardWidget(QWidget):
@@ -247,7 +117,6 @@ class SeriesCardWidget(QWidget):
         lay.setContentsMargins(6, 4, 6, 4)
         lay.setSpacing(8)
 
-        # Container da thumbnail com a badge CT/MR/[SUB] sobreposta no canto superior esquerdo
         self._thumb_box = QWidget(self)
         self._thumb_box.setFixedSize(52, 52)
 
@@ -260,14 +129,12 @@ class SeriesCardWidget(QWidget):
         self.lbl_thumb.setText(modalidade or "DCM")
 
         badge_text = "SUB" if virtual else (modalidade or "DCM")
-        if virtual:
-            badge_bg = "rgba(192, 57, 43, 230)"
-        elif modalidade == "MR":
-            badge_bg = "rgba(125, 60, 152, 230)"
-        elif modalidade == "CT":
-            badge_bg = "rgba(0, 122, 204, 230)"
-        else:
-            badge_bg = "rgba(61, 70, 86, 230)"
+        badge_bg = (
+            "rgba(192, 57, 43, 230)" if virtual else
+            "rgba(125, 60, 152, 230)" if modalidade == "MR" else
+            "rgba(0, 122, 204, 230)" if modalidade == "CT" else
+            "rgba(61, 70, 86, 230)"
+        )
 
         self.lbl_badge = QLabel(badge_text, self._thumb_box)
         self.lbl_badge.setStyleSheet(
@@ -289,23 +156,17 @@ class SeriesCardWidget(QWidget):
         self.lbl_desc.setStyleSheet("color:#e4e8ef; font-size:11px; font-weight:600;")
         col_info.addWidget(self.lbl_desc)
 
-        meta_txt = f"{num_fatias} img"
-        if espessura_mm:
-            meta_txt += f" · {espessura_mm} mm"
+        meta_txt = f"{num_fatias} img" + (f" · {espessura_mm} mm" if espessura_mm else "")
         self.lbl_meta = QLabel(meta_txt, self)
         self.lbl_meta.setStyleSheet("color:#8b95a7; font-size:10px;")
         col_info.addWidget(self.lbl_meta)
         col_info.addStretch(1)
-
         lay.addLayout(col_info, stretch=1)
 
     def set_thumbnail_data(self, raw_bytes: bytes, w: int, h: int) -> None:
         qimg = QImage(raw_bytes, w, h, w, QImage.Format.Format_Grayscale8).copy()
         pix = QPixmap.fromImage(qimg).scaled(
-            50,
-            50,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
+            50, 50, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
         )
         self.lbl_thumb.setPixmap(pix)
         self.lbl_badge.raise_()
@@ -333,9 +194,17 @@ class StudyBrowserWidget(QTreeWidget):
 
     itemDoubleClicked = pyqtSignal(object)  # emite SeriesBrowserItemAdapter
 
-    def __init__(self, parent: Optional[QWidget] = None, task_runner: Optional[TaskRunner] = None) -> None:
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        task_runner: Optional[TaskRunner] = None,
+        dicom_thumb_fn: Optional[ThumbDicomFn] = None,
+        sitk_thumb_fn: Optional[ThumbSitkFn] = None,
+    ) -> None:
         super().__init__(parent)
         self._task_runner = task_runner
+        self._dicom_thumb_fn: ThumbDicomFn = dicom_thumb_fn or gerar_thumbnail_bytes_dicom
+        self._sitk_thumb_fn: ThumbSitkFn = sitk_thumb_fn or gerar_thumbnail_bytes_sitk
         self.setHeaderHidden(True)
         self.setIndentation(10)
         self.setAnimated(True)
@@ -403,13 +272,10 @@ class StudyBrowserWidget(QTreeWidget):
 
     def popular_series(self, series: List[Dict[str, Any]]) -> None:
         self.clear()
-        grupos = _agrupar_series_por_estudo(series)
+        grupos = agrupar_series_por_estudo(series)
         for study_key, study_desc, study_date, itens_estudo in grupos:
             study_node = self._obter_ou_criar_no_estudo(
-                study_key,
-                study_desc,
-                study_date,
-                qtd_series=len(itens_estudo),
+                study_key, study_desc, study_date, qtd_series=len(itens_estudo)
             )
             for s in itens_estudo:
                 s_id = str(s["SeriesID"])
@@ -458,8 +324,7 @@ class StudyBrowserWidget(QTreeWidget):
                 self._cards_by_key[s_id] = card
 
                 if files:
-                    mid_file = files[len(files) // 2]
-                    self._agendar_thumbnail_arquivo(s_id, mid_file)
+                    self._agendar_thumbnail_arquivo(s_id, files[len(files) // 2])
 
         if self._series_items:
             self.setCurrentRow(0)
@@ -468,9 +333,11 @@ class StudyBrowserWidget(QTreeWidget):
         if self._task_runner is None:
             return
 
+        thumb_fn = self._dicom_thumb_fn
+
         def _worker(ctx: TaskContext) -> Optional[Tuple[bytes, int, int]]:
             ctx.check_cancelled()
-            return gerar_thumbnail_bytes_dicom(caminho_mid)
+            return thumb_fn(caminho_mid, 64)
 
         handle = self._task_runner.submit(_worker, name=f"thumb_{series_key[:8]}")
 
@@ -520,7 +387,7 @@ class StudyBrowserWidget(QTreeWidget):
             parent=self,
         )
         if sitk_img is not None:
-            res_thumb = gerar_thumbnail_bytes_sitk(sitk_img)
+            res_thumb = self._sitk_thumb_fn(sitk_img, 64)
             if res_thumb is not None:
                 card.set_thumbnail_data(*res_thumb)
 
@@ -535,7 +402,6 @@ class StudyBrowserWidget(QTreeWidget):
     def resolver_serie_por_key(self, series_key: str) -> Optional[Dict[str, Any]]:
         return self._series_by_key.get(series_key)
 
-    # --- API compatível com QListWidget ---
     def count(self) -> int:
         return len(self._series_items)
 
@@ -562,7 +428,6 @@ class StudyBrowserWidget(QTreeWidget):
         elif isinstance(item, QTreeWidgetItem):
             super().setCurrentItem(item)
 
-    # --- Drag & Drop explícito via QMimeData com `series_key` ---
     def startDrag(self, supportedActions: Qt.DropAction) -> None:
         cur = super().currentItem()
         if cur is None:

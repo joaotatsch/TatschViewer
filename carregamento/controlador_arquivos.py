@@ -3,17 +3,14 @@ import os
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QObject
-
 from carregamento.carregamento_arquivos_zip import CarregadorArquivosZip
 from carregamento.carregamento_pastas_dicom import CarregadorPastasDicom
 from core.protocols import ViewerShellProtocol
 from core.utils_profiling import profiler_time
 
 
-class ControladorArquivos(QObject):
+class ControladorArquivos:
     def __init__(self, main_window: Optional[ViewerShellProtocol] = None) -> None:
-        super().__init__()
         self.main_window: Optional[ViewerShellProtocol] = main_window
 
     @profiler_time

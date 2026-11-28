@@ -554,8 +554,7 @@ class GerenciadorFerramentas:
 
     def on_box_adjust_toggled(self, checked: bool) -> None:
         try:
-            from vtkmodules.vtkCommonCore import vtkCommand
-            from vtkmodules.vtkInteractionWidgets import vtkBoxWidget2, vtkWidgetEvent
+            from navegacao.disseccao_3d import sincronizar_crop_widgets_2d
 
             if checked:
                 self._desativar_outras_ferramentas("action_caixa_recorte")
@@ -588,54 +587,15 @@ class GerenciadorFerramentas:
                         elif filtro.ferramenta_ativa == "CropBox":
                             filtro.ferramenta_ativa = "Normal"
 
-            if hasattr(nav, "navegador_3d") and nav.navegador_3d is not None:
-                if hasattr(nav.navegador_3d, "mostrar_caixa_recorte"):
-                    nav.navegador_3d.mostrar_caixa_recorte(checked)
+            layout_ativo = getattr(self.main_window.coordenador_exibicao, "widget_layout_ativo", None)
+            visoes = getattr(layout_ativo, "visoes", {}) if layout_ativo else {}
 
-                rep_compartilhada = getattr(nav.navegador_3d, "crop_representation", None)
-                if rep_compartilhada is None:
-                    return
+            def renderizar_todas_as_telas(_obj: Any, _event: Any) -> None:
+                for visao in visoes.values():
+                    if hasattr(visao, "interactor") and visao.interactor and visao.interactor.GetRenderWindow():
+                        visao.interactor.GetRenderWindow().Render()
 
-                layout_ativo = getattr(self.main_window.coordenador_exibicao, "widget_layout_ativo", None)
-                visoes = getattr(layout_ativo, "visoes", {}) if layout_ativo else {}
-
-                def renderizar_todas_as_telas(_obj: Any, _event: Any) -> None:
-                    for visao in visoes.values():
-                        if hasattr(visao, "interactor") and visao.interactor and visao.interactor.GetRenderWindow():
-                            visao.interactor.GetRenderWindow().Render()
-
-                if not hasattr(nav.navegador_3d, "crop_obs_id"):
-                    if hasattr(nav.navegador_3d, "crop_widget") and nav.navegador_3d.crop_widget:
-                        nav.navegador_3d.crop_obs_id = nav.navegador_3d.crop_widget.AddObserver(
-                            "InteractionEvent", renderizar_todas_as_telas
-                        )
-
-                nav2d = getattr(nav, "navegador_2d", None)
-                if nav2d:
-                    if not hasattr(nav2d, "crop_widgets"):
-                        nav2d.crop_widgets = {}
-
-                    for nome in ["Axial", "Coronal", "Sagital"]:
-                        if nome in visoes:
-                            if not visoes[nome].isHidden() and hasattr(visoes[nome], "garantir_interactor_inicializado"):
-                                visoes[nome].garantir_interactor_inicializado()
-                            if nome not in nav2d.crop_widgets:
-                                bw = vtkBoxWidget2()
-                                translator = bw.GetEventTranslator()
-                                translator.SetTranslation(vtkCommand.RightButtonPressEvent, vtkWidgetEvent.NoEvent)
-                                translator.SetTranslation(vtkCommand.RightButtonReleaseEvent, vtkWidgetEvent.NoEvent)
-                                bw.SetInteractor(visoes[nome].interactor)
-                                bw.SetRepresentation(rep_compartilhada)
-                                bw.SetRotationEnabled(False)
-                                bw.AddObserver(vtkCommand.InteractionEvent, renderizar_todas_as_telas)
-                                nav2d.crop_widgets[nome] = bw
-
-                            if checked:
-                                nav2d.crop_widgets[nome].EnabledOn()
-                            else:
-                                nav2d.crop_widgets[nome].EnabledOff()
-
-                renderizar_todas_as_telas(None, None)
+            sincronizar_crop_widgets_2d(nav, visoes, checked, renderizar_todas_as_telas)
         except Exception:
             logger.exception("Erro ao ajustar caixa de recorte 3D")
 

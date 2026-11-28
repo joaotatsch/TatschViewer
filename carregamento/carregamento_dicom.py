@@ -21,8 +21,8 @@ from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-from vtkmodules.util import numpy_support
 
+from carregamento.auditoria_fase import verificar_integridade_fase  # noqa: F401 (re-export)
 from core.session_cache import (
     enforce_session_cache_quota,
     get_session_volumes_dir,
@@ -987,49 +987,3 @@ class CarregadorDicom:
         )
 
         return bundle.vtk_image, bundle, bundle.np_array, propriedades
-
-
-def verificar_integridade_fase(vtk_image: Any, nome_fase_esperada: str, series_id: str) -> Optional[str]:
-    """
-    Audita a média de Unidades Hounsfield (HU) no centro do volume para detectar
-    inconsistências graves (ex: contraste/metal extremo ou ar puro em série marcada como Pré-Contraste).
-    """
-    try:
-        scalars = vtk_image.GetPointData().GetScalars()
-        if scalars is None:
-            return None
-        np_arr = numpy_support.vtk_to_numpy(scalars)
-        dims = vtk_image.GetDimensions()
-        np_vol = np_arr.reshape((dims[2], dims[1], dims[0]))
-
-        cz, cy, cx = dims[2] // 2, dims[1] // 2, dims[0] // 2
-        rz, ry, rx = 10, 10, 10
-
-        sample = np_vol[
-            max(0, cz - rz) : min(dims[2], cz + rz + 1),
-            max(0, cy - ry) : min(dims[1], cy + ry + 1),
-            max(0, cx - rx) : min(dims[0], cx + rx + 1),
-        ]
-
-        if sample.size == 0:
-            return None
-
-        media_hu = float(np.mean(sample))
-
-        if nome_fase_esperada == "Pré-Contraste":
-            if media_hu > 250.0:
-                return (
-                    f"ALERTA CLÍNICO: A série '{series_id}' identificada como Pré-Contraste apresenta "
-                    f"densidade média atipicamente alta no centro ({media_hu:.1f} HU). "
-                    f"Verifique se esta não é na verdade uma fase contrastada ou arterial."
-                )
-            elif media_hu < -900.0:
-                return (
-                    f"ALERTA DE VOLUME: A série '{series_id}' apresenta densidade média de ar puro "
-                    f"({media_hu:.1f} HU) no centro. Possível falha de reconstrução ou exame vazio."
-                )
-
-        return None
-    except Exception as exc:
-        logger.debug("Erro na verificação de integridade de fase: %s", exc)
-        return None

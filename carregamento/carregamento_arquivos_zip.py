@@ -11,8 +11,6 @@ import tempfile
 import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QObject
-
 from carregamento.carregamento_pastas_dicom import CarregadorPastasDicom
 
 logger = logging.getLogger(__name__)
@@ -115,13 +113,13 @@ def extrair_zip_seguro(
     return extracted_files
 
 
-class CarregadorArquivosZip(QObject):
+class CarregadorArquivosZip:
     """
     Gerencia o fluxo seguro de descompactação e indexação temporária de exames em `.zip`.
     """
 
     def __init__(self) -> None:
-        super().__init__()
+        pass
 
     def extrair_e_carregar(
         self,

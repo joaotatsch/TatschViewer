@@ -369,9 +369,7 @@ class GerenciadorEventosArquivos(QObject):
         self.main_window.buffers_vivos[series_id] = (sitk_image, np_view, vtk_image)
 
         try:
-            from carregamento.carregamento_dicom import verificar_integridade_fase
-            from vtkmodules.util import numpy_support
-            import numpy as np
+            from carregamento.auditoria_fase import calcular_densidade_central_hu, verificar_integridade_fase
 
             is_mr = prop_dicom.get("Modality", "") == "MR"
 
@@ -380,21 +378,7 @@ class GerenciadorEventosArquivos(QObject):
                 logger.info(log_auditoria)
                 self.sinal_status_mensagem.emit(log_auditoria)
             else:
-                scalars = vtk_image.GetPointData().GetScalars()
-                media_hu = 0.0
-                if scalars is not None:
-                    np_arr = numpy_support.vtk_to_numpy(scalars)
-                    dims = vtk_image.GetDimensions()
-                    np_vol = np_arr.reshape((dims[2], dims[1], dims[0]))
-                    cz, cy, cx = dims[2] // 2, dims[1] // 2, dims[0] // 2
-                    rz, ry, rx = 5, 5, 5
-                    sample = np_vol[
-                        max(0, cz - rz) : min(dims[2], cz + rz + 1),
-                        max(0, cy - ry) : min(dims[1], cy + ry + 1),
-                        max(0, cx - rx) : min(dims[0], cx + rx + 1),
-                    ]
-                    if sample.size > 0:
-                        media_hu = float(np.mean(sample))
+                media_hu = calcular_densidade_central_hu(vtk_image, raio=5) or 0.0
 
                 log_auditoria = f"Série: {series_id} | Densidade central estimada: {media_hu:.2f} HU"
                 logger.info(log_auditoria)

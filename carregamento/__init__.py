@@ -7,19 +7,16 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QObject
-
 from .carregamento_dicom import CarregadorDicom
 from .carregamento_pastas_dicom import CarregadorPastasDicom
 
 logger = logging.getLogger(__name__)
 
 
-class CoordenadorCarregamento(QObject):
+class CoordenadorCarregamento:
     """Coordena o escaneamento de pastas e o carregamento 1-pass zero-copy de séries DICOM."""
 
     def __init__(self) -> None:
-        super().__init__()
         self.carregador_dicom = CarregadorDicom()
         self.carregador_pastas = CarregadorPastasDicom()
 

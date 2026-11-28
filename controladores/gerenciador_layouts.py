@@ -346,11 +346,11 @@ class GerenciadorLayouts:
         return False
 
     def sincronizar_rolagem_global(self, coordenador_origem: Any, nome_visao: str, delta_mm: float) -> None:
-        from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
+        from PyQt6.QtWidgets import QWidget
 
-        interactors = self.main_window.findChildren(QVTKRenderWindowInteractor)
-        for interactor in interactors:
-            if hasattr(interactor, "filtro_dicom"):
+        widgets = self.main_window.findChildren(QWidget)
+        for interactor in widgets:
+            if hasattr(interactor, "GetRenderWindow") and hasattr(interactor, "filtro_dicom"):
                 filtro = interactor.filtro_dicom
                 if filtro and hasattr(filtro, "parent") and filtro.parent() == coordenador_origem:
                     continue
