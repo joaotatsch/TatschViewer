@@ -1,20 +1,15 @@
 # -*- coding: utf-8 -*-
+"""
+Controlador de processamento clínico (Subtração Óssea Rápida por Semente e
+Subtração Óssea Lenta com Registro 3D e Pré-Check DSA).
+"""
 from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (
-    QComboBox,
-    QDialog,
-    QDialogButtonBox,
-    QLabel,
-    QListWidgetItem,
-    QMessageBox,
-    QProgressDialog,
-    QVBoxLayout,
-)
+from PyQt6.QtWidgets import QListWidgetItem, QMessageBox, QProgressDialog
 
 from carregamento.carregamento_dicom import CarregadorDicom
 from core.protocols import ViewerShellProtocol, as_qobject, as_qwidget
@@ -23,12 +18,13 @@ from core.utils_profiling import profiler_time
 from core.viewer_store import ViewerStore
 from core.volume_bridge import resolve_sitk_image, sitk_to_vtk_and_numpy
 from processamento_imagem.precheck_dsa import PrecheckResult, validate_dsa_pair
-from processamento_imagem.windowing_mr import calcular_auto_window_mr
 from processamento_imagem.threads_subtracao import (
     ThreadExtracaoVascularRMRapida,
     ThreadSubtracaoLenta,
     ThreadSubtracaoSemente,
 )
+from processamento_imagem.windowing_mr import calcular_auto_window_mr
+from ui.dialogs_clinicos import selecionar_fases_dsa_dialog
 
 if TYPE_CHECKING:
     from vtkmodules.vtkCommonDataModel import vtkImageData
@@ -69,6 +65,17 @@ class GerenciadorProcessamento:
                 dlg.close()
                 setattr(self.main_window, attr, None)
 
+    def _abrir_progresso_dsa(self, titulo: str, mensagem: str, maximo: int = 0) -> QProgressDialog:
+        self._fechar_progresso_dsa()
+        dlg = QProgressDialog(mensagem, "Cancelar", 0, maximo, as_qwidget(self.main_window))
+        dlg.setWindowTitle(titulo)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.show()
+        self.main_window.progresso_dsa = dlg
+        return dlg
+
     def processar_sementes(self) -> None:
         if self.main_window._sitk_img_ref is None:
             QMessageBox.warning(as_qwidget(self.main_window), "Aviso", "Nenhuma série carregada para processamento.")
@@ -89,19 +96,15 @@ class GerenciadorProcessamento:
 
     def on_semente_concluida(self, sitk_img_result: Any) -> None:
         self._fechar_progresso_dsa()
-
         if hasattr(self.main_window, "action_processar_sementes"):
             self.main_window.action_processar_sementes.setEnabled(True)
-
         if (
             hasattr(self.main_window, "action_adicionar_semente")
             and self.main_window.action_adicionar_semente.isChecked()
         ):
             self.main_window.action_adicionar_semente.setChecked(False)
-
         if hasattr(self.main_window, "coordenador_navegacao") and self.main_window.coordenador_navegacao:
             self.main_window.coordenador_navegacao.limpar_sementes()
-
         self.on_subtracao_concluida(sitk_img_result)
 
     def on_erro_semente(self, mensagem: str) -> None:
@@ -119,47 +122,10 @@ class GerenciadorProcessamento:
             QMessageBox.warning(as_qwidget(self.main_window), "Aviso", "Nenhuma série carregada. Abra uma pasta DICOM primeiro.")
             return
 
-        dialog = QDialog(as_qwidget(self.main_window))
-        dialog.setWindowTitle("Subtração Óssea Lenta (Registration)")
-        dialog.setMinimumWidth(400)
-        layout = QVBoxLayout(dialog)
-
-        layout.addWidget(QLabel("Selecione a Fase Angio-TC (Com Contraste):"))
-        combo_angio = QComboBox()
-        layout.addWidget(combo_angio)
-
-        layout.addWidget(QLabel("Selecione a Fase Pré-Contraste (Sem Contraste):"))
-        combo_sem_contraste = QComboBox()
-        layout.addWidget(combo_sem_contraste)
-
-        for s in self.main_window.series_carregadas:
-            s_id = s.get("SeriesID")
-            dir_serie = s.get("Directory")
-            num_slices = len(s.get("Files", []))
-            desc_serie = s.get("Description", "Desconhecida")
-            num_serie = s.get("Number", "N/A")
-
-            texto_item = f"Série {num_serie}: {desc_serie} ({num_slices} fatias)"
-            dados_serie = {
-                "id": s_id,
-                "dir": dir_serie,
-                "files": s.get("Files", []),
-                "modality": s.get("Modality", ""),
-                "frame_uid": s.get("FrameOfReferenceUID", ""),
-            }
-            combo_angio.addItem(texto_item, userData=dados_serie)
-            combo_sem_contraste.addItem(texto_item, userData=dados_serie)
-
-        btn_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        btn_box.accepted.connect(dialog.accept)
-        btn_box.rejected.connect(dialog.reject)
-        layout.addWidget(btn_box)
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        selecao = selecionar_fases_dsa_dialog(as_qwidget(self.main_window), self.main_window.series_carregadas)
+        if selecao is None:
             return
-
-        serie_angio: Dict[str, Any] = combo_angio.currentData()
-        serie_sem: Dict[str, Any] = combo_sem_contraste.currentData()
+        serie_angio, serie_sem = selecao
 
         if serie_angio["id"] == serie_sem["id"]:
             QMessageBox.warning(
@@ -167,21 +133,11 @@ class GerenciadorProcessamento:
             )
             return
 
-        # Leitura assíncrona das fases + RegistrationPrecheck (zero bloqueio na main thread)
-        self._fechar_progresso_dsa()
-        dlg_prep = QProgressDialog(
+        dlg_prep = self._abrir_progresso_dsa(
+            "Preparando Subtração Lenta",
             "Carregando fases e validando compatibilidade espacial (Pré-Check DSA)...",
-            "Cancelar",
-            0,
-            0,
-            as_qwidget(self.main_window),
+            maximo=0,
         )
-        dlg_prep.setWindowTitle("Preparando Subtração Lenta")
-        dlg_prep.setWindowModality(Qt.WindowModality.WindowModal)
-        dlg_prep.setAutoClose(False)
-        dlg_prep.setAutoReset(False)
-        dlg_prep.show()
-        self.main_window.progresso_dsa = dlg_prep
 
         raw_cache = getattr(self.main_window, "cache_series", {})
         cache_snapshot = {k: raw_cache[k] for k in raw_cache.keys()} if hasattr(raw_cache, "keys") else {}
@@ -201,7 +157,6 @@ class GerenciadorProcessamento:
 
             img_angio, bundle_angio, meta_angio = _obter_img_e_meta(serie_angio)
             img_sem, bundle_sem, meta_sem = _obter_img_e_meta(serie_sem)
-            # Libera referência temporária no VolumeBundle para evitar 2 cópias permanentes na RAM
             for b in (bundle_angio, bundle_sem):
                 if hasattr(b, "release_sitk_cache"):
                     b.release_sitk_cache()
@@ -258,14 +213,7 @@ class GerenciadorProcessamento:
         handle.signals.error.connect(_on_prep_err)
 
     def _executar_thread_dsa_lenta(self, img_sem: Any, img_angio: Any) -> None:
-        self._fechar_progresso_dsa()
-        dlg_dsa = QProgressDialog("Inicializando Registro 3D...", "Cancelar", 0, 0, as_qwidget(self.main_window))
-        dlg_dsa.setWindowTitle("Subtração Lenta")
-        dlg_dsa.setWindowModality(Qt.WindowModality.WindowModal)
-        dlg_dsa.setAutoClose(False)
-        dlg_dsa.setAutoReset(False)
-        dlg_dsa.show()
-        self.main_window.progresso_dsa = dlg_dsa
+        dlg_dsa = self._abrir_progresso_dsa("Subtração Lenta", "Inicializando Registro 3D...", maximo=0)
 
         self.main_window.thread_dsa = ThreadSubtracaoLenta(img_sem, img_angio)
         dlg_dsa.canceled.connect(self.main_window.thread_dsa.cancelar)
@@ -331,33 +279,22 @@ class GerenciadorProcessamento:
         )
 
         self.store.set_status_message("Inundando árvore vascular...")
-
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(False)
 
-        self._fechar_progresso_dsa()
         msg_progresso = "Isolamento Vascular MR (Anti-Leaking)..." if is_mr else "Iniciando subtração..."
-        dlg = QProgressDialog(msg_progresso, "Cancelar", 0, 100, as_qwidget(self.main_window))
-        dlg.setWindowTitle("Subtração Óssea Guiada")
-        dlg.setWindowModality(Qt.WindowModality.WindowModal)
-        dlg.setAutoClose(False)
-        dlg.setAutoReset(False)
-        dlg.show()
-        self.main_window.progresso_dsa = dlg
+        dlg = self._abrir_progresso_dsa("Subtração Óssea Guiada", msg_progresso, maximo=100)
 
         bundle_ref = self.main_window._sitk_img_ref
         sitk_vol = resolve_sitk_image(bundle_ref)
         if hasattr(bundle_ref, "release_sitk_cache"):
             bundle_ref.release_sitk_cache()
 
-        if is_mr:
-            self.main_window.thread_semente_dsa = ThreadExtracaoVascularRMRapida(
-                sitk_vol, index_itk
-            )
-        else:
-            self.main_window.thread_semente_dsa = ThreadSubtracaoSemente(
-                sitk_vol, index_itk
-            )
+        self.main_window.thread_semente_dsa = (
+            ThreadExtracaoVascularRMRapida(sitk_vol, index_itk)
+            if is_mr
+            else ThreadSubtracaoSemente(sitk_vol, index_itk)
+        )
 
         dlg.canceled.connect(self.main_window.thread_semente_dsa.cancelar)
         self.main_window.thread_semente_dsa.progresso_sinal.connect(self.atualizar_progresso_dsa)
@@ -375,7 +312,6 @@ class GerenciadorProcessamento:
         if not hasattr(self.main_window, "_sitk_img_ref") or self.main_window._sitk_img_ref is None:
             QMessageBox.warning(as_qwidget(self.main_window), "Aviso", "Nenhuma série carregada para subtração.")
             return
-
         self.ativar_ferramenta_semente_dsa()
 
     def on_serie_virtual_criada(self, vtk_image: vtkImageData, sitk_image: Any, nome: str) -> None:
@@ -428,9 +364,6 @@ class GerenciadorProcessamento:
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
 
-    def aplicar_subtracao_ossea_legada(self) -> None:
-        pass
-
     def on_erro_subtracao(self, mensagem: str) -> None:
         self._fechar_progresso_dsa()
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
@@ -439,7 +372,6 @@ class GerenciadorProcessamento:
 
     def on_subtracao_concluida(self, sitk_img_result: Any) -> None:
         self._fechar_progresso_dsa()
-
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
 
@@ -452,8 +384,7 @@ class GerenciadorProcessamento:
             prop_ref = {"Nome": "Volume Externo", "Modality": "CT"}
             self.main_window._prop_dicom_ref = prop_ref
 
-        is_mr = prop_ref.get("Modality", "") == "MR"
-        if is_mr:
+        if prop_ref.get("Modality", "") == "MR":
             res_ww_wl = calcular_auto_window_mr(np_array)
             if res_ww_wl is not None:
                 ww, wl = res_ww_wl
@@ -476,7 +407,9 @@ class GerenciadorProcessamento:
 
             self.main_window.coordenador_exibicao.show()
             self.main_window.setCentralWidget(self.main_window.coordenador_exibicao)
-            self.main_window.coordenador_navegacao = CoordenadorNavegacao(as_qobject(self.main_window), viewer_host=self.main_window)
+            self.main_window.coordenador_navegacao = CoordenadorNavegacao(
+                as_qobject(self.main_window), viewer_host=self.main_window
+            )
             self.main_window.coordenador_navegacao.inicializar_visualizacao(
                 vtk_image,
                 self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,

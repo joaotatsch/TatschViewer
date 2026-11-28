@@ -16,13 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from PyQt6.QtCore import QByteArray, QMimeData, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QDrag, QImage, QPixmap
 from PyQt6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QListWidgetItem,
-    QTreeWidget,
-    QTreeWidgetItem,
-    QVBoxLayout,
-    QWidget,
+    QHBoxLayout, QLabel, QListWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from carregamento.thumbnails import gerar_thumbnail_bytes_dicom, gerar_thumbnail_bytes_sitk
@@ -66,12 +60,8 @@ class StudyHeaderWidget(QWidget):
     """Cabeçalho de estudo com elide apenas na descrição e data completa (`DD/MM/AAAA`) sempre visível."""
 
     def __init__(
-        self,
-        descricao: str,
-        data_fmt: str = "",
-        qtd_series: int = 0,
-        icone_prefixo: str = "📁",
-        parent: Optional[QWidget] = None,
+        self, descricao: str, data_fmt: str = "", qtd_series: int = 0,
+        icone_prefixo: str = "📁", parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -211,8 +201,12 @@ class StudyBrowserWidget(QTreeWidget):
         self.setDragEnabled(True)
         self.setDefaultDropAction(Qt.DropAction.CopyAction)
         self.setUniformRowHeights(False)
-        self.verticalScrollBar().setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
-        self.horizontalScrollBar().setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
+        vsb = self.verticalScrollBar()
+        if vsb is not None:
+            vsb.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
+        hsb = self.horizontalScrollBar()
+        if hsb is not None:
+            hsb.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
 
         self._study_nodes: Dict[str, QTreeWidgetItem] = {}
         self._study_headers: Dict[str, StudyHeaderWidget] = {}
@@ -410,7 +404,7 @@ class StudyBrowserWidget(QTreeWidget):
             return self._adapters.get(id(self._series_items[index]))
         return None
 
-    def currentItem(self) -> Optional[SeriesBrowserItemAdapter]:
+    def currentItem(self) -> Optional[SeriesBrowserItemAdapter]:  # type: ignore[override]
         cur = super().currentItem()
         if cur is not None:
             return self._adapters.get(id(cur))
@@ -436,8 +430,9 @@ class StudyBrowserWidget(QTreeWidget):
         if not isinstance(dados, dict):
             return
 
-        payload_mime = {
-            "series_key": str(dados.get("series_key") or dados.get("id") or ""),
+        series_key = str(dados.get("series_key") or dados.get("id") or "")
+        payload_mime: Dict[str, Any] = {
+            "series_key": series_key,
             "id": str(dados.get("id") or ""),
             "virtual": bool(dados.get("virtual", False)),
         }
@@ -446,7 +441,7 @@ class StudyBrowserWidget(QTreeWidget):
 
         drag = QDrag(self)
         drag.setMimeData(mime)
-        card = self._cards_by_key.get(payload_mime["series_key"])
+        card = self._cards_by_key.get(series_key)
         if card is not None:
             drag.setPixmap(card.grab())
         drag.exec(Qt.DropAction.CopyAction)
