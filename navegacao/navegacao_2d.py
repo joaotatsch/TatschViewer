@@ -1,14 +1,24 @@
+# -*- coding: utf-8 -*-
 """
-Módulo de coordenação de navegação bidimensional (MPR).
+Módulo de coordenação de navegação bidimensional (MPR) com HUD padronizado
+nos 4 cantos (estilo OHIF), leitura HU/SI sob o cursor e reset de câmera.
 """
-from typing import Any, Dict, List, Optional, Tuple
-from PyQt6.QtCore import QObject
-import vtk
+from __future__ import annotations
+
 import math
-import time
+from typing import Any, Dict, List, Optional, Tuple
+
+import vtk
+from PyQt6.QtCore import QObject
+
+from exibicao.formatador_hud import (
+    formatar_hud_inferior_direito,
+    formatar_hud_inferior_esquerdo,
+    formatar_hud_topo_direito,
+    formatar_texto_hud,
+)
 
 # Mapa de eixo dominante para letra anatômica RAS
-# O VTK usa o sistema RAS (Right, Anterior, Superior) para coordenadas positivas
 _EIXOS_RAS = [
     (+1, 0, 0, "R"),  # +X = Right
     (-1, 0, 0, "L"),  # -X = Left
@@ -18,16 +28,14 @@ _EIXOS_RAS = [
     (0, 0, -1, "I"),  # -Z = Inferior
 ]
 
+
 def _letra_anatomica(vetor: Tuple[float, float, float]) -> str:
-    """
-    Retorna a letra RAS da direção anatômica predominante do vetor dado.
-    Usa o maior produto escalar para encontrar o eixo mais alinhado.
-    """
+    """Retorna a letra RAS da direção anatômica predominante do vetor dado."""
     vx, vy, vz = vetor
-    mag = math.sqrt(vx*vx + vy*vy + vz*vz)
+    mag = math.sqrt(vx * vx + vy * vy + vz * vz)
     if mag < 1e-9:
         return "?"
-    vx, vy, vz = vx/mag, vy/mag, vz/mag
+    vx, vy, vz = vx / mag, vy / mag, vz / mag
     melhor_dot = -2.0
     melhor_letra = "?"
     for ax, ay, az, letra in _EIXOS_RAS:
@@ -38,73 +46,237 @@ def _letra_anatomica(vetor: Tuple[float, float, float]) -> str:
     return melhor_letra
 
 
+def _criar_ator_hud_canto(
+    renderer: Any,
+    pos_x: float,
+    pos_y: float,
+    align_right: bool = False,
+    align_top: bool = False,
+    cor: Tuple[float, float, float] = (0.82, 0.86, 0.92),
+    font_size: int = 11,
+) -> Any:
+    act = vtk.vtkTextActor()
+    tp = act.GetTextProperty()
+    tp.SetFontFamilyToArial()
+    tp.SetFontSize(font_size)
+    tp.BoldOn()
+    tp.SetColor(*cor)
+    tp.SetShadow(True)
+    if align_right:
+        tp.SetJustificationToRight()
+    else:
+        tp.SetJustificationToLeft()
+    if align_top:
+        tp.SetVerticalJustificationToTop()
+    else:
+        tp.SetVerticalJustificationToBottom()
+    act.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
+    act.GetPositionCoordinate().SetValue(pos_x, pos_y)
+    renderer.AddActor2D(act)
+    return act
+
+
 class Navegador2D(QObject):
     """
-    Coordenará como o usuário navegará e interagirá com a visualização 2D (Multiplanar Reconstruction),
-    gerenciando troca de fatias (scrolling), pan, zoom e seleção de plano.
+    Coordena visualização 2D (MPR e Multitelas), fatiamento vtkImageResliceMapper,
+    bússola anatômica RAS e overlays clínicos padronizados nos 4 cantos.
     """
+
     indicadores: Dict[str, Any]
     meta_actors: Dict[str, Any]
+    top_right_actors: Dict[str, Any]
+    bottom_left_actors: Dict[str, Any]
+    bottom_right_actors: Dict[str, Any]
     bussola_actors: Dict[str, Dict[str, Any]]
     _observadores: List[Tuple[Any, int]]
+
     def __init__(self) -> None:
         super().__init__()
-        # Guarda referências dos mappers, planos e atores para interações futuras
         self.mappers: Dict[str, Any] = {}
         self.planos: Dict[str, Any] = {}
         self.atores: Dict[str, Any] = {}
         self.volume_ativo: Any = None
+        self._volumes_por_visao: Dict[str, Any] = {}
         self.operador_reslice: Any = None
         self.indicadores = {}
         self.meta_actors = {}
+        self.top_right_actors = {}
+        self.bottom_left_actors = {}
+        self.bottom_right_actors = {}
         self.border_actors: Dict[str, Any] = {}
         self.quadrados_atores: Dict[str, Any] = {}
-        # Bússola: dicionário de {nome_plano: {direcao: vtkTextActor}}
         self.bussola_actors = {}
-        # Referências aos renderers 2D para atualizações de bússola
         self.renderers_2d: Dict[str, Any] = {}
-        # Observers VTK para atualização dinâmica de bússola
         self._observadores = []
+
+        # Estado clínico para HUD dos 4 cantos
+        self._escala_inicial_por_visao: Dict[str, float] = {}
+        self._contexto_serie: Dict[str, Any] = {}
+        self._contexto_por_visao: Dict[str, Dict[str, Any]] = {}
+        self._cursor_val_por_visao: Dict[str, Optional[float]] = {}
+        self._modo_projecao: str = "Normal"
+        self._espessura_mm: float = 0.0
+        self._sync_ativo: bool = False
+        self._overlays_visiveis: bool = True
+        self._modo_esquerdo: str = "W"
+
+    def obter_volume_visao(self, visao: str) -> Any:
+        return self._volumes_por_visao.get(visao, self.volume_ativo)
+
+    def _instalar_hud_4_cantos(self, nome_plano: str, renderer: Any) -> None:
+        # Canto Superior-Esquerdo (Metadados do paciente)
+        self.meta_actors[nome_plano] = _criar_ator_hud_canto(
+            renderer, 0.015, 0.985, align_right=False, align_top=True, cor=(0.76, 0.80, 0.86), font_size=11
+        )
+        # Canto Superior-Direito (Modalidade, Série, Espessura / Slab MIP)
+        self.top_right_actors[nome_plano] = _criar_ator_hud_canto(
+            renderer, 0.985, 0.985, align_right=True, align_top=True, cor=(0.68, 0.85, 0.98), font_size=11
+        )
+        # Canto Inferior-Esquerdo (Im X/N, Loc mm, W/L, valor HU/SI sob o cursor)
+        self.bottom_left_actors[nome_plano] = _criar_ator_hud_canto(
+            renderer, 0.015, 0.015, align_right=False, align_top=False, cor=(0.86, 0.88, 0.92), font_size=11
+        )
+        # Canto Inferior-Direito (SYNC 🔗, modo esquerdo e Zoom)
+        self.bottom_right_actors[nome_plano] = _criar_ator_hud_canto(
+            renderer, 0.985, 0.015, align_right=True, align_top=False, cor=(0.56, 0.86, 1.0), font_size=11
+        )
+
+        # Bússola anatômica RAS (meio das 4 bordas)
+        bussola: Dict[str, Any] = {}
+        posicoes_bussola = {
+            "topo": (0.50, 0.955),
+            "base": (0.50, 0.015),
+            "esq": (0.012, 0.50),
+            "dir": (0.975, 0.50),
+        }
+        for lado, pos in posicoes_bussola.items():
+            act = vtk.vtkTextActor()
+            act.SetInput("?")
+            tp = act.GetTextProperty()
+            tp.SetFontFamilyToArial()
+            tp.SetFontSize(13)
+            tp.BoldOn()
+            tp.SetColor(1.0, 0.85, 0.25)
+            tp.SetJustificationToCentered()
+            act.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
+            act.GetPositionCoordinate().SetValue(*pos)
+            renderer.AddActor2D(act)
+            bussola[lado] = act
+        self.bussola_actors[nome_plano] = bussola
+
+        self._aplicar_visibilidade_atores_visao(nome_plano, self._overlays_visiveis)
+
+    def _aplicar_visibilidade_atores_visao(self, nome_plano: str, visivel: bool) -> None:
+        for dicionario in (
+            self.meta_actors,
+            self.top_right_actors,
+            self.bottom_left_actors,
+            self.bottom_right_actors,
+        ):
+            act = dicionario.get(nome_plano)
+            if act is not None:
+                act.SetVisibility(visivel)
+        for act_b in self.bussola_actors.get(nome_plano, {}).values():
+            act_b.SetVisibility(visivel)
+
+    def _remover_atores_visao(self, nome_plano: str, renderer: Any) -> None:
+        if renderer is None:
+            return
+        for dicionario in (
+            self.atores,
+            self.meta_actors,
+            self.top_right_actors,
+            self.bottom_left_actors,
+            self.bottom_right_actors,
+        ):
+            act = dicionario.get(nome_plano)
+            if act is not None:
+                try:
+                    renderer.RemoveActor(act)
+                except Exception:
+                    pass
+        if nome_plano in self.indicadores:
+            try:
+                renderer.RemoveActor(self.indicadores[nome_plano].text_actor)
+            except Exception:
+                pass
+        for act_b in self.bussola_actors.get(nome_plano, {}).values():
+            try:
+                renderer.RemoveActor(act_b)
+            except Exception:
+                pass
 
     def atualizar_volume(self, novo_vtk_image: vtk.vtkImageData) -> None:
         self.volume_ativo = novo_vtk_image
-        self.operador_reslice.dados = novo_vtk_image
+        if self.operador_reslice is not None:
+            self.operador_reslice.dados = novo_vtk_image
         center = novo_vtk_image.GetCenter()
-        
+
         for visao, mapper in self.mappers.items():
+            self._volumes_por_visao[visao] = novo_vtk_image
             mapper.SetInputData(novo_vtk_image)
             plane = self.planos[visao]
             plane.SetOrigin(center)
             mapper.SetSlicePlane(plane)
             mapper.Update()
-            
-            # Recalibra Câmera sem destruir atores de forma dinâmica e segura
-            cam = self.renderers_2d[visao].GetActiveCamera()
-            cam.SetFocalPoint(center)
-            
-            # Trata orientações padrões ou personalizadas (que assumem Axial como padrão)
-            if visao == "Sagital":
-                cam.SetPosition(center[0] - 500, center[1], center[2])
-            elif visao == "Coronal":
-                cam.SetPosition(center[0], center[1] + 500, center[2])
+
+            self._configurar_camera_padrao_visao(visao, novo_vtk_image)
+            self.atualizar_overlays_viewport(visao)
+
+    def _configurar_camera_padrao_visao(self, nome_plano: str, vtk_image: vtk.vtkImageData) -> None:
+        renderer = self.renderers_2d.get(nome_plano)
+        if renderer is None:
+            return
+        cx, cy, cz = vtk_image.GetCenter()
+        cam = renderer.GetActiveCamera()
+        cam.SetFocalPoint(cx, cy, cz)
+        if nome_plano == "Coronal":
+            cam.SetPosition(cx, cy + 500, cz)
+            cam.SetViewUp(0, 0, 1)
+        elif nome_plano == "Sagital":
+            cam.SetPosition(cx - 500, cy, cz)
+            cam.SetViewUp(0, 0, 1)
+        else:
+            cam.SetPosition(cx, cy, cz - 500)
+            cam.SetViewUp(0, 1, 0)
+
+        cam.ParallelProjectionOn()
+        renderer.ResetCamera()
+        bounds = vtk_image.GetBounds()
+        span_x = max(1.0, bounds[1] - bounds[0])
+        span_y = max(1.0, bounds[3] - bounds[2])
+        span_z = max(1.0, bounds[5] - bounds[4])
+        if nome_plano in ("Coronal", "Sagital"):
+            half_h_mm = span_z / 2.0
+        else:
+            half_h_mm = max(span_x, span_y) / 2.0
+        escala_base = max(1.0, half_h_mm * 0.65)
+        cam.SetParallelScale(escala_base)
+        self._escala_inicial_por_visao[nome_plano] = escala_base
+        renderer.ResetCameraClippingRange()
+
+    def resetar_camera_visao(self, visao: str) -> None:
+        """Restaura enquadramento, orientação e zoom inicial da visão 2D especificada."""
+        vol = self.obter_volume_visao(visao)
+        if vol is None or visao not in self.renderers_2d:
+            return
+        plane = self.planos.get(visao)
+        if plane is not None:
+            if visao == "Coronal":
+                plane.SetNormal(0, 1, 0)
+            elif visao == "Sagital":
+                plane.SetNormal(1, 0, 0)
             else:
-                # Axial e qualquer outra tela de comparação (como Tela_1, Tela_2, etc.)
-                cam.SetPosition(center[0], center[1], center[2] - 500)
-                
-            self.renderers_2d[visao].ResetCamera()
-            cam = self.renderers_2d[visao].GetActiveCamera()
-            cam.Zoom(1.6)
-            self.renderers_2d[visao].ResetCameraClippingRange()
+                plane.SetNormal(0, 0, 1)
+        self._configurar_camera_padrao_visao(visao, vol)
+        self.atualizar_bussola()
+        self.atualizar_overlays_viewport(visao)
 
     def configurar_mpr(self, vtk_image: vtk.vtkImageData, renderers_2d: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Recebe o volume carregado e os renderizadores do Layout 4-Up (Axial, Sagital, Coronal).
-        Instancia vtkImageResliceMapper e vtkImageSlice para cada plano, configurando as câmeras.
-        """
+        """Instancia vtkImageResliceMapper, vtkImageSlice e HUD nos 4 cantos para os renderers 2D."""
         self.volume_ativo = vtk_image
-        
-        # 1. Remover observadores antigos da memória C++
-        if hasattr(self, '_observadores') and self._observadores:
+
+        if self._observadores:
             for renderer, obs_id in self._observadores:
                 try:
                     if renderer:
@@ -112,97 +284,51 @@ class Navegador2D(QObject):
                 except Exception:
                     pass
         self._observadores = []
-        
-        # 2. Remover atores do contexto dos renderizadores antigos
-        if hasattr(self, 'renderers_2d') and self.renderers_2d:
+
+        if self.renderers_2d:
             for nome_plano, renderer in self.renderers_2d.items():
-                try:
-                    if renderer:
-                        if hasattr(self, 'atores') and nome_plano in self.atores:
-                            renderer.RemoveActor(self.atores[nome_plano])
-                        if hasattr(self, 'meta_actors') and nome_plano in self.meta_actors:
-                            renderer.RemoveActor(self.meta_actors[nome_plano])
-                        if hasattr(self, 'bussola_actors') and nome_plano in self.bussola_actors:
-                            for act in self.bussola_actors[nome_plano].values():
-                                renderer.RemoveActor(act)
-                except Exception:
-                    pass
-                    
+                self._remover_atores_visao(nome_plano, renderer)
+
         self.renderers_2d = renderers_2d
-        
-        # Limpa referências locais do Python
+
         self.mappers.clear()
         self.planos.clear()
         self.atores.clear()
         self.indicadores.clear()
         self.meta_actors.clear()
+        self.top_right_actors.clear()
+        self.bottom_left_actors.clear()
+        self.bottom_right_actors.clear()
         self.bussola_actors.clear()
+        self._escala_inicial_por_visao.clear()
+        self._volumes_por_visao.clear()
+        self._cursor_val_por_visao.clear()
 
-        # Importação local das classes de manipulação de imagem
-        from manipulacao_da_imagem.reslice import OperadorReslice
         from manipulacao_da_imagem.janelamento.janelamento_2d.indicador_janelamento_2d import IndicadorJanelamento2D
+        from manipulacao_da_imagem.reslice import OperadorReslice
 
         self.operador_reslice = OperadorReslice(vtk_image)
-        self.indicadores = {}
-        self.meta_actors = {}
-        self.bussola_actors = {}
-
         center = vtk_image.GetCenter()
-
-        config_planos = {
-            "Axial": {
-                "normal": (0, 0, 1),
-                "view_up": (0, 1, 0),
-                "camera_pos": (0, 0, -1),
-                "focal_point": (0, 0, 0)
-            },
-            "Sagital": {
-                "normal": (1, 0, 0),
-                "view_up": (0, 0, 1),
-                "camera_pos": (-1, 0, 0),
-                "focal_point": (0, 0, 0)
-            },
-            "Coronal": {
-                "normal": (0, 1, 0),
-                "view_up": (0, 0, 1),
-                "camera_pos": (0, 1, 0),
-                "focal_point": (0, 0, 0)
-            }
-        }
+        cx, cy, cz = center
 
         for nome_plano, renderer in renderers_2d.items():
-            # Se for uma tela de comparação ou personalizada, herda o preset de orientação da Axial
-            config = config_planos.get(nome_plano, config_planos["Axial"])
-
-            # 1. Criação do Mapper de Fatiamento Verdadeiro (vtkImageResliceMapper)
+            self._volumes_por_visao[nome_plano] = vtk_image
             mapper = vtk.vtkImageResliceMapper()
             mapper.SetInputData(vtk_image)
-            
+
             plane = vtk.vtkPlane()
-            cx, cy, cz = center
             plane.SetOrigin(cx, cy, cz)
-            
-            cam = renderer.GetActiveCamera()
-            cam.SetFocalPoint(cx, cy, cz)
-            
             if nome_plano == "Coronal":
                 plane.SetNormal(0, 1, 0)
-                cam.SetPosition(cx, cy + 500, cz)
-                cam.SetViewUp(0, 0, 1)
             elif nome_plano == "Sagital":
                 plane.SetNormal(1, 0, 0)
-                cam.SetPosition(cx - 500, cy, cz)
-                cam.SetViewUp(0, 0, 1)
             else:
                 plane.SetNormal(0, 0, 1)
-                cam.SetPosition(cx, cy, cz - 500)
-                cam.SetViewUp(0, 1, 0)
-                
+
             mapper.SetSlicePlane(plane)
             self.mappers[nome_plano] = mapper
             self.planos[nome_plano] = plane
 
-            # 2. Criação do Ator de Fatiamento (vtkImageSlice) ANTES do ResetCamera
             ator = vtk.vtkImageSlice()
             ator.SetMapper(mapper)
             ator.GetProperty().SetColorWindow(2000)
@@ -211,183 +337,84 @@ class Navegador2D(QObject):
             renderer.AddActor(ator)
 
             mapper.Update()
-            cam.ParallelProjectionOn()
-            renderer.ResetCamera()
-            # Escala física segura em milímetros baseada nos bounds reais do volume
-            bounds = vtk_image.GetBounds()
-            span_x = max(1.0, bounds[1] - bounds[0])
-            span_y = max(1.0, bounds[3] - bounds[2])
-            span_z = max(1.0, bounds[5] - bounds[4])
-            if nome_plano in ("Coronal", "Sagital"):
-                half_h_mm = span_z / 2.0
-            else:
-                half_h_mm = max(span_x, span_y) / 2.0
-            if half_h_mm > 0.0:
-                cam.SetParallelScale(half_h_mm * 0.65)
-            renderer.ResetCameraClippingRange()
+            self._configurar_camera_padrao_visao(nome_plano, vtk_image)
 
-            # Indicador HUD de janelamento 2D
+            # Mantém IndicadorJanelamento2D oculto (W/L consolidado no canto Inferior-Esquerdo)
             indicador = IndicadorJanelamento2D(renderer)
+            indicador.text_actor.SetVisibility(False)
             self.indicadores[nome_plano] = indicador
             indicador.atualizar_valores(2000, 400)
 
-            # HUD de metadados clínicos
-            meta_act = vtk.vtkTextActor()
-            prop_txt = meta_act.GetTextProperty()
-            prop_txt.SetFontFamilyToArial()
-            prop_txt.SetFontSize(11)
-            prop_txt.BoldOn()
-            prop_txt.SetColor(0.7, 0.7, 0.7)
-            prop_txt.SetVerticalJustificationToTop()
-            meta_act.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
-            meta_act.GetPositionCoordinate().SetValue(0.02, 0.92)
-            renderer.AddActor2D(meta_act)
-            self.meta_actors[nome_plano] = meta_act
-
-            # 4. Bússola de bordas: 4 vtkTextActor (Topo/Base/Esq/Dir)
-            bussola = {}
-            posicoes_bussola = {
-                "topo": (0.50, 0.93),
-                "base": (0.50, 0.02),
-                "esq":  (0.01, 0.50),
-                "dir":  (0.93, 0.50),
-            }
-            for lado, pos in posicoes_bussola.items():
-                act = vtk.vtkTextActor()
-                act.SetInput("?")
-                tp = act.GetTextProperty()
-                tp.SetFontFamilyToArial()
-                tp.SetFontSize(14)
-                tp.BoldOn()
-                tp.SetColor(1.0, 0.85, 0.2)  # amarelo dourado
-                tp.SetJustificationToCentered()
-                act.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
-                act.GetPositionCoordinate().SetValue(*pos)
-                renderer.AddActor2D(act)
-                bussola[lado] = act
-            self.bussola_actors[nome_plano] = bussola
-
+            self._instalar_hud_4_cantos(nome_plano, renderer)
             renderer.ResetCameraClippingRange()
 
-        # Calcula bússola inicial
         self.atualizar_bussola()
+        self.atualizar_todos_overlays()
         return self.atores
 
     def adicionar_visao_independente(self, nome_visao: str, vtk_image: vtk.vtkImageData, renderer: Any) -> None:
-        t0 = time.perf_counter()
         renderer.RemoveAllViewProps()
-        
-        self.mappers.pop(nome_visao, None)
-        self.planos.pop(nome_visao, None)
-        self.atores.pop(nome_visao, None)
-        self.indicadores.pop(nome_visao, None)
-        self.meta_actors.pop(nome_visao, None)
-        self.bussola_actors.pop(nome_visao, None)
-        
+
+        for d in (
+            self.mappers,
+            self.planos,
+            self.atores,
+            self.indicadores,
+            self.meta_actors,
+            self.top_right_actors,
+            self.bottom_left_actors,
+            self.bottom_right_actors,
+            self.bussola_actors,
+            self._escala_inicial_por_visao,
+            self._cursor_val_por_visao,
+        ):
+            d.pop(nome_visao, None)
+
         from manipulacao_da_imagem.janelamento.janelamento_2d.indicador_janelamento_2d import IndicadorJanelamento2D
+
         self.renderers_2d[nome_visao] = renderer
-        
+        self._volumes_por_visao[nome_visao] = vtk_image
+
         mapper = vtk.vtkImageResliceMapper()
         mapper.SetInputData(vtk_image)
-        
+
         plane = vtk.vtkPlane()
-        center = vtk_image.GetCenter()
-        cx, cy, cz = center
+        cx, cy, cz = vtk_image.GetCenter()
         plane.SetOrigin(cx, cy, cz)
-        plane.SetNormal(0, 0, 1) # Axial by default
+        plane.SetNormal(0, 0, 1)
         mapper.SetSlicePlane(plane)
-        
+
         self.mappers[nome_visao] = mapper
         self.planos[nome_visao] = plane
-        
+
         ator = vtk.vtkImageSlice()
         ator.SetMapper(mapper)
         ator.GetProperty().SetColorWindow(2000)
         ator.GetProperty().SetColorLevel(400)
         self.atores[nome_visao] = ator
         renderer.AddActor(ator)
-        
-        cam = renderer.GetActiveCamera()
-        cam.SetFocalPoint(cx, cy, cz)
-        cam.SetPosition(cx, cy, cz - 500)
-        cam.SetViewUp(0, 1, 0)
-        
+
         mapper.Update()
-        cam.ParallelProjectionOn()
-        renderer.ResetCamera()
-        bounds = vtk_image.GetBounds()
-        half_h_mm = max(1.0, bounds[1] - bounds[0], bounds[3] - bounds[2]) / 2.0
-        cam.SetParallelScale(half_h_mm * 0.65)
-        renderer.ResetCameraClippingRange()
-        
+        self._configurar_camera_padrao_visao(nome_visao, vtk_image)
+
         indicador = IndicadorJanelamento2D(renderer)
+        indicador.text_actor.SetVisibility(False)
         self.indicadores[nome_visao] = indicador
         indicador.atualizar_valores(2000, 400)
-        
-        meta_act = vtk.vtkTextActor()
-        prop_txt = meta_act.GetTextProperty()
-        prop_txt.SetFontFamilyToArial()
-        prop_txt.SetFontSize(11)
-        prop_txt.BoldOn()
-        prop_txt.SetColor(0.7, 0.7, 0.7)
-        prop_txt.SetVerticalJustificationToTop()
-        meta_act.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
-        meta_act.GetPositionCoordinate().SetValue(0.02, 0.92)
-        renderer.AddActor2D(meta_act)
-        self.meta_actors[nome_visao] = meta_act
-        
-        bussola = {}
-        posicoes_bussola = {
-            "topo": (0.50, 0.93),
-            "base": (0.50, 0.02),
-            "esq":  (0.01, 0.50),
-            "dir":  (0.93, 0.50),
-        }
-        for lado, pos in posicoes_bussola.items():
-            act = vtk.vtkTextActor()
-            act.SetInput("?")
-            tp = act.GetTextProperty()
-            tp.SetFontFamilyToArial()
-            tp.SetFontSize(14)
-            tp.BoldOn()
-            tp.SetColor(1.0, 0.85, 0.2)
-            tp.SetJustificationToCentered()
-            act.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
-            act.GetPositionCoordinate().SetValue(*pos)
-            renderer.AddActor2D(act)
-            bussola[lado] = act
-        self.bussola_actors[nome_visao] = bussola
-        
+
+        self._instalar_hud_4_cantos(nome_visao, renderer)
         renderer.ResetCameraClippingRange()
         self.atualizar_bussola()
-        
+        self.atualizar_overlays_viewport(nome_visao)
 
     def inicializar_orientadores(self, interactor: Any, nome_plano: str) -> None:
-        """
-        Chamado pelo CoordenadorNavegacao quando o interactor Qt estiver ativo.
-        Instala um Observer de RenderEvent para atualizar a bússola dinamicamente
-        sempre que a câmera se mover (rotação 2D).
-        """
         if nome_plano not in self.renderers_2d:
             return
-
         renderer = self.renderers_2d[nome_plano]
-
-        # Observer de RenderEvent: dispara atualizar_bussola a cada frame renderizado
-        obs_id = renderer.AddObserver("ModifiedEvent", lambda obj, evt: self.atualizar_bussola())
+        obs_id = renderer.AddObserver("ModifiedEvent", lambda _obj, _evt: self.atualizar_bussola())
         self._observadores.append((renderer, obs_id))
 
     def atualizar_bussola(self) -> None:
-        """
-        Recalcula as letras anatômicas das 4 bordas para cada plano 2D
-        de acordo com a orientação atual da câmera (ViewUp e Right vector).
-
-        Convenção radiológica:
-          - Topo da tela → letra do vetor ViewUp da câmera projetado no RAS
-          - Base da tela → oposto do topo
-          - Direita da tela → proj × up (vetor Right)
-          - Esquerda da tela → oposto da direita
-        """
         for nome_plano, renderer in self.renderers_2d.items():
             if nome_plano not in self.bussola_actors:
                 continue
@@ -395,45 +422,158 @@ class Navegador2D(QObject):
             camera = renderer.GetActiveCamera()
             pos = camera.GetPosition()
             foc = camera.GetFocalPoint()
-            up  = camera.GetViewUp()
+            up = camera.GetViewUp()
 
-            # Vetor de projeção normalizado: câmera → focal (aponta para dentro da tela)
             proj = (foc[0] - pos[0], foc[1] - pos[1], foc[2] - pos[2])
-            mag_proj = math.sqrt(proj[0]**2 + proj[1]**2 + proj[2]**2)
+            mag_proj = math.sqrt(proj[0] ** 2 + proj[1] ** 2 + proj[2] ** 2)
             if mag_proj < 1e-9:
                 continue
-            proj = (proj[0]/mag_proj, proj[1]/mag_proj, proj[2]/mag_proj)
+            proj = (proj[0] / mag_proj, proj[1] / mag_proj, proj[2] / mag_proj)
 
-            # ViewUp normalizado → aponta para TOPO da tela
-            mag_up = math.sqrt(up[0]**2 + up[1]**2 + up[2]**2)
+            mag_up = math.sqrt(up[0] ** 2 + up[1] ** 2 + up[2] ** 2)
             if mag_up < 1e-9:
                 continue
-            up_n = (up[0]/mag_up, up[1]/mag_up, up[2]/mag_up)
+            up_n = (up[0] / mag_up, up[1] / mag_up, up[2] / mag_up)
 
-            # Right = proj × up_n → aponta para DIREITA da tela
-            rx = proj[1]*up_n[2] - proj[2]*up_n[1]
-            ry = proj[2]*up_n[0] - proj[0]*up_n[2]
-            rz = proj[0]*up_n[1] - proj[1]*up_n[0]
+            rx = proj[1] * up_n[2] - proj[2] * up_n[1]
+            ry = proj[2] * up_n[0] - proj[0] * up_n[2]
+            rz = proj[0] * up_n[1] - proj[1] * up_n[0]
             right = (rx, ry, rz)
 
-            # Letras anatômicas por projeção de eixo dominante
-            letra_topo  = _letra_anatomica(up_n)
-            letra_base  = _letra_anatomica((-up_n[0], -up_n[1], -up_n[2]))
-            letra_esq   = _letra_anatomica((-right[0], -right[1], -right[2]))
-            letra_dir   = _letra_anatomica(right)
-
             bussola = self.bussola_actors[nome_plano]
-            bussola["topo"].SetInput(letra_topo)
-            bussola["base"].SetInput(letra_base)
-            bussola["esq"].SetInput(letra_esq)
-            bussola["dir"].SetInput(letra_dir)
+            bussola["topo"].SetInput(_letra_anatomica(up_n))
+            bussola["base"].SetInput(_letra_anatomica((-up_n[0], -up_n[1], -up_n[2])))
+            bussola["esq"].SetInput(_letra_anatomica((-right[0], -right[1], -right[2])))
+            bussola["dir"].SetInput(_letra_anatomica(right))
+
+    # --- Gerenciamento do HUD clínico nos 4 cantos ---
+
+    def definir_contexto_serie(self, prop_dicom: Dict[str, Any], visao: Optional[str] = None) -> None:
+        copia = dict(prop_dicom or {})
+        if visao is None:
+            self._contexto_serie = copia
+            for v in self.renderers_2d.keys():
+                self._contexto_por_visao[v] = copia
+            self.atualizar_todos_overlays()
+        else:
+            self._contexto_por_visao[visao] = copia
+            if visao in self.meta_actors:
+                self.meta_actors[visao].SetInput(formatar_texto_hud(copia))
+            self.atualizar_overlays_viewport(visao)
+
+    def atualizar_projecao_overlay(self, modo: str, espessura_mm: float) -> None:
+        self._modo_projecao = modo
+        self._espessura_mm = float(espessura_mm)
+        self.atualizar_todos_overlays()
+
+    def set_sync_indicador(self, ativo: bool) -> None:
+        self._sync_ativo = bool(ativo)
+        self.atualizar_todos_overlays()
+
+    def set_modo_esquerdo_indicador(self, modo: str) -> None:
+        self._modo_esquerdo = modo.upper()
+        self.atualizar_todos_overlays()
+
+    def set_overlays_visiveis(self, visivel: bool) -> None:
+        self._overlays_visiveis = bool(visivel)
+        for visao in list(self.renderers_2d.keys()):
+            self._aplicar_visibilidade_atores_visao(visao, self._overlays_visiveis)
+
+    def _calcular_indice_e_loc(self, visao: str) -> Tuple[int, int, float]:
+        plane = self.planos.get(visao)
+        vol = self.obter_volume_visao(visao)
+        if plane is None or vol is None:
+            return 1, 1, 0.0
+
+        bounds = vol.GetBounds()
+        dims = vol.GetDimensions()
+        nx, ny, nz = plane.GetNormal()
+        axis = 0 if abs(nx) > 0.5 else (1 if abs(ny) > 0.5 else 2)
+        b_min = bounds[axis * 2]
+        b_max = bounds[axis * 2 + 1]
+        total = max(1, int(dims[axis]))
+        pos = float(plane.GetOrigin()[axis])
+        if total > 1 and b_max > b_min:
+            idx = int(round((pos - b_min) / (b_max - b_min) * (total - 1))) + 1
+        else:
+            idx = 1
+        idx = max(1, min(idx, total))
+        return idx, total, pos
+
+    def _calcular_zoom_fator(self, visao: str) -> float:
+        renderer = self.renderers_2d.get(visao)
+        if renderer is None:
+            return 1.0
+        cam = renderer.GetActiveCamera()
+        if cam is None:
+            return 1.0
+        escala_atual = float(cam.GetParallelScale())
+        escala_base = float(self._escala_inicial_por_visao.get(visao, escala_atual))
+        if escala_atual <= 1e-6:
+            return 1.0
+        return max(0.05, escala_base / escala_atual)
+
+    def atualizar_overlays_viewport(self, visao: str, cursor_valor: Optional[float] = None) -> None:
+        if cursor_valor is not None:
+            self._cursor_val_por_visao[visao] = cursor_valor
+        val_cursor = self._cursor_val_por_visao.get(visao)
+
+        prop = self._contexto_por_visao.get(visao, self._contexto_serie)
+        tr_act = self.top_right_actors.get(visao)
+        if tr_act is not None:
+            tr_act.SetInput(formatar_hud_topo_direito(prop, self._modo_projecao, self._espessura_mm))
+
+        bl_act = self.bottom_left_actors.get(visao)
+        if bl_act is not None:
+            idx, total, loc_mm = self._calcular_indice_e_loc(visao)
+            ator = self.atores.get(visao)
+            ww = float(ator.GetProperty().GetColorWindow()) if ator is not None else 2000.0
+            wl = float(ator.GetProperty().GetColorLevel()) if ator is not None else 400.0
+            mod = str(prop.get("Modality", "CT") or "CT")
+            bl_act.SetInput(
+                formatar_hud_inferior_esquerdo(
+                    indice_fatia=idx,
+                    total_fatias=total,
+                    loc_mm=loc_mm,
+                    ww=ww,
+                    wl=wl,
+                    cursor_valor=val_cursor,
+                    modalidade=mod,
+                )
+            )
+
+        br_act = self.bottom_right_actors.get(visao)
+        if br_act is not None:
+            zoom = self._calcular_zoom_fator(visao)
+            br_act.SetInput(
+                formatar_hud_inferior_direito(
+                    zoom_fator=zoom,
+                    sync_ativo=self._sync_ativo,
+                    modo_esquerdo=self._modo_esquerdo,
+                )
+            )
+
+    def atualizar_todos_overlays(self) -> None:
+        for visao in list(self.renderers_2d.keys()):
+            self.atualizar_overlays_viewport(visao)
+
+    def amostrar_valor_mundo(self, visao: str, pos_world: Tuple[float, float, float]) -> Optional[float]:
+        """Retorna a intensidade escalar (HU/SI) do voxel sob a coordenada física informada."""
+        vol = self.obter_volume_visao(visao)
+        if vol is None:
+            return None
+        try:
+            dims = vol.GetDimensions()
+            idx = [0.0, 0.0, 0.0]
+            vol.TransformPhysicalPointToContinuousIndex(pos_world, idx)
+            ix, iy, iz = int(round(idx[0])), int(round(idx[1])), int(round(idx[2]))
+            if 0 <= ix < dims[0] and 0 <= iy < dims[1] and 0 <= iz < dims[2]:
+                return float(vol.GetScalarComponentAsDouble(ix, iy, iz, 0))
+        except Exception:
+            return None
+        return None
 
     def empurrar_plano_limitado(self, plane: Any, delta_mm: float, volume: Any = None) -> None:
-        """
-        Desloca o plano ao longo de sua normal restringindo (clamping) a posição
-        aos limites físicos (bounds) do volume 3D, evitando rolagem infinita para tela preta.
-        Funciona tanto para planos ortogonais quanto oblíquos (Reslice).
-        """
         vol = volume if volume is not None else self.volume_ativo
         if vol is None:
             plane.Push(delta_mm)
@@ -449,12 +589,7 @@ class Navegador2D(QObject):
         xs = (bounds[0], bounds[1])
         ys = (bounds[2], bounds[3])
         zs = (bounds[4], bounds[5])
-        projs = [
-            x * nx + y * ny + z * nz
-            for x in xs
-            for y in ys
-            for z in zs
-        ]
+        projs = [x * nx + y * ny + z * nz for x in xs for y in ys for z in zs]
         s_min = min(projs)
         s_max = max(projs)
 
@@ -464,49 +599,32 @@ class Navegador2D(QObject):
         plane.Push(s_target - s_cur)
 
     def navegar_fatia(self, visao: str, incremento: int) -> None:
-        """
-        Navega o plano ortogonal independente empurrando (Push) o vtkPlane espacialmente.
-        """
         if visao in self.planos and self.operador_reslice:
             plane = self.planos[visao]
             spacing = self.operador_reslice.dados.GetSpacing()
             normal = plane.GetNormal()
-            
-            # Espaçamento ao longo da normal do plano
-            esp = abs(normal[0]*spacing[0]) + abs(normal[1]*spacing[1]) + abs(normal[2]*spacing[2])
+            esp = abs(normal[0] * spacing[0]) + abs(normal[1] * spacing[1]) + abs(normal[2] * spacing[2])
             self.empurrar_plano_limitado(plane, incremento * esp, self.operador_reslice.dados)
-            return None
+            self.atualizar_overlays_viewport(visao)
 
     def atualizar_janelamento(self, visao: str, ww: float, wl: float) -> None:
-        """
-        Atualiza o janelamento (ColorWindow e ColorLevel) do ator de uma visão específica,
-        atualizando também o texto do indicador visual.
-        """
-        if visao in self.atores and visao in self.indicadores:
+        if visao in self.atores:
             ator = self.atores[visao]
             ator.GetProperty().SetColorWindow(ww)
             ator.GetProperty().SetColorLevel(wl)
-            self.indicadores[visao].atualizar_valores(ww, wl)
+            if visao in self.indicadores:
+                self.indicadores[visao].atualizar_valores(ww, wl)
+            self.atualizar_overlays_viewport(visao)
 
     def aplicar_preset(self, ww: float, wl: float) -> None:
-        """
-        Aplica os valores de WW e WL em todas as visões 2D ativas simultaneamente.
-        """
         for visao in list(self.atores.keys()):
             self.atualizar_janelamento(visao, ww, wl)
 
     def atualizar_metadados_hud(self, texto: str) -> None:
-        """
-        Atualiza o texto dos metadados clínicos HUD em todos os renderizadores 2D.
-        """
-        for visao, actor in self.meta_actors.items():
+        for actor in self.meta_actors.values():
             actor.SetInput(texto)
 
     def rotacionar_plano(self, visao_base: str, visao_alvo: str, p1: Any, p2: Any) -> None:
-        """
-        Rotaciona o plano alvo em torno da normal do plano base, calculando o
-        ângulo incremental entre dois pontos de mundo capturados pelo mouse.
-        """
         import numpy as np
 
         plane_base = self.planos[visao_base]
@@ -515,55 +633,51 @@ class Navegador2D(QObject):
 
         v1 = np.array(p1) - centro
         v2 = np.array(p2) - centro
-
         axis = np.array(plane_base.GetNormal())
 
         cross_prod = np.cross(v1, v2)
-        dot_prod   = np.dot(v1, v2)
-        angle_rad  = math.atan2(np.dot(axis, cross_prod), dot_prod)
-        angle_deg  = math.degrees(angle_rad)
+        dot_prod = np.dot(v1, v2)
+        angle_rad = math.atan2(float(np.dot(axis, cross_prod)), float(dot_prod))
+        angle_deg = math.degrees(angle_rad)
 
         if abs(angle_deg) < 0.1:
             return
 
         transform = vtk.vtkTransform()
-        transform.RotateWXYZ(angle_deg, axis[0], axis[1], axis[2])
+        transform.RotateWXYZ(angle_deg, float(axis[0]), float(axis[1]), float(axis[2]))
 
-        # Gira a Normal do plano alvo
         new_normal = transform.TransformDoubleVector(plane_alvo.GetNormal())
         plane_alvo.SetNormal(new_normal)
 
-        # Gira a câmera do renderer alvo para manter a imagem em pé
         renderer_alvo = self.renderers_2d[visao_alvo]
         cam_alvo = renderer_alvo.GetActiveCamera()
         new_up = transform.TransformDoubleVector(cam_alvo.GetViewUp())
         cam_alvo.SetPosition(
-            centro[0] - new_normal[0] * 500,
-            centro[1] - new_normal[1] * 500,
-            centro[2] - new_normal[2] * 500
+            float(centro[0]) - new_normal[0] * 500,
+            float(centro[1]) - new_normal[1] * 500,
+            float(centro[2]) - new_normal[2] * 500,
         )
         cam_alvo.SetViewUp(new_up)
-
-        # Recalcula letras do HUD para refletir o novo ângulo
         self.atualizar_bussola()
+        self.atualizar_overlays_viewport(visao_alvo)
 
     def update_volume_data(self, novo_vtk_image: vtk.vtkImageData) -> None:
         self.volume_ativo = novo_vtk_image
-        self.operador_reslice.dados = novo_vtk_image
+        if self.operador_reslice is not None:
+            self.operador_reslice.dados = novo_vtk_image
         center = novo_vtk_image.GetCenter()
-        
+
         for visao, mapper in self.mappers.items():
+            self._volumes_por_visao[visao] = novo_vtk_image
             mapper.SetInputData(novo_vtk_image)
             plane = self.planos[visao]
             plane.SetOrigin(center)
             mapper.SetSlicePlane(plane)
-            
             try:
-                # Atualiza apenas o FocalPoint para o novo centro geométrico
                 if visao in self.renderers_2d and self.renderers_2d[visao]:
                     cam = self.renderers_2d[visao].GetActiveCamera()
                     if cam:
                         cam.SetFocalPoint(center)
-                # Removemos os ResetCamera() para manter a posição anterior travada!
             except RuntimeError:
                 continue
+        self.atualizar_todos_overlays()

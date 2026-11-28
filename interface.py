@@ -72,6 +72,9 @@ class MainWindow(QMainWindow):
         self.vtk_image_ativa = None
         self._prop_dicom_ref = None
         self.modo_projecao_atual = "Normal"
+        self.ultima_espessura_mip: int = 20
+        self.overlays_visiveis: bool = True
+        self.modo_interacao_esquerdo: str = "W"
         self.coordenador_navegacao = None
         self.cache_series = {}
         self.diretorios_temporarios_cd: List[str] = []
@@ -87,11 +90,10 @@ class MainWindow(QMainWindow):
         UIBuilder.setup_ui(self)
         self.conectar_sinais_arquivos()
 
-
-    def alterar_idioma(self, idioma):
+    def alterar_idioma(self, idioma: str) -> None:
         traducoes._tradutor_global.definir_idioma(idioma)
-        self.on_status_mensagem(tr("status_pronto"))
-        QMessageBox.information(self, tr("btn_idioma"), tr("btn_idioma") + f" alterado para {idioma.upper()}. Algumas mudanças podem exigir reinicialização.")
+        UIBuilder.retraduzir_ui(self)
+        self.on_status_mensagem(tr("msg_idioma_aplicado"))
 
     def limpar_diretorios_temporarios_cd(self) -> None:
         for temp_dir in list(getattr(self, "diretorios_temporarios_cd", [])):
@@ -176,34 +178,70 @@ class MainWindow(QMainWindow):
         else:
             QApplication.restoreOverrideCursor()
 
-    def mostrar_dicas_navegacao(self):
+    def mostrar_dicas_navegacao(self) -> None:
+        from ui.textos_e_estilos import QSS_DIALOGO_CLINICO
+
         dialog = QDialog(self)
         dialog.setWindowTitle(tr("lbl_dicas_btn"))
-        dialog.resize(800, 600)
-        dialog.setStyleSheet("QDialog { background-color: #1a1a1a; color: #e0e0e0; } QLabel { color: #e0e0e0; font-size: 12px; } QPushButton { background-color: #2a2a2a; color: white; padding: 6px 12px; border-radius: 4px; border: 1px solid #3d3d3d; } QPushButton:hover { background-color: #353535; }")
-        
+        dialog.resize(820, 620)
+        dialog.setStyleSheet(QSS_DIALOGO_CLINICO)
+
         layout = QVBoxLayout(dialog)
         from ui.custom_widgets import LabelImagemResponsiva
+
         imagem_boas_vindas = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icones", "tela_boas_vindas.png")
         label_imagem = LabelImagemResponsiva(dialog, imagem_boas_vindas)
         layout.addWidget(label_imagem, 1)
-        
+
         label_texto = QLabel(tr("label_dicas_navegacao"))
         label_texto.setWordWrap(True)
         label_texto.setTextFormat(Qt.TextFormat.RichText)
         label_texto.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(label_texto)
-        
+
         button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
         button_box.accepted.connect(dialog.accept)
         layout.addWidget(button_box)
-        
+
         dialog.exec()
 
-    def abrir_pasta_dialog(self):
+    def mostrar_atalhos_clinicos(self) -> None:
+        from ui.textos_e_estilos import QSS_DIALOGO_CLINICO
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr("lbl_atalhos_titulo"))
+        dialog.resize(620, 480)
+        dialog.setStyleSheet(QSS_DIALOGO_CLINICO)
+
+        layout = QVBoxLayout(dialog)
+        label_texto = QLabel(tr("html_atalhos_clinicos"))
+        label_texto.setWordWrap(True)
+        label_texto.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(label_texto, 1)
+
+        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+        button_box.accepted.connect(dialog.accept)
+        layout.addWidget(button_box)
+        dialog.exec()
+
+    def abrir_pasta_dialog(self) -> None:
         diretorio = QFileDialog.getExistingDirectory(self, "Selecionar Pasta de Série DICOM")
         if diretorio:
             self.gerenciador_arquivos.carregar_diretorio_dicom(diretorio)
+
+    def abrir_zip_ou_volume_dialog(self) -> None:
+        caminho, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("menu_abrir_zip"),
+            "",
+            "Exames / Volumes (*.zip *.nrrd *.nii *.nii.gz);;Todos os Arquivos (*.*)",
+        )
+        if not caminho:
+            return
+        if caminho.lower().endswith(".zip"):
+            self.gerenciador_arquivos.carregar_arquivo_zip(caminho)
+        else:
+            self.gerenciador_arquivos.carregar_arquivo_nrrd(caminho)
 
     def carregar_cd_dvd_dialog(self) -> None:
         unidades = self.gerenciador_arquivos.detectar_unidades_cd()
@@ -354,23 +392,28 @@ class MainWindow(QMainWindow):
             preservar_uids=preservar_uids,
         )
 
-    def popular_lista_series_ui(self, series):
+    def popular_lista_series_ui(self, series: List[Dict[str, Any]]) -> None:
+        if hasattr(self.list_series, "popular_series"):
+            self.list_series.popular_series(series)
+            return
+
         self.list_series.clear()
         for s in series:
             s_id = s["SeriesID"]
             num_slices = len(s["Files"])
-            
             desc_serie = s.get("Description", "Desconhecida")
             num_serie = s.get("Number", "N/A")
             if len(desc_serie) > 25:
                 desc_serie = desc_serie[:22] + "..."
-                
             texto_item = f"Série {num_serie}: {desc_serie} ({num_slices} fatias)"
             item = QListWidgetItem(texto_item)
             item.setData(Qt.ItemDataRole.UserRole, {"id": s_id, "dir": s["Directory"], "files": s["Files"]})
-            item.setToolTip(f"ID Completo: {s_id}\nDescrição: {s.get('Description', 'N/A')}\nNúmero: {num_serie}\nFatias: {num_slices}\nDiretório: {s['Directory']}")
+            item.setToolTip(
+                f"ID Completo: {s_id}\nDescrição: {s.get('Description', 'N/A')}\n"
+                f"Número: {num_serie}\nFatias: {num_slices}\nDiretório: {s['Directory']}"
+            )
             self.list_series.addItem(item)
-        
+
         if self.list_series.count() > 0:
             self.list_series.setCurrentRow(0)
 

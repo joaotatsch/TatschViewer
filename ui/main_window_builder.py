@@ -1,51 +1,57 @@
 # -*- coding: utf-8 -*-
+"""
+Construtor da interface principal do TatschViewer 2.0 (ergonomia clínica estilo OHIF):
+- Toolbar enxuta em 8 grupos limpos com ícones uniformes.
+- Seletor unificado de Layout (1-up, 3-up 1+2, 4-up, 3D, 1x2, 1x3, 2x2, 2x3).
+- Pílulas contextuais flutuantes para Projeção (MIP/MinIP/Avg + espessura),
+  Dissecção 3D (Cubo/Bisturi) e Banner Semente Vascular.
+- Study Browser agrupado por Estudo com thumbnails assíncronas e Drag & Drop explícito.
+- Retradução em tempo real (PT/EN) sem reinicialização.
+"""
+from __future__ import annotations
+
 import os
+from typing import Any
+
+from PyQt6.QtCore import QRectF, QSize, Qt
+from PyQt6.QtGui import QAction, QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
-    QToolBar, QMenu, QToolButton, QSpinBox, QPushButton, QWidget,
-    QSizePolicy, QDockWidget, QListWidget, QVBoxLayout, QLabel, QDialog, QDialogButtonBox,
-    QComboBox, QApplication
+    QDockWidget,
+    QHBoxLayout,
+    QMenu,
+    QPushButton,
+    QSizePolicy,
+    QToolBar,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt6.QtCore import Qt, QSize, QRectF
-from PyQt6.QtGui import QIcon, QAction, QPixmap, QPainter, QColor, QPen, QBrush, QPainterPath, QLinearGradient
-from traducoes import tr
+
 from ajuda import GerenciadorAjuda
-from ui.custom_widgets import LabelImagemResponsiva
 from core.utils_profiling import profiler_time
-from ui.textos_e_estilos import PRESETS_CLINICOS
+from traducoes import tr
+from ui.config_presets import PRESETS_CLINICOS
+from ui.custom_widgets import LabelImagemResponsiva
+from ui.study_browser import StudyBrowserWidget
+from ui.textos_e_estilos import QSS_TEMA_CLINICO
+
+_ICON_SIZE = QSize(24, 24)
+
+
+def _icone(nome: str) -> QIcon:
+    caminho = os.path.join("icones", nome)
+    return QIcon(caminho) if os.path.exists(caminho) else QIcon()
+
 
 class UIBuilder:
     @staticmethod
     @profiler_time
-    def setup_ui(main_window):
-        # 1. Configuração do Visual Clínico Dark Mode
-        main_window.setStyleSheet("""
-            QMainWindow { background-color: #121212; color: #e0e0e0; }
-            QToolBar { background-color: #1a1a1a; border-bottom: 1px solid #2d2d2d; spacing: 12px; padding: 6px; }
-            QStatusBar { background-color: #1a1a1a; color: #888888; border-top: 1px solid #2d2d2d; font-family: 'Segoe UI', Arial, sans-serif; font-size: 11px; }
-            QDockWidget { color: #e0e0e0; font-weight: bold; }
-            QDockWidget::title { background-color: #1a1a1a; padding: 6px; border-bottom: 1px solid #2d2d2d; }
-            QListWidget { background-color: #151515; color: #e0e0e0; border: 1px solid #2d2d2d; outline: 0; }
-            QListWidget::item { padding: 8px 12px; border-bottom: 1px solid #222222; }
-            QListWidget::item:hover { background-color: #252525; }
-            QListWidget::item:selected { background-color: #2a2a2a; color: #007acc; border-left: 3px solid #007acc; }
-            QPushButton, QToolButton { background-color: #2d2d2d; color: #e0e0e0; border: 1px solid #3d3d3d; border-radius: 4px; padding: 4px; }
-            QPushButton:hover, QToolButton:hover { background-color: #3d3d3d; }
-            QPushButton:checked, QToolButton:checked { background-color: #007acc; color: white; border: 1px solid #005a9e; }
-            QToolBar QToolButton, QToolBar QPushButton { background-color: transparent; border: none; }
-            QToolBar QToolButton:hover, QToolBar QPushButton:hover { background-color: #3a3a3a; border-radius: 4px; }
-            QToolBar QToolButton:checked, QToolBar QPushButton:checked { background-color: #007acc; color: white; border-radius: 4px; }
-            QMessageBox { background-color: #1a1a1a; color: #e0e0e0; }
-            QMessageBox QLabel { color: #e0e0e0; }
-            QPushButton#btn_crosshair, QPushButton#btn_sync_scroll { font-size: 35px; min-width: 58px; min-height: 58px; }
-            QToolButton::menu-indicator {
-                image: none;
-                width: 0px;
-            }
-        """)
-
-        UIBuilder._construir_toolbar(main_window)
+    def setup_ui(main_window: Any) -> None:
+        main_window.setStyleSheet(QSS_TEMA_CLINICO)
         UIBuilder._construir_area_central(main_window)
+        UIBuilder._construir_toolbar(main_window)
         UIBuilder._construir_painel_lateral(main_window)
+        UIBuilder._conectar_barra_contextual(main_window)
 
     @staticmethod
     def _criar_icone_cd() -> QIcon:
@@ -90,322 +96,287 @@ class UIBuilder:
         return QIcon(pixmap)
 
     @staticmethod
-    def _construir_toolbar(main_window):
-        # 2. Barra de Status para feedback ao usuário
-        main_window.statusBar().showMessage(tr("status_pronto"))
+    def _novo_botao_menu(main_window: Any, texto: str, icone: QIcon, tooltip: str) -> QToolButton:
+        btn = QToolButton(main_window)
+        btn.setText(texto)
+        if not icone.isNull():
+            btn.setIcon(icone)
+            btn.setIconSize(_ICON_SIZE)
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        else:
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        btn.setToolTip(tooltip)
+        btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        return btn
 
-        # 3. Criação da Barra de Ferramentas (QToolBar) no Topo
+    @staticmethod
+    def _construir_toolbar(main_window: Any) -> None:
+        sb = main_window.statusBar()
+        if sb is not None:
+            sb.showMessage(tr("status_pronto"))
+
         main_window.toolbar = QToolBar("Barra de Ferramentas Principal", main_window)
         main_window.toolbar.setMovable(False)
+        main_window.toolbar.setIconSize(_ICON_SIZE)
         main_window.addToolBar(main_window.toolbar)
-        main_window.toolbar.setIconSize(QSize(36, 36))
-        
-        # Ação: Abrir Pasta
-        main_window.action_abrir = QAction(tr("btn_abrir"), main_window)
-        main_window.action_abrir.setIcon(QIcon(os.path.join("icones", "abrir_pasta.png")))
+
+        # Alias para o SpinBox flutuante dentro da BarraContextualFlutuante (compatibilidade total)
+        main_window.spin_espessura = main_window.coordenador_exibicao.barra_contextual.spin_espessura
+        main_window.presets_clinicos = PRESETS_CLINICOS
+
+        # --- Grupo 1: Abrir (Pasta DICOM / CD-DVD / ZIP-NRRD) ---
+        main_window.btn_abrir_menu = UIBuilder._novo_botao_menu(
+            main_window, tr("btn_abrir_menu"), _icone("abrir_pasta.png"), tr("tip_abrir")
+        )
+        main_window.menu_abrir = QMenu(main_window.btn_abrir_menu)
+
+        main_window.action_abrir = QAction(_icone("abrir_pasta.png"), tr("btn_abrir"), main_window)
         main_window.action_abrir.setStatusTip(tr("tip_abrir"))
         main_window.action_abrir.triggered.connect(main_window.abrir_pasta_dialog)
 
-        # Botão: Carregar Exame de CD/DVD
-        main_window.btn_carregar_cd = QToolButton(main_window)
-        main_window.btn_carregar_cd.setIcon(UIBuilder._criar_icone_cd())
-        main_window.btn_carregar_cd.setIconSize(QSize(36, 36))
-        main_window.btn_carregar_cd.setToolTip(tr("tip_cd"))
-        main_window.btn_carregar_cd.setStatusTip(tr("tip_cd"))
-        main_window.btn_carregar_cd.clicked.connect(main_window.carregar_cd_dvd_dialog)
-        
-        # Ação: Anonimizar e Exportar
-        main_window.action_anonimizar = QAction(tr("btn_anonimizar"), main_window)
-        main_window.action_anonimizar.setIcon(QIcon(os.path.join("icones", "anonimizar.png")))
-        main_window.action_anonimizar.setStatusTip(tr("tip_anonimizar"))
-        main_window.action_anonimizar.triggered.connect(main_window.iniciar_exportacao_anonimizada)
+        main_window.action_carregar_cd = QAction(UIBuilder._criar_icone_cd(), tr("btn_cd"), main_window)
+        main_window.action_carregar_cd.setStatusTip(tr("tip_cd"))
+        main_window.action_carregar_cd.triggered.connect(main_window.carregar_cd_dvd_dialog)
 
-        # Estilo padrão para botões da barra de ferramentas
-        for action in [main_window.action_abrir, main_window.action_anonimizar]:
-            widget = main_window.toolbar.widgetForAction(action)
-            if widget:
-                widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        main_window.action_abrir_zip = QAction(tr("menu_abrir_zip"), main_window)
+        main_window.action_abrir_zip.triggered.connect(main_window.abrir_zip_ou_volume_dialog)
 
-        # Menu de Presets Unificado
-        main_window.btn_presets = QToolButton(main_window)
-        main_window.btn_presets.setIcon(QIcon(os.path.join("icones", "janelamento.png")))
-        main_window.btn_presets.setIconSize(QSize(36, 36))
-        main_window.btn_presets.setToolTip(tr("btn_presets"))
-        main_window.btn_presets.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        main_window.menu_presets = QMenu(main_window.btn_presets)
-        
-        # Grupo Neuro
-        main_window.action_header_neuro = main_window.menu_presets.addAction("[Grupo Neuro]")
-        main_window.action_header_neuro.setEnabled(False)
-        main_window.action_preset_angiotc = main_window.menu_presets.addAction("Angio-TC Vascular (WW: 600 / WL: 150)")
-        main_window.action_preset_cerebro = main_window.menu_presets.addAction("Cérebro Genérico (WW: 80 / WL: 40)")
-        main_window.action_preset_avc = main_window.menu_presets.addAction("AVC Isquêmico (WW: 35 / WL: 35)")
-        main_window.action_preset_hemorragia = main_window.menu_presets.addAction("Hemorragia Aguda (WW: 160 / WL: 120)")
-        
-        main_window.menu_presets.addSeparator()
-        
-        # Grupo Corpo
-        main_window.action_header_corpo = main_window.menu_presets.addAction("[Grupo Corpo]")
-        main_window.action_header_corpo.setEnabled(False)
-        main_window.action_preset_osso = main_window.menu_presets.addAction("Osso (WW: 2000 / WL: 500)")
-        main_window.action_preset_pulmao = main_window.menu_presets.addAction("Pulmão (WW: 1500 / WL: -600)")
-        main_window.action_preset_mediastino = main_window.menu_presets.addAction("Mediastino (WW: 350 / WL: 50)")
-        main_window.action_preset_abdome = main_window.menu_presets.addAction("Abdome (WW: 400 / WL: 40)")
-        
-        main_window.menu_presets.addSeparator()
-        
-        # Outros
-        main_window.action_header_outros = main_window.menu_presets.addAction("[Outros]")
-        main_window.action_header_outros.setEnabled(False)
-        main_window.action_preset_customizado = main_window.menu_presets.addAction("Customizado...")
-        
-        main_window.presets_clinicos = PRESETS_CLINICOS
-        
-        main_window.action_preset_angiotc.triggered.connect(lambda checked, k="angio_tc": main_window.gerenciador_ferramentas.on_preset_changed(k))
-        main_window.action_preset_cerebro.triggered.connect(lambda checked, k="cerebro": main_window.gerenciador_ferramentas.on_preset_changed(k))
-        main_window.action_preset_avc.triggered.connect(lambda checked, k="avc_isquemico": main_window.gerenciador_ferramentas.on_preset_changed(k))
-        main_window.action_preset_hemorragia.triggered.connect(lambda checked, k="hemorragia": main_window.gerenciador_ferramentas.on_preset_changed(k))
-        main_window.action_preset_osso.triggered.connect(lambda checked, k="osso": main_window.gerenciador_ferramentas.on_preset_changed(k))
-        main_window.action_preset_pulmao.triggered.connect(lambda checked, k="pulmao": main_window.gerenciador_ferramentas.on_preset_changed(k))
-        main_window.action_preset_mediastino.triggered.connect(lambda checked, k="mediastino": main_window.gerenciador_ferramentas.on_preset_changed(k))
-        main_window.action_preset_abdome.triggered.connect(lambda checked, k="abdome": main_window.gerenciador_ferramentas.on_preset_changed(k))
-        main_window.action_preset_customizado.triggered.connect(lambda checked, k="customizado": main_window.gerenciador_ferramentas.on_preset_changed(k))
-        
-        main_window.btn_presets.setMenu(main_window.menu_presets)
-        
-        main_window.btn_mip = QToolButton(main_window)
-        main_window.btn_mip.setIcon(QIcon(os.path.join("icones", "MIP.png")))
-        main_window.btn_mip.setIconSize(QSize(36, 36))
-        main_window.btn_mip.setToolTip(tr("btn_mip"))
-        main_window.btn_mip.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        
-        main_window.menu_mip = QMenu(main_window.btn_mip)
-        
-        for modo in ["Normal", "MIP", "MinIP", "Average"]:
-            action = main_window.menu_mip.addAction(modo)
-            action.triggered.connect(lambda checked, m=modo: main_window.gerenciador_ferramentas.on_projecao_changed(m))
-        main_window.btn_mip.setMenu(main_window.menu_mip)
-        
-        # Botão Layout Dinâmico
-        main_window.btn_layout = QToolButton(main_window)
-        main_window.btn_layout.setIcon(QIcon(os.path.join("icones", "multiplas_telas.png")))
-        main_window.btn_layout.setIconSize(QSize(42, 42))
-        main_window.btn_layout.setToolTip(tr("btn_layout"))
-        main_window.btn_layout.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        
+        main_window.menu_abrir.addAction(main_window.action_abrir)
+        main_window.menu_abrir.addAction(main_window.action_carregar_cd)
+        main_window.menu_abrir.addSeparator()
+        main_window.menu_abrir.addAction(main_window.action_abrir_zip)
+        main_window.btn_abrir_menu.setMenu(main_window.menu_abrir)
+
+        # --- Grupo 2: Layout Unificado (1-up, 3-up 1+2, 4-up, 3D, 1x2, 1x3, 2x2, 2x3) ---
+        main_window.btn_layout = UIBuilder._novo_botao_menu(
+            main_window, tr("btn_layout_menu"), _icone("multiplas_telas.png"), tr("btn_layout")
+        )
         main_window.menu_layout = QMenu(main_window.btn_layout)
-        
-        layout_acoes = {
-            "MPR Clássico (4-Up)": "MPR",
-            "Comparação Lado a Lado (1x2)": "1x2",
-            "Comparação Tripla (1x3)": "1x3",
-            "Grade (2x2)": "2x2",
-            "Grade (2x3)": "2x3"
-        }
-        for nome_acao, modo_acao in layout_acoes.items():
-            action = main_window.menu_layout.addAction(nome_acao)
-            action.triggered.connect(lambda checked, m=modo_acao: main_window.gerenciador_layouts.on_layout_selecionado(m))
+        main_window._layout_actions = {}
+
+        for chave_tr, modo in [
+            ("layout_1up", "1-up"),
+            ("layout_3up", "3-up"),
+            ("layout_4up", "4-up"),
+            ("layout_3d", "3d"),
+        ]:
+            act = main_window.menu_layout.addAction(tr(chave_tr))
+            act.triggered.connect(lambda _c=False, m=modo: main_window.gerenciador_layouts.on_layout_selecionado(m))
+            main_window._layout_actions[chave_tr] = act
+
+        main_window.menu_layout.addSeparator()
+
+        for chave_tr, modo in [
+            ("layout_1x2", "1x2"),
+            ("layout_1x3", "1x3"),
+            ("layout_2x2", "2x2"),
+            ("layout_2x3", "2x3"),
+        ]:
+            act = main_window.menu_layout.addAction(tr(chave_tr))
+            act.triggered.connect(lambda _c=False, m=modo: main_window.gerenciador_layouts.on_layout_selecionado(m))
+            main_window._layout_actions[chave_tr] = act
+
         main_window.btn_layout.setMenu(main_window.menu_layout)
-        
-        # QSpinBox para Espessura
-        main_window.spin_espessura = QSpinBox(main_window)
-        main_window.spin_espessura.setSuffix(" mm")
-        main_window.spin_espessura.setToolTip(tr("tip_espessura"))
-        main_window.spin_espessura.setRange(0, 50)
-        main_window.spin_espessura.setValue(0)
-        main_window.spin_espessura.setFixedWidth(85)
-        main_window.spin_espessura.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        main_window.spin_espessura.valueChanged.connect(main_window.gerenciador_ferramentas.on_projecao_changed)
-        
-        # Botão Crosshair
-        main_window.btn_crosshair = QPushButton("⌖", main_window)
+
+        # --- Grupo 3: Sync Scroll (🔗) ---
+        main_window.btn_sync_scroll = QToolButton(main_window)
+        main_window.btn_sync_scroll.setObjectName("btn_sync_scroll")
+        main_window.btn_sync_scroll.setText(tr("btn_sync_curto"))
+        main_window.btn_sync_scroll.setToolTip(f"{tr('btn_sync')} (S)")
+        main_window.btn_sync_scroll.setCheckable(True)
+        main_window.btn_sync_scroll.toggled.connect(main_window.gerenciador_layouts.on_sync_scroll_toggled)
+
+        # --- Grupo 4: Janelamento / Presets Unificados (fonte única PRESETS_CLINICOS) ---
+        main_window.btn_presets = UIBuilder._novo_botao_menu(
+            main_window, tr("btn_presets_menu"), _icone("janelamento.png"), f"{tr('btn_presets')} (1–6)"
+        )
+        main_window.menu_presets = QMenu(main_window.btn_presets)
+        main_window._preset_headers = {}
+
+        grupos_ordem = [
+            ("neuro", "preset_grupo_neuro"),
+            ("corpo", "preset_grupo_corpo"),
+            ("outros", "preset_grupo_outros"),
+        ]
+        for idx_g, (grupo_id, chave_hdr) in enumerate(grupos_ordem):
+            if idx_g > 0:
+                main_window.menu_presets.addSeparator()
+            hdr = main_window.menu_presets.addAction(tr(chave_hdr))
+            hdr.setEnabled(False)
+            main_window._preset_headers[chave_hdr] = hdr
+            for chave_preset, dados in PRESETS_CLINICOS.items():
+                if dados.get("grupo") != grupo_id:
+                    continue
+                if chave_preset == "customizado":
+                    rotulo = f"{dados['nome']}..."
+                else:
+                    atalho = f"[{dados['atalho']}] " if dados.get("atalho") else ""
+                    rotulo = f"{atalho}{dados['nome']} (W:{dados['ww']} / L:{dados['wl']})"
+                act = main_window.menu_presets.addAction(rotulo)
+                act.triggered.connect(
+                    lambda _c=False, k=chave_preset: main_window.gerenciador_ferramentas.on_preset_changed(k)
+                )
+
+        main_window.btn_presets.setMenu(main_window.menu_presets)
+
+        # --- Grupo 5: Projeção (MIP / MinIP / Average -> abre pílula flutuante) ---
+        main_window.btn_mip = UIBuilder._novo_botao_menu(
+            main_window, tr("btn_mip_menu"), _icone("MIP.png"), f"{tr('btn_mip')} (M)"
+        )
+        main_window.menu_mip = QMenu(main_window.btn_mip)
+        for modo in ("Normal", "MIP", "MinIP", "Average"):
+            act = main_window.menu_mip.addAction(modo)
+            act.triggered.connect(lambda _c=False, m=modo: main_window.gerenciador_ferramentas.on_projecao_changed(m))
+        main_window.btn_mip.setMenu(main_window.menu_mip)
+
+        # --- Grupo 6: Navegação Avançada (Crosshair + Reslice) ---
+        main_window.btn_crosshair = QToolButton(main_window)
         main_window.btn_crosshair.setObjectName("btn_crosshair")
-        main_window.btn_crosshair.setToolTip(tr("btn_crosshair"))
+        main_window.btn_crosshair.setText(tr("btn_crosshair_curto"))
+        main_window.btn_crosshair.setToolTip(f"{tr('btn_crosshair')} (C)")
         main_window.btn_crosshair.setCheckable(True)
         main_window.btn_crosshair.toggled.connect(main_window.gerenciador_ferramentas.on_crosshair_toggled)
-        
-        main_window.btn_regua = QToolButton(main_window)
-        main_window.btn_regua.setIcon(QIcon(os.path.join("icones", "regua.png")))
-        main_window.btn_regua.setIconSize(QSize(36, 36))
-        main_window.btn_regua.setToolTip(tr("btn_regua"))
-        main_window.btn_regua.setCheckable(True)
-        main_window.btn_regua.toggled.connect(main_window.gerenciador_ferramentas.on_regua_toggled)
-        
-        main_window.btn_elipse = QToolButton(main_window)
-        main_window.btn_elipse.setIcon(QIcon(os.path.join("icones", "elipse.png")))
-        main_window.btn_elipse.setIconSize(QSize(36, 36))
-        main_window.btn_elipse.setToolTip(tr("btn_elipse"))
-        main_window.btn_elipse.setCheckable(True)
-        main_window.btn_elipse.toggled.connect(main_window.gerenciador_ferramentas.on_elipse_toggled)
-
-        main_window.btn_visualizacao = QToolButton(main_window)
-        main_window.btn_visualizacao.setIcon(QIcon(os.path.join("icones", "visualizacao.png")))
-        main_window.btn_visualizacao.setIconSize(QSize(44, 44))
-        main_window.btn_visualizacao.setToolTip(tr("menu_visualizacao"))
-        main_window.btn_visualizacao.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        
-        main_window.menu_visualizacao = QMenu(main_window.btn_visualizacao)
-        
-        visualizacao_acoes = {
-            tr("layout_1up"): "1-up",
-            tr("layout_3up"): "3-up",
-            tr("layout_3d"): "3d",
-            tr("layout_4up"): "4-up"
-        }
-        for nome_acao, modo_acao in visualizacao_acoes.items():
-            action = main_window.menu_visualizacao.addAction(nome_acao)
-            action.triggered.connect(lambda checked, m=modo_acao: main_window.gerenciador_layouts.on_visualizacao_changed(m))
-        main_window.btn_visualizacao.setMenu(main_window.menu_visualizacao)
 
         main_window.btn_reslice = QToolButton(main_window)
-        main_window.btn_reslice.setIcon(QIcon(os.path.join("icones", "reslice.png")))
-        main_window.btn_reslice.setIconSize(QSize(36, 36))
+        main_window.btn_reslice.setText(tr("btn_reslice_curto"))
+        main_window.btn_reslice.setIcon(_icone("reslice.png"))
+        main_window.btn_reslice.setIconSize(_ICON_SIZE)
+        main_window.btn_reslice.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         main_window.btn_reslice.setToolTip(tr("btn_reslice"))
         main_window.btn_reslice.setCheckable(True)
         main_window.btn_reslice.toggled.connect(main_window.gerenciador_ferramentas.on_reslice_toggled)
 
-        main_window.btn_subtracao_ossea = QToolButton(main_window)
-        main_window.btn_subtracao_ossea.setIcon(QIcon(os.path.join("icones", "subtracao_ossea.png")))
-        main_window.btn_subtracao_ossea.setIconSize(QSize(36, 36))
-        main_window.btn_subtracao_ossea.setToolTip(tr("btn_subtracao"))
-        main_window.btn_subtracao_ossea.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        
+        # --- Grupo 7: Medições (Régua L, Elipse ROI E, Limpar) ---
+        main_window.btn_medir = UIBuilder._novo_botao_menu(
+            main_window, tr("btn_medir"), _icone("regua.png"), f"{tr('btn_regua')} (L) / {tr('btn_elipse')} (E)"
+        )
+        main_window.menu_medir = QMenu(main_window.btn_medir)
+
+        main_window.action_regua = QAction(_icone("regua.png"), f"{tr('btn_regua')}  (L)", main_window)
+        main_window.action_regua.setCheckable(True)
+        main_window.action_regua.toggled.connect(main_window.gerenciador_ferramentas.on_regua_toggled)
+
+        main_window.action_elipse = QAction(_icone("elipse.png"), f"{tr('btn_elipse')}  (E)", main_window)
+        main_window.action_elipse.setCheckable(True)
+        main_window.action_elipse.toggled.connect(main_window.gerenciador_ferramentas.on_elipse_toggled)
+
+        main_window.action_limpar_medidas = QAction(tr("menu_limpar_medidas"), main_window)
+        main_window.action_limpar_medidas.triggered.connect(main_window.gerenciador_ferramentas.limpar_todas_medidas)
+
+        main_window.menu_medir.addAction(main_window.action_regua)
+        main_window.menu_medir.addAction(main_window.action_elipse)
+        main_window.menu_medir.addSeparator()
+        main_window.menu_medir.addAction(main_window.action_limpar_medidas)
+        main_window.btn_medir.setMenu(main_window.menu_medir)
+
+        # Aliases retrocompatíveis (QAction suporta isChecked/setChecked/toggled)
+        main_window.btn_regua = main_window.action_regua
+        main_window.btn_elipse = main_window.action_elipse
+
+        # --- Grupo 8: 3D / Vascular (Subtração Rápida, DSA Lenta, Dissecção 3D flutuante) ---
+        main_window.btn_subtracao_ossea = UIBuilder._novo_botao_menu(
+            main_window, tr("btn_vascular"), _icone("subtracao_ossea.png"), tr("btn_subtracao")
+        )
         main_window.menu_subtracao = QMenu(main_window.btn_subtracao_ossea)
-        
+
         main_window.action_subtracao_rapida = QAction(tr("subtracao_rapida"), main_window)
-        main_window.action_subtracao_rapida.triggered.connect(main_window.gerenciador_processamento.iniciar_subtracao_rapida)
-        
+        main_window.action_subtracao_rapida.triggered.connect(
+            main_window.gerenciador_processamento.iniciar_subtracao_rapida
+        )
+
         main_window.action_subtracao_lenta = QAction(tr("subtracao_lenta"), main_window)
-        main_window.action_subtracao_lenta.triggered.connect(main_window.gerenciador_processamento.iniciar_subtracao_lenta)
-        
+        main_window.action_subtracao_lenta.triggered.connect(
+            main_window.gerenciador_processamento.iniciar_subtracao_lenta
+        )
+
+        main_window.action_disseccao_3d = QAction(_icone("disseccao.png"), tr("menu_disseccao_3d"), main_window)
+        main_window.action_disseccao_3d.triggered.connect(main_window.gerenciador_ferramentas.abrir_disseccao_3d)
+
         main_window.menu_subtracao.addAction(main_window.action_subtracao_rapida)
         main_window.menu_subtracao.addAction(main_window.action_subtracao_lenta)
+        main_window.menu_subtracao.addSeparator()
+        main_window.menu_subtracao.addAction(main_window.action_disseccao_3d)
         main_window.btn_subtracao_ossea.setMenu(main_window.menu_subtracao)
 
-        # Botão Sync Scroll
-        main_window.btn_sync_scroll = QPushButton("🔗", main_window)
-        main_window.btn_sync_scroll.setObjectName("btn_sync_scroll")
-        main_window.btn_sync_scroll.setToolTip(tr("btn_sync"))
-        main_window.btn_sync_scroll.setCheckable(True)
-        main_window.btn_sync_scroll.toggled.connect(main_window.gerenciador_layouts.on_sync_scroll_toggled)
-
-        # Menu Dissecção 3D (Box Cropping)
-        main_window.btn_disseccao = QToolButton(main_window)
-        main_window.btn_disseccao.setText(tr("btn_disseccao"))
-        main_window.btn_disseccao.setIcon(QIcon(os.path.join("icones", "disseccao.png")))
-        main_window.btn_disseccao.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        main_window.btn_disseccao.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        
-        main_window.menu_disseccao = QMenu(main_window.btn_disseccao)
-        
-        main_window.menu_cubo = QMenu(tr("disseccao_cubo"), main_window.menu_disseccao)
-        main_window.menu_cubo.setIcon(QIcon(os.path.join("icones", "cubo.png")))
-        
+        # Actions internas sincronizadas com a pílula de Dissecção 3D (compatibilidade com GerenciadorFerramentas)
         main_window.action_caixa_recorte = QAction(tr("disseccao_caixa"), main_window)
-        main_window.action_caixa_recorte.setIcon(QIcon(os.path.join("icones", "tesoura.png")))
         main_window.action_caixa_recorte.setCheckable(True)
         main_window.action_caixa_recorte.triggered.connect(main_window.gerenciador_ferramentas.on_box_adjust_toggled)
-        
-        main_window.action_aplicar_recorte = QAction(tr("disseccao_aplicar"), main_window)
-        main_window.action_aplicar_recorte.setIcon(QIcon(os.path.join("icones", "tesoura.png")))
-        main_window.action_aplicar_recorte.triggered.connect(main_window.gerenciador_ferramentas.on_box_apply_clicked)
-        
-        main_window.action_resetar_3d = QAction(tr("disseccao_resetar"), main_window)
-        main_window.action_resetar_3d.setIcon(QIcon(os.path.join("icones", "reset.png")))
-        main_window.action_resetar_3d.triggered.connect(main_window.gerenciador_ferramentas.on_box_reset_clicked)
-        
-        main_window.menu_cubo.addAction(main_window.action_caixa_recorte)
-        main_window.menu_cubo.addAction(main_window.action_aplicar_recorte)
-        main_window.menu_cubo.addAction(main_window.action_resetar_3d)
-        
-        main_window.menu_bisturi = QMenu(tr("disseccao_bisturi"), main_window.menu_disseccao)
-        main_window.menu_bisturi.setIcon(QIcon(os.path.join("icones", "tesoura.png")))
-        
+
         main_window.action_bisturi_desenhar = QAction(tr("bisturi_desenhar"), main_window)
-        main_window.action_bisturi_desenhar.setIcon(QIcon(os.path.join("icones", "elipse.png")))
         main_window.action_bisturi_desenhar.setCheckable(True)
         main_window.action_bisturi_desenhar.triggered.connect(main_window.gerenciador_ferramentas.on_bisturi_toggled)
-        
-        main_window.action_bisturi_cortar_interior = QAction(tr("bisturi_interior"), main_window)
-        main_window.action_bisturi_cortar_interior.setIcon(QIcon(os.path.join("icones", "tesoura.png")))
-        main_window.action_bisturi_cortar_interior.triggered.connect(lambda: main_window.gerenciador_ferramentas.on_bisturi_aplicar_clicked(cortar_fora=False))
-        
-        main_window.action_bisturi_cortar_exterior = QAction(tr("bisturi_exterior"), main_window)
-        main_window.action_bisturi_cortar_exterior.setIcon(QIcon(os.path.join("icones", "tesoura.png")))
-        main_window.action_bisturi_cortar_exterior.triggered.connect(lambda: main_window.gerenciador_ferramentas.on_bisturi_aplicar_clicked(cortar_fora=True))
-        
-        main_window.action_bisturi_reset = QAction(tr("bisturi_reset"), main_window)
-        main_window.action_bisturi_reset.setIcon(QIcon(os.path.join("icones", "reset.png")))
-        main_window.action_bisturi_reset.triggered.connect(main_window.gerenciador_ferramentas.on_bisturi_reset_clicked)
-        
-        main_window.menu_bisturi.addAction(main_window.action_bisturi_desenhar)
-        main_window.menu_bisturi.addAction(main_window.action_bisturi_cortar_interior)
-        main_window.menu_bisturi.addAction(main_window.action_bisturi_cortar_exterior)
-        main_window.menu_bisturi.addAction(main_window.action_bisturi_reset)
-        
-        main_window.menu_disseccao.addMenu(main_window.menu_cubo)
-        main_window.menu_disseccao.addMenu(main_window.menu_bisturi)
-        main_window.btn_disseccao.setMenu(main_window.menu_disseccao)
 
-        # ORDENAÇÃO FINAL DA BARRA DE FERRAMENTAS
-        main_window.toolbar.addAction(main_window.action_abrir)
-        main_window.toolbar.addWidget(main_window.btn_carregar_cd)
-        main_window.toolbar.addAction(main_window.action_anonimizar)
-        for action in (main_window.action_abrir, main_window.action_anonimizar):
-            widget = main_window.toolbar.widgetForAction(action)
-            if widget:
-                widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        # --- Direita: Anonimizar + Overflow ⋮ (Atalhos, Dicas, Ajuda, Idioma, Sobre) ---
+        main_window.action_anonimizar = QAction(_icone("anonimizar.png"), tr("btn_anonimizar"), main_window)
+        main_window.action_anonimizar.setStatusTip(tr("tip_anonimizar"))
+        main_window.action_anonimizar.triggered.connect(main_window.iniciar_exportacao_anonimizada)
+
+        main_window.btn_anonimizar = QToolButton(main_window)
+        main_window.btn_anonimizar.setDefaultAction(main_window.action_anonimizar)
+        main_window.btn_anonimizar.setIconSize(_ICON_SIZE)
+        main_window.btn_anonimizar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        main_window.btn_anonimizar.setToolTip(tr("tip_anonimizar"))
+
+        main_window.btn_mais = QToolButton(main_window)
+        main_window.btn_mais.setText(tr("btn_mais"))
+        main_window.btn_mais.setToolTip(tr("tip_mais"))
+        main_window.btn_mais.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        main_window.menu_mais = QMenu(main_window.btn_mais)
+
+        main_window.action_atalhos = main_window.menu_mais.addAction(tr("btn_atalhos"))
+        main_window.action_atalhos.triggered.connect(main_window.mostrar_atalhos_clinicos)
+
+        main_window.action_dicas = main_window.menu_mais.addAction(tr("lbl_dicas_btn"))
+        main_window.action_dicas.triggered.connect(main_window.mostrar_dicas_navegacao)
+
+        main_window.menu_mais.addSeparator()
+
+        # Submenu Ajuda
+        main_window.menu_ajuda = QMenu(tr("btn_ajuda"), main_window.menu_mais)
+        UIBuilder._popular_menu_ajuda(main_window)
+        main_window.menu_mais.addMenu(main_window.menu_ajuda)
+
+        # Submenu Idioma (troca ao vivo)
+        main_window.menu_idioma = QMenu(tr("btn_idioma"), main_window.menu_mais)
+        action_pt = main_window.menu_idioma.addAction("🇧🇷 Português")
+        action_pt.triggered.connect(lambda _c=False: main_window.alterar_idioma("pt"))
+        action_en = main_window.menu_idioma.addAction("🇺🇸 English")
+        action_en.triggered.connect(lambda _c=False: main_window.alterar_idioma("en"))
+        main_window.menu_mais.addMenu(main_window.menu_idioma)
+
+        # Submenu Sobre
+        main_window.menu_sobre = QMenu(tr("btn_sobre"), main_window.menu_mais)
+        UIBuilder._popular_menu_sobre(main_window)
+        main_window.menu_mais.addMenu(main_window.menu_sobre)
+
+        main_window.btn_mais.setMenu(main_window.menu_mais)
+
+        # --- Montagem enxuta da Toolbar (8 grupos + direita) ---
+        main_window.toolbar.addWidget(main_window.btn_abrir_menu)
         main_window.toolbar.addSeparator()
-        
-        main_window.toolbar.addWidget(main_window.btn_visualizacao)
         main_window.toolbar.addWidget(main_window.btn_layout)
         main_window.toolbar.addWidget(main_window.btn_sync_scroll)
         main_window.toolbar.addSeparator()
-        
         main_window.toolbar.addWidget(main_window.btn_presets)
         main_window.toolbar.addWidget(main_window.btn_mip)
-        main_window.toolbar.addWidget(main_window.spin_espessura)
         main_window.toolbar.addSeparator()
-        
-        main_window.toolbar.addWidget(main_window.btn_reslice)
         main_window.toolbar.addWidget(main_window.btn_crosshair)
-        main_window.toolbar.addWidget(main_window.btn_regua)
-        main_window.toolbar.addWidget(main_window.btn_elipse)
+        main_window.toolbar.addWidget(main_window.btn_reslice)
+        main_window.toolbar.addWidget(main_window.btn_medir)
         main_window.toolbar.addSeparator()
-        
         main_window.toolbar.addWidget(main_window.btn_subtracao_ossea)
-        main_window.toolbar.addWidget(main_window.btn_disseccao)
 
-        spacer = QWidget()
+        spacer = QWidget(main_window)
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         main_window.toolbar.addWidget(spacer)
-        
-        css_ajuda_sobre = """
-            QToolButton {
-                background-color: transparent;
-                color: #e0e0e0;
-                font-size: 16px;
-                font-weight: bold;
-                padding: 8px;
-            }
-            QToolButton:hover {
-                background-color: #2a2a2a;
-                border-radius: 4px;
-            }
-            QToolButton::menu-indicator {
-                image: none;
-                width: 0px;
-            }
-        """
-        
-        main_window.btn_ajuda = QToolButton(main_window)
-        main_window.btn_ajuda.setText(tr("btn_ajuda"))
-        main_window.btn_ajuda.setIconSize(QSize(54, 54))
-        main_window.btn_ajuda.setStyleSheet(css_ajuda_sobre)
-        main_window.btn_ajuda.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        
-        main_window.menu_ajuda = QMenu(main_window.btn_ajuda)
-        
+
+        main_window.toolbar.addWidget(main_window.btn_anonimizar)
+        main_window.toolbar.addWidget(main_window.btn_mais)
+
+    @staticmethod
+    def _popular_menu_ajuda(main_window: Any) -> None:
+        main_window.menu_ajuda.clear()
         topicos_diretos = [
             (tr("ajuda_abrir_lbl"), "Abrindo arquivos DICOM"),
             (tr("ajuda_anonimizador_lbl"), "Anonimizador"),
@@ -416,105 +387,211 @@ class UIBuilder:
             (tr("ajuda_reslice_lbl"), "Reslice"),
             (tr("ajuda_crosshair_lbl"), "Crosshair (Mira)"),
             (tr("ajuda_regua_lbl"), "Régua"),
-            (tr("ajuda_elipse_lbl"), "Elipse (ROI)")
+            (tr("ajuda_elipse_lbl"), "Elipse (ROI)"),
         ]
-        
         for label, topico in topicos_diretos:
-            action = main_window.menu_ajuda.addAction(label)
-            action.triggered.connect(lambda checked, t=topico: GerenciadorAjuda.mostrar_ajuda(t, main_window))
-            
+            act = main_window.menu_ajuda.addAction(label)
+            act.triggered.connect(lambda _c=False, t=topico: GerenciadorAjuda.mostrar_ajuda(t, main_window))
+
         main_window.menu_ajuda.addSeparator()
-        
-        main_window.menu_ajuda_subtracao = QMenu(tr("btn_subtracao"), main_window.menu_ajuda)
-        action_sub_rapida = main_window.menu_ajuda_subtracao.addAction(tr("subtracao_rapida"))
-        action_sub_rapida.triggered.connect(lambda checked: GerenciadorAjuda.mostrar_ajuda("Subtração Óssea > Rápida", main_window))
-        action_sub_lenta = main_window.menu_ajuda_subtracao.addAction(tr("subtracao_lenta"))
-        action_sub_lenta.triggered.connect(lambda checked: GerenciadorAjuda.mostrar_ajuda("Subtração Óssea > Lenta", main_window))
-        main_window.menu_ajuda.addMenu(main_window.menu_ajuda_subtracao)
-        
-        main_window.menu_ajuda_disseccao = QMenu(tr("btn_disseccao"), main_window.menu_ajuda)
-        action_diss_cubo = main_window.menu_ajuda_disseccao.addAction(tr("disseccao_cubo"))
-        action_diss_cubo.triggered.connect(lambda checked: GerenciadorAjuda.mostrar_ajuda("Dissecção > Cubo de Interesse", main_window))
-        action_diss_bisturi = main_window.menu_ajuda_disseccao.addAction(tr("disseccao_bisturi"))
-        action_diss_bisturi.triggered.connect(lambda checked: GerenciadorAjuda.mostrar_ajuda("Dissecção > Bisturi de Mão livre", main_window))
-        main_window.menu_ajuda.addMenu(main_window.menu_ajuda_disseccao)
-        
-        main_window.btn_ajuda.setMenu(main_window.menu_ajuda)
-        main_window.toolbar.addWidget(main_window.btn_ajuda)
 
-        main_window.btn_sobre = QToolButton(main_window)
-        main_window.btn_sobre.setText(tr("btn_sobre"))
-        main_window.btn_sobre.setIconSize(QSize(54, 54))
-        main_window.btn_sobre.setStyleSheet(css_ajuda_sobre)
-        main_window.btn_sobre.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        
-        main_window.menu_sobre = QMenu(main_window.btn_sobre)
-        
-        sobre_acoes = [
-            ("Intuito do Programa", "Intuito do Programa"),
-            ("Sobre o Autor", "Sobre o Autor"),
-            ("Site", "Site Oficial"),
-            ("Entre em contato", "Entre em Contato")
-        ]
-        
-        for label, topico in sobre_acoes:
-            trad_label = label
-            if label == "Intuito do Programa": trad_label = tr("sobre_intuito_lbl")
-            elif label == "Sobre o Autor": trad_label = tr("sobre_autor_lbl")
-            elif label == "Site": trad_label = tr("sobre_site_lbl")
-            elif label == "Entre em contato": trad_label = tr("sobre_contato_lbl")
-            
-            action = main_window.menu_sobre.addAction(trad_label)
-            action.triggered.connect(lambda checked, t=topico: GerenciadorAjuda.mostrar_sobre(t, main_window))
-            
-        main_window.btn_sobre.setMenu(main_window.menu_sobre)
-        main_window.toolbar.addWidget(main_window.btn_sobre)
+        sub_menu = QMenu(tr("btn_subtracao"), main_window.menu_ajuda)
+        a_rap = sub_menu.addAction(tr("subtracao_rapida"))
+        a_rap.triggered.connect(
+            lambda _c=False: GerenciadorAjuda.mostrar_ajuda("Subtração Óssea > Rápida", main_window)
+        )
+        a_len = sub_menu.addAction(tr("subtracao_lenta"))
+        a_len.triggered.connect(
+            lambda _c=False: GerenciadorAjuda.mostrar_ajuda("Subtração Óssea > Lenta", main_window)
+        )
+        main_window.menu_ajuda.addMenu(sub_menu)
 
-        main_window.btn_idioma = QToolButton(main_window)
-        main_window.btn_idioma.setText(tr("btn_idioma"))
-        main_window.btn_idioma.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        
-        main_window.menu_idioma = QMenu(main_window.btn_idioma)
-        
-        action_pt = main_window.menu_idioma.addAction("🇧🇷 Português")
-        action_pt.triggered.connect(lambda checked: main_window.alterar_idioma("pt"))
-        
-        action_en = main_window.menu_idioma.addAction("🇺🇸 English")
-        action_en.triggered.connect(lambda checked: main_window.alterar_idioma("en"))
-        main_window.btn_idioma.setMenu(main_window.menu_idioma)
-        main_window.toolbar.addWidget(main_window.btn_idioma)
+        dis_menu = QMenu(tr("btn_disseccao"), main_window.menu_ajuda)
+        a_cub = dis_menu.addAction(tr("disseccao_cubo"))
+        a_cub.triggered.connect(
+            lambda _c=False: GerenciadorAjuda.mostrar_ajuda("Dissecção > Cubo de Interesse", main_window)
+        )
+        a_bis = dis_menu.addAction(tr("disseccao_bisturi"))
+        a_bis.triggered.connect(
+            lambda _c=False: GerenciadorAjuda.mostrar_ajuda("Dissecção > Bisturi de Mão livre", main_window)
+        )
+        main_window.menu_ajuda.addMenu(dis_menu)
 
     @staticmethod
-    def _construir_area_central(main_window):
+    def _popular_menu_sobre(main_window: Any) -> None:
+        main_window.menu_sobre.clear()
+        sobre_acoes = [
+            (tr("sobre_intuito_lbl"), "Intuito do Programa"),
+            (tr("sobre_autor_lbl"), "Sobre o Autor"),
+            (tr("sobre_site_lbl"), "Site Oficial"),
+            (tr("sobre_contato_lbl"), "Entre em Contato"),
+        ]
+        for label, topico in sobre_acoes:
+            act = main_window.menu_sobre.addAction(label)
+            act.triggered.connect(lambda _c=False, t=topico: GerenciadorAjuda.mostrar_sobre(t, main_window))
+
+    @staticmethod
+    def _construir_area_central(main_window: Any) -> None:
         from exibicao import CoordenadorExibicao
+
         main_window.coordenador_exibicao = CoordenadorExibicao(main_window)
         main_window.coordenador_exibicao.hide()
-        
-        imagem_boas_vindas = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icones", "tela_boas_vindas.png")
+
+        imagem_boas_vindas = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icones", "tela_boas_vindas.png"
+        )
         main_window.label_boas_vindas = LabelImagemResponsiva(main_window, imagem_boas_vindas)
         main_window.setCentralWidget(main_window.label_boas_vindas)
 
     @staticmethod
-    def _construir_painel_lateral(main_window):
+    def _construir_painel_lateral(main_window: Any) -> None:
         main_window.dock_series = QDockWidget(tr("lbl_series_dock"), main_window)
-        main_window.dock_series.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
-        main_window.dock_series.setAllowedAreas(Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea)
-        
-        main_window.list_series = QListWidget(main_window)
+        main_window.dock_series.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetMovable | QDockWidget.DockWidgetFeature.DockWidgetClosable
+        )
+        main_window.dock_series.setAllowedAreas(
+            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        )
+        main_window.dock_series.setMinimumWidth(230)
+
+        runner = getattr(main_window, "task_runner", None)
+        main_window.list_series = StudyBrowserWidget(main_window, task_runner=runner)
         main_window.list_series.itemDoubleClicked.connect(main_window.gerenciador_arquivos.carregar_serie_selecionada)
-        main_window.list_series.setDragEnabled(True)
-        main_window.list_series.setDefaultDropAction(Qt.DropAction.CopyAction)
-        
-        container_lateral = QWidget()
+
+        container_lateral = QWidget(main_window)
         layout_lateral = QVBoxLayout(container_lateral)
-        layout_lateral.setContentsMargins(0, 0, 0, 0)
-        layout_lateral.setSpacing(0)
+        layout_lateral.setContentsMargins(4, 4, 4, 4)
+        layout_lateral.setSpacing(4)
+        layout_lateral.addWidget(main_window.list_series, stretch=1)
 
-        layout_lateral.addWidget(main_window.list_series)
+        rodape = QHBoxLayout()
+        rodape.setContentsMargins(0, 0, 0, 0)
+        rodape.setSpacing(4)
 
-        main_window.btn_dicas = QPushButton(tr("lbl_dicas_btn"))
+        main_window.btn_dicas = QPushButton(tr("lbl_dicas_btn"), container_lateral)
         main_window.btn_dicas.clicked.connect(main_window.mostrar_dicas_navegacao)
-        layout_lateral.addWidget(main_window.btn_dicas)
+        rodape.addWidget(main_window.btn_dicas, stretch=1)
+
+        main_window.btn_atalhos_rodape = QPushButton("?", container_lateral)
+        main_window.btn_atalhos_rodape.setFixedWidth(30)
+        main_window.btn_atalhos_rodape.setToolTip(tr("btn_atalhos"))
+        main_window.btn_atalhos_rodape.clicked.connect(main_window.mostrar_atalhos_clinicos)
+        rodape.addWidget(main_window.btn_atalhos_rodape)
+
+        layout_lateral.addLayout(rodape)
 
         main_window.dock_series.setWidget(container_lateral)
         main_window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, main_window.dock_series)
+
+    @staticmethod
+    def _conectar_barra_contextual(main_window: Any) -> None:
+        barra = main_window.coordenador_exibicao.barra_contextual
+        gf = main_window.gerenciador_ferramentas
+
+        barra.sinal_projecao_alterada.connect(gf.on_projecao_changed)
+        barra.sinal_espessura_alterada.connect(lambda _v: gf.on_projecao_changed())
+        barra.sinal_cubo_toggled.connect(gf.on_box_adjust_toggled)
+        barra.sinal_cubo_aplicar.connect(gf.on_box_apply_clicked)
+        barra.sinal_cubo_reset.connect(gf.on_box_reset_clicked)
+        barra.sinal_bisturi_toggled.connect(gf.on_bisturi_toggled)
+        barra.sinal_bisturi_cortar.connect(gf.on_bisturi_aplicar_clicked)
+        barra.sinal_bisturi_reset.connect(gf.on_bisturi_reset_clicked)
+        barra.sinal_cancelar_modo.connect(gf.cancelar_ferramenta_ativa)
+
+    @staticmethod
+    def retraduzir_ui(main_window: Any) -> None:
+        """Atualiza todos os rótulos, menus e tooltips da UI em tempo real (sem reiniciar)."""
+        main_window.setWindowTitle(tr("app_title"))
+
+        if hasattr(main_window, "dock_series"):
+            main_window.dock_series.setWindowTitle(tr("lbl_series_dock"))
+
+        if hasattr(main_window, "btn_abrir_menu"):
+            main_window.btn_abrir_menu.setText(tr("btn_abrir_menu"))
+            main_window.btn_abrir_menu.setToolTip(tr("tip_abrir"))
+        if hasattr(main_window, "action_abrir"):
+            main_window.action_abrir.setText(tr("btn_abrir"))
+            main_window.action_abrir.setStatusTip(tr("tip_abrir"))
+        if hasattr(main_window, "action_carregar_cd"):
+            main_window.action_carregar_cd.setText(tr("btn_cd"))
+            main_window.action_carregar_cd.setStatusTip(tr("tip_cd"))
+        if hasattr(main_window, "action_abrir_zip"):
+            main_window.action_abrir_zip.setText(tr("menu_abrir_zip"))
+
+        if hasattr(main_window, "btn_layout"):
+            main_window.btn_layout.setText(tr("btn_layout_menu"))
+            main_window.btn_layout.setToolTip(tr("btn_layout"))
+        for chave_tr, act in getattr(main_window, "_layout_actions", {}).items():
+            act.setText(tr(chave_tr))
+
+        if hasattr(main_window, "btn_sync_scroll"):
+            main_window.btn_sync_scroll.setText(tr("btn_sync_curto"))
+            main_window.btn_sync_scroll.setToolTip(f"{tr('btn_sync')} (S)")
+
+        if hasattr(main_window, "btn_presets"):
+            main_window.btn_presets.setText(tr("btn_presets_menu"))
+            main_window.btn_presets.setToolTip(f"{tr('btn_presets')} (1–6)")
+        for chave_hdr, hdr in getattr(main_window, "_preset_headers", {}).items():
+            hdr.setText(tr(chave_hdr))
+
+        if hasattr(main_window, "btn_mip"):
+            main_window.btn_mip.setText(tr("btn_mip_menu"))
+            main_window.btn_mip.setToolTip(f"{tr('btn_mip')} (M)")
+
+        if hasattr(main_window, "btn_crosshair"):
+            main_window.btn_crosshair.setText(tr("btn_crosshair_curto"))
+            main_window.btn_crosshair.setToolTip(f"{tr('btn_crosshair')} (C)")
+        if hasattr(main_window, "btn_reslice"):
+            main_window.btn_reslice.setText(tr("btn_reslice_curto"))
+            main_window.btn_reslice.setToolTip(tr("btn_reslice"))
+
+        if hasattr(main_window, "btn_medir"):
+            main_window.btn_medir.setText(tr("btn_medir"))
+            main_window.btn_medir.setToolTip(f"{tr('btn_regua')} (L) / {tr('btn_elipse')} (E)")
+        if hasattr(main_window, "action_regua"):
+            main_window.action_regua.setText(f"{tr('btn_regua')}  (L)")
+        if hasattr(main_window, "action_elipse"):
+            main_window.action_elipse.setText(f"{tr('btn_elipse')}  (E)")
+        if hasattr(main_window, "action_limpar_medidas"):
+            main_window.action_limpar_medidas.setText(tr("menu_limpar_medidas"))
+
+        if hasattr(main_window, "btn_subtracao_ossea"):
+            main_window.btn_subtracao_ossea.setText(tr("btn_vascular"))
+            main_window.btn_subtracao_ossea.setToolTip(tr("btn_subtracao"))
+        if hasattr(main_window, "action_subtracao_rapida"):
+            main_window.action_subtracao_rapida.setText(tr("subtracao_rapida"))
+        if hasattr(main_window, "action_subtracao_lenta"):
+            main_window.action_subtracao_lenta.setText(tr("subtracao_lenta"))
+        if hasattr(main_window, "action_disseccao_3d"):
+            main_window.action_disseccao_3d.setText(tr("menu_disseccao_3d"))
+
+        if hasattr(main_window, "action_anonimizar"):
+            main_window.action_anonimizar.setText(tr("btn_anonimizar"))
+            main_window.action_anonimizar.setStatusTip(tr("tip_anonimizar"))
+        if hasattr(main_window, "btn_anonimizar"):
+            main_window.btn_anonimizar.setToolTip(tr("tip_anonimizar"))
+
+        if hasattr(main_window, "btn_mais"):
+            main_window.btn_mais.setToolTip(tr("tip_mais"))
+        if hasattr(main_window, "action_atalhos"):
+            main_window.action_atalhos.setText(tr("btn_atalhos"))
+        if hasattr(main_window, "action_dicas"):
+            main_window.action_dicas.setText(tr("lbl_dicas_btn"))
+        if hasattr(main_window, "menu_ajuda"):
+            main_window.menu_ajuda.setTitle(tr("btn_ajuda"))
+            UIBuilder._popular_menu_ajuda(main_window)
+        if hasattr(main_window, "menu_idioma"):
+            main_window.menu_idioma.setTitle(tr("btn_idioma"))
+        if hasattr(main_window, "menu_sobre"):
+            main_window.menu_sobre.setTitle(tr("btn_sobre"))
+            UIBuilder._popular_menu_sobre(main_window)
+
+        if hasattr(main_window, "btn_dicas"):
+            main_window.btn_dicas.setText(tr("lbl_dicas_btn"))
+        if hasattr(main_window, "btn_atalhos_rodape"):
+            main_window.btn_atalhos_rodape.setToolTip(tr("btn_atalhos"))
+
+        if hasattr(main_window, "coordenador_exibicao") and hasattr(
+            main_window.coordenador_exibicao, "barra_contextual"
+        ):
+            main_window.coordenador_exibicao.barra_contextual.retraduzir()

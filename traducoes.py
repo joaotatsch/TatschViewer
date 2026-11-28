@@ -384,6 +384,124 @@ class Tradutor:
             "sobre_contato_val": {
                 "pt": "Dúvidas, sugestões ou parcerias? Entre em contato diretamente com o desenvolvedor:\n\n📧 E-mail: neurologistajoao@gmail.com",
                 "en": "Questions, suggestions, or partnerships? Contact the developer directly:\n\n📧 E-mail: neurologistajoao@gmail.com"
+            },
+
+            # --- Fase 2: Toolbar enxuta, pílulas contextuais e atalhos clínicos ---
+            "btn_abrir_menu": {
+                "pt": "Abrir ▾",
+                "en": "Open ▾"
+            },
+            "menu_abrir_zip": {
+                "pt": "Abrir Arquivo (.zip / .nrrd / .nii.gz)",
+                "en": "Open File (.zip / .nrrd / .nii.gz)"
+            },
+            "btn_layout_menu": {
+                "pt": "Layout ▾",
+                "en": "Layout ▾"
+            },
+            "btn_sync_curto": {
+                "pt": "🔗 Sync",
+                "en": "🔗 Sync"
+            },
+            "btn_presets_menu": {
+                "pt": "Janela ▾",
+                "en": "W/L ▾"
+            },
+            "btn_mip_menu": {
+                "pt": "Projeção ▾",
+                "en": "Proj ▾"
+            },
+            "btn_crosshair_curto": {
+                "pt": "⌖ Mira",
+                "en": "⌖ Crosshair"
+            },
+            "btn_reslice_curto": {
+                "pt": "Reslice",
+                "en": "Reslice"
+            },
+            "btn_medir": {
+                "pt": "Medir ▾",
+                "en": "Measure ▾"
+            },
+            "menu_limpar_medidas": {
+                "pt": "Limpar Todas as Medidas",
+                "en": "Clear All Measurements"
+            },
+            "btn_vascular": {
+                "pt": "3D / Vascular ▾",
+                "en": "3D / Vascular ▾"
+            },
+            "menu_disseccao_3d": {
+                "pt": "Dissecção 3D (Cubo / Bisturi)...",
+                "en": "3D Dissection (Box / Scalpel)..."
+            },
+            "btn_mais": {
+                "pt": "⋮",
+                "en": "⋮"
+            },
+            "tip_mais": {
+                "pt": "Ajuda, Atalhos Clínicos, Idioma e Sobre",
+                "en": "Help, Clinical Shortcuts, Language and About"
+            },
+            "btn_atalhos": {
+                "pt": "⌨️ Atalhos Clínicos (?)",
+                "en": "⌨️ Clinical Shortcuts (?)"
+            },
+            "lbl_atalhos_titulo": {
+                "pt": "Atalhos Clínicos — TatschViewer",
+                "en": "Clinical Shortcuts — TatschViewer"
+            },
+            "layout_1x2": {
+                "pt": "Comparação Lado a Lado (1×2)",
+                "en": "Side-by-Side Comparison (1×2)"
+            },
+            "layout_1x3": {
+                "pt": "Comparação Tripla (1×3)",
+                "en": "Triple Comparison (1×3)"
+            },
+            "layout_2x2": {
+                "pt": "Grade Comparativa (2×2)",
+                "en": "Comparison Grid (2×2)"
+            },
+            "layout_2x3": {
+                "pt": "Grade Ampla (2×3)",
+                "en": "Wide Grid (2×3)"
+            },
+            "pill_projecao": {
+                "pt": "Projeção:",
+                "en": "Projection:"
+            },
+            "pill_disseccao": {
+                "pt": "Dissecção 3D:",
+                "en": "3D Dissection:"
+            },
+            "pill_reset": {
+                "pt": "Resetar",
+                "en": "Reset"
+            },
+            "banner_semente_vascular": {
+                "pt": "🩸 Semente Vascular: clique no vaso de interesse na visão 2D (Esc para cancelar)",
+                "en": "🩸 Vascular Seed: click the target vessel in a 2D viewport (Esc to cancel)"
+            },
+            "btn_cancelar": {
+                "pt": "Cancelar",
+                "en": "Cancel"
+            },
+            "msg_idioma_aplicado": {
+                "pt": "Idioma alterado para Português em tempo real.",
+                "en": "Language switched to English in real time."
+            },
+            "preset_grupo_neuro": {
+                "pt": "[Neuro]",
+                "en": "[Neuro]"
+            },
+            "preset_grupo_corpo": {
+                "pt": "[Corpo]",
+                "en": "[Body]"
+            },
+            "preset_grupo_outros": {
+                "pt": "[Outros]",
+                "en": "[Other]"
             }
         }
 
@@ -489,4 +607,53 @@ HTML_DICAS_NAVEGACAO_EN = (
 _tradutor_global.dicionario["label_dicas_navegacao"] = {
     "pt": HTML_DICAS_NAVEGACAO_PT,
     "en": HTML_DICAS_NAVEGACAO_EN
+}
+
+HTML_ATALHOS_PT = """
+<h2 style="color:#00a8ff; margin-bottom:8px;">Atalhos Clínicos — TatschViewer 2.0</h2>
+<table width="100%" cellpadding="6" style="border-collapse:collapse; font-size:12px;">
+  <tr style="border-bottom:1px solid #2f3848;"><th align="left">Atalho</th><th align="left">Ação</th></tr>
+  <tr><td><b>1 / 2 / 3 / 4 / 5 / 6</b></td><td>Presets: Cérebro · AVC · Hemorragia · Angio-TC · Osso · Pulmão</td></tr>
+  <tr><td><b>W / Z / P</b></td><td>Botão esquerdo: Janelamento (W/L) · Zoom · Pan</td></tr>
+  <tr><td><b>Shift + Arrastar W/L</b></td><td>Ajustar W/L apenas no viewport atual (padrão sincroniza MPR)</td></tr>
+  <tr><td><b>C</b></td><td>Crosshair sincronizado (segurar ou alternar)</td></tr>
+  <tr><td><b>L / E</b></td><td>Régua linear / Elipse ROI (Área, Média, SD, Min/Max em HU ou SI)</td></tr>
+  <tr><td><b>M</b></td><td>Alternar MIP ↔ Normal (lembrando última espessura)</td></tr>
+  <tr><td><b>S</b></td><td>Alternar Sincronização Anatômica entre viewports (🔗)</td></tr>
+  <tr><td><b>O</b></td><td>Ocultar / exibir overlays clínicos nos 4 cantos</td></tr>
+  <tr><td><b>R / Shift+R</b></td><td>Resetar câmera do viewport ativo / Reset geral (câmeras + W/L)</td></tr>
+  <tr><td><b>Espaço</b></td><td>Maximizar / restaurar viewport ativo</td></tr>
+  <tr><td><b>Tab</b></td><td>Recolher / expandir painel lateral (Study Browser)</td></tr>
+  <tr><td><b>↑ ↓ / PgUp PgDn</b></td><td>Navegar 1 fatia (aceleração contínua) ou 10 fatias</td></tr>
+  <tr><td><b>Delete / Backspace</b></td><td>Remover medida selecionada</td></tr>
+  <tr><td><b>Esc</b></td><td>Cancelar ferramenta modal ativa e voltar para navegação normal</td></tr>
+  <tr><td><b>?</b></td><td>Exibir este guia de atalhos clínicos</td></tr>
+</table>
+"""
+
+HTML_ATALHOS_EN = """
+<h2 style="color:#00a8ff; margin-bottom:8px;">Clinical Shortcuts — TatschViewer 2.0</h2>
+<table width="100%" cellpadding="6" style="border-collapse:collapse; font-size:12px;">
+  <tr style="border-bottom:1px solid #2f3848;"><th align="left">Shortcut</th><th align="left">Action</th></tr>
+  <tr><td><b>1 / 2 / 3 / 4 / 5 / 6</b></td><td>Presets: Brain · Stroke · Hemorrhage · CT Angio · Bone · Lung</td></tr>
+  <tr><td><b>W / Z / P</b></td><td>Left mouse mode: Window/Level · Zoom · Pan</td></tr>
+  <tr><td><b>Shift + Drag W/L</b></td><td>Adjust W/L on active viewport only (default syncs MPR)</td></tr>
+  <tr><td><b>C</b></td><td>Synchronized 2D/3D Crosshair (hold or toggle)</td></tr>
+  <tr><td><b>L / E</b></td><td>Linear Ruler / Ellipse ROI (Area, Mean, SD, Min/Max in HU or SI)</td></tr>
+  <tr><td><b>M</b></td><td>Toggle MIP ↔ Normal (remembers last slab thickness)</td></tr>
+  <tr><td><b>S</b></td><td>Toggle Anatomical Scroll Sync across viewports (🔗)</td></tr>
+  <tr><td><b>O</b></td><td>Toggle 4-corner clinical overlays on/off</td></tr>
+  <tr><td><b>R / Shift+R</b></td><td>Reset active viewport camera / Full reset (cameras + W/L)</td></tr>
+  <tr><td><b>Space</b></td><td>Maximize / restore active viewport</td></tr>
+  <tr><td><b>Tab</b></td><td>Collapse / expand Study Browser panel</td></tr>
+  <tr><td><b>↑ ↓ / PgUp PgDn</b></td><td>Step 1 slice (continuous acceleration) or 10 slices</td></tr>
+  <tr><td><b>Delete / Backspace</b></td><td>Delete selected measurement</td></tr>
+  <tr><td><b>Esc</b></td><td>Cancel active modal tool and return to normal navigation</td></tr>
+  <tr><td><b>?</b></td><td>Show this clinical shortcuts guide</td></tr>
+</table>
+"""
+
+_tradutor_global.dicionario["html_atalhos_clinicos"] = {
+    "pt": HTML_ATALHOS_PT,
+    "en": HTML_ATALHOS_EN
 }

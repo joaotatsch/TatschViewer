@@ -456,6 +456,21 @@ class Navegador3D(QObject):
             if self.renderizador and self.renderizador.GetRenderWindow():
                 self.renderizador.GetRenderWindow().Render()
 
+    def set_overlays_visiveis(self, visivel: bool) -> None:
+        """Exibe ou oculta os metadados HUD e o cubo anatômico no viewport 3D (atalho O)."""
+        if self.meta_actor is not None:
+            self.meta_actor.SetVisibility(bool(visivel))
+        if self.marcador_orientacao is not None:
+            try:
+                if visivel:
+                    self.marcador_orientacao.EnabledOn()
+                else:
+                    self.marcador_orientacao.EnabledOff()
+            except Exception:
+                pass
+        if self.renderizador and self.renderizador.GetRenderWindow():
+            self.renderizador.GetRenderWindow().Render()
+
     def resetar_camera(self) -> None:
         """
         Retorna a câmera para a posição padrão de visualização 3D anterior.

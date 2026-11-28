@@ -411,10 +411,27 @@ class GerenciadorEventosArquivos(QObject):
             )
 
         from exibicao.formatador_hud import formatar_texto_hud
+        from core.hanging_protocols import HangingProtocolEngine
 
-        hud_texto = formatar_texto_hud(prop_dicom)
-        self.main_window.coordenador_navegacao.navegador_2d.atualizar_metadados_hud(hud_texto)
-        self.main_window.coordenador_navegacao.navegador_3d.atualizar_metadados_hud(hud_texto)
+        # Enriquece metadados da série ativa com informações de descrição/espessura do scanner
+        series_carregadas = list(getattr(self.main_window, "series_carregadas", []) or [])
+        serie_meta = next((s for s in series_carregadas if s.get("SeriesID") == series_id), None)
+        meta_enriquecida: Dict[str, Any] = dict(prop_dicom or {})
+        meta_enriquecida.setdefault("SeriesID", series_id)
+        if serie_meta is not None:
+            for campo in ("Description", "Modality", "SliceThickness", "StudyDescription", "Number"):
+                if campo not in meta_enriquecida or not meta_enriquecida.get(campo):
+                    if serie_meta.get(campo):
+                        meta_enriquecida[campo] = serie_meta[campo]
+        self.main_window._prop_dicom_ref = meta_enriquecida
+
+        hud_texto = formatar_texto_hud(meta_enriquecida)
+        nav2d = self.main_window.coordenador_navegacao.navegador_2d
+        nav3d = self.main_window.coordenador_navegacao.navegador_3d
+        nav2d.atualizar_metadados_hud(hud_texto)
+        nav3d.atualizar_metadados_hud(hud_texto)
+        if hasattr(nav2d, "definir_contexto_serie"):
+            nav2d.definir_contexto_serie(meta_enriquecida)
 
         try:
             if hasattr(self.main_window, "label_boas_vindas") and self.main_window.label_boas_vindas is not None:
@@ -428,13 +445,16 @@ class GerenciadorEventosArquivos(QObject):
             self.main_window.coordenador_exibicao.show()
 
         self.main_window.modo_projecao_atual = "Normal"
-        self.main_window.spin_espessura.blockSignals(True)
-        self.main_window.spin_espessura.setValue(0)
-        self.main_window.spin_espessura.blockSignals(False)
-        if hasattr(self.main_window, "coordenador_navegacao") and hasattr(
-            self.main_window.coordenador_navegacao, "operador_projecao"
-        ):
+        if hasattr(self.main_window, "spin_espessura") and self.main_window.spin_espessura is not None:
+            self.main_window.spin_espessura.blockSignals(True)
+            self.main_window.spin_espessura.setValue(0)
+            self.main_window.spin_espessura.blockSignals(False)
+        if hasattr(self.main_window.coordenador_navegacao, "operador_projecao"):
             self.main_window.coordenador_navegacao.operador_projecao.aplicar_projecao_global("Normal", 0.0)
+        if hasattr(nav2d, "atualizar_projecao_overlay"):
+            nav2d.atualizar_projecao_overlay("Normal", 0.0)
+
+        protocolo = HangingProtocolEngine().select_protocol(series_carregadas, meta_enriquecida)
 
         if hasattr(self.main_window, "coordenador_exibicao") and hasattr(
             self.main_window.coordenador_exibicao, "widget_layout_ativo"
@@ -442,35 +462,79 @@ class GerenciadorEventosArquivos(QObject):
             self.main_window.coordenador_exibicao.show()
             self.main_window.setCentralWidget(self.main_window.coordenador_exibicao)
 
-            if getattr(self.main_window, "_layout_explicitamente_escolhido", False):
-                self.main_window.gerenciador_layouts.on_visualizacao_changed("4-up")
-            else:
-                self.main_window.gerenciador_layouts.on_visualizacao_changed("1-up")
+            if not getattr(self.main_window, "_layout_explicitamente_escolhido", False):
+                logger.info("Hanging Protocol selecionado: %s -> %s", protocolo.id, protocolo.layout_mode)
+                if protocolo.layout_mode in ("1-up", "3-up", "4-up", "3d"):
+                    self.main_window.gerenciador_layouts.on_visualizacao_changed(protocolo.layout_mode)
+                else:
+                    self.main_window.gerenciador_layouts.alterar_layout_modo(protocolo.layout_mode)
 
-        modalidade = prop_dicom.get("Modality", "")
+                # Sincronização automática (ex.: RM multiparamétrica 2x2)
+                if hasattr(self.main_window, "btn_sync_scroll") and self.main_window.btn_sync_scroll is not None:
+                    self.main_window.btn_sync_scroll.setChecked(protocolo.sync_scroll)
+                else:
+                    self.main_window.gerenciador_layouts.on_sync_scroll_toggled(protocolo.sync_scroll)
+
+                # Em RM 2x2, preenche os demais quadrantes com sequências diagnósticas prioritárias
+                if protocolo.layout_mode == "2x2" and len(series_carregadas) >= 2:
+                    layout_dyn = self.main_window.coordenador_exibicao.widget_layout_ativo
+                    visoes_dyn = list(getattr(layout_dyn, "visoes", {}).values())
+                    selecionadas = HangingProtocolEngine.select_series_for_multiview(
+                        series_carregadas, max_slots=len(visoes_dyn)
+                    )
+                    outras = [s for s in selecionadas if s.get("SeriesID") != series_id]
+                    for quad_alvo, serie_extra in zip(visoes_dyn[1:], outras):
+                        dados_extra = {
+                            "id": serie_extra.get("SeriesID"),
+                            "dir": serie_extra.get("Directory"),
+                            "files": serie_extra.get("Files", []),
+                        }
+                        self.carregar_serie_no_quadrante(dados_extra, quad_alvo)
+
+        modalidade = meta_enriquecida.get("Modality", "")
         is_mr_ui = modalidade == "MR"
         ww_3d, wl_3d = 500.0, 150.0
-        if "WindowWidth" in prop_dicom and "WindowCenter" in prop_dicom:
-            ww_3d = float(prop_dicom["WindowWidth"])
-            wl_3d = float(prop_dicom["WindowCenter"])
+        if protocolo.default_preset and not is_mr_ui:
+            self.main_window.gerenciador_ferramentas.aplicar_preset_por_nome(protocolo.default_preset)
+            from ui.config_presets import obter_preset_clinico
+
+            p_cfg = obter_preset_clinico(protocolo.default_preset)
+            if p_cfg:
+                ww_3d, wl_3d = float(p_cfg["ww"]), float(p_cfg["wl"])
+        elif "WindowWidth" in meta_enriquecida and "WindowCenter" in meta_enriquecida:
+            ww_3d = float(meta_enriquecida["WindowWidth"])
+            wl_3d = float(meta_enriquecida["WindowCenter"])
             QTimer.singleShot(
                 200, lambda w=ww_3d, l=wl_3d: self.main_window.gerenciador_ferramentas.aplicar_ww_wl(w, l)
             )
         elif not is_mr_ui:
             self.main_window.gerenciador_ferramentas.aplicar_preset_por_nome("angio_tc")
 
-        if hasattr(self.main_window, "coordenador_navegacao") and hasattr(
-            self.main_window.coordenador_navegacao, "navegador_3d"
-        ):
-            self.main_window.coordenador_navegacao.navegador_3d.atualizar_transfer_functions(
-                ww_3d, wl_3d, is_mr=is_mr_ui
-            )
+        coord_nav_atual = self.main_window.coordenador_navegacao
+        if coord_nav_atual is not None and hasattr(coord_nav_atual, "navegador_3d") and coord_nav_atual.navegador_3d:
+            if protocolo.preset_3d == "angio":
+                coord_nav_atual.navegador_3d.aplicar_preset_angio()
+            elif protocolo.preset_3d == "dsa":
+                coord_nav_atual.navegador_3d.aplicar_preset_dsa()
+            elif protocolo.preset_3d == "anatomico":
+                coord_nav_atual.navegador_3d.aplicar_preset_3d_anatomico()
+            else:
+                coord_nav_atual.navegador_3d.atualizar_transfer_functions(ww_3d, wl_3d, is_mr=is_mr_ui)
+
+        if coord_nav_atual is not None and hasattr(coord_nav_atual, "navegador_2d"):
+            if hasattr(coord_nav_atual.navegador_2d, "atualizar_todos_overlays"):
+                coord_nav_atual.navegador_2d.atualizar_todos_overlays()
 
         if hasattr(self.main_window.coordenador_exibicao.widget_layout_ativo, "visoes"):
+            primeiro_visivel = None
             for _visao_nome, quadrante in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes.items():
+                if not quadrante.isHidden() and primeiro_visivel is None:
+                    primeiro_visivel = quadrante
                 interactor = getattr(quadrante, "interactor", None)
                 if interactor is not None and interactor.GetRenderWindow():
                     interactor.GetRenderWindow().Render()
+            if primeiro_visivel is not None and hasattr(self.main_window, "gerenciador_layouts"):
+                self.main_window.gerenciador_layouts.definir_quadrante_ativo(primeiro_visivel)
 
         dim = vtk_image.GetDimensions()
         info_msg = f"Série carregada: {series_id} | Resolução: {dim[0]}x{dim[1]}x{dim[2]}"
@@ -674,9 +738,12 @@ class GerenciadorEventosArquivos(QObject):
 
             from exibicao.formatador_hud import formatar_texto_hud
 
-            self.main_window.coordenador_navegacao.navegador_2d.meta_actors[nome_visao].SetInput(
-                formatar_texto_hud(prop_dicom)
-            )
+            nav2d_dyn = self.main_window.coordenador_navegacao.navegador_2d
+            nav2d_dyn.meta_actors[nome_visao].SetInput(formatar_texto_hud(prop_dicom))
+            if hasattr(nav2d_dyn, "definir_contexto_serie"):
+                nav2d_dyn.definir_contexto_serie(prop_dicom, visao=nome_visao)
+            if hasattr(nav2d_dyn, "atualizar_overlays_viewport"):
+                nav2d_dyn.atualizar_overlays_viewport(nome_visao)
 
             if not hasattr(self.main_window, "buffers_vivos"):
                 self.main_window.buffers_vivos = {}
@@ -725,9 +792,12 @@ class GerenciadorEventosArquivos(QObject):
 
             from exibicao.formatador_hud import formatar_texto_hud
 
-            self.main_window.coordenador_navegacao.navegador_2d.meta_actors[nome_visao].SetInput(
-                formatar_texto_hud(prop_dicom)
-            )
+            nav2d_dyn = self.main_window.coordenador_navegacao.navegador_2d
+            nav2d_dyn.meta_actors[nome_visao].SetInput(formatar_texto_hud(prop_dicom))
+            if hasattr(nav2d_dyn, "definir_contexto_serie"):
+                nav2d_dyn.definir_contexto_serie(prop_dicom, visao=nome_visao)
+            if hasattr(nav2d_dyn, "atualizar_overlays_viewport"):
+                nav2d_dyn.atualizar_overlays_viewport(nome_visao)
 
             if not hasattr(self.main_window, "buffers_vivos"):
                 self.main_window.buffers_vivos = {}

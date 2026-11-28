@@ -27,6 +27,8 @@ class FiltroEventosDicom(QObject):
         self.arrastando_pan = False
         self.arrastando_crosshair = False
         self.arrastando_rotacao = False
+        self.modo_esquerdo: str = "W"
+        self._ultimo_hover_hud_ts: float = 0.0
         
         self.alvo_arraste = None
         self.alvo_reslice = None
@@ -193,8 +195,22 @@ class FiltroEventosDicom(QObject):
                                 delta_mm = inc * esp
                                 
                                 # 1. Empurra o plano de origem local respeitando os limites do volume
-                                nav.empurrar_plano_limitado(plane, delta_mm, nav.volume_ativo)
-                                
+                                vol_visao = (
+                                    nav.obter_volume_visao(self.nome_visao)
+                                    if hasattr(nav, "obter_volume_visao")
+                                    else nav.volume_ativo
+                                )
+                                nav.empurrar_plano_limitado(plane, delta_mm, vol_visao)
+
+                                # Atualiza visibilidade das medidas para esta fatia
+                                if hasattr(parent_obj, "coordenador_medidas") and parent_obj.coordenador_medidas:
+                                    parent_obj.coordenador_medidas.verificar_visibilidade(
+                                        self.nome_visao, plane.GetOrigin(), plane.GetNormal()
+                                    )
+
+                                if hasattr(nav, "atualizar_overlays_viewport"):
+                                    nav.atualizar_overlays_viewport(self.nome_visao)
+
                                 # Atualiza as linhas do MIP apenas se todos os planos padrão existirem no navegador
                                 if hasattr(parent_obj, 'operador_projecao') and parent_obj.operador_projecao:
                                     if "Sagital" in nav.planos and "Coronal" in nav.planos and "Axial" in nav.planos:
@@ -216,8 +232,8 @@ class FiltroEventosDicom(QObject):
                                     visoes_visiveis = list(visoes.keys())
                                     if self.nome_visao in visoes:
                                         quadrante = visoes[self.nome_visao]
-                                        if hasattr(quadrante, "sincronizar_scrollbar") and nav.volume_ativo:
-                                            quadrante.sincronizar_scrollbar(plane, nav.volume_ativo)
+                                        if hasattr(quadrante, "sincronizar_scrollbar") and vol_visao:
+                                            quadrante.sincronizar_scrollbar(plane, vol_visao)
                                             
                                     if hasattr(win, "is_sincronizacao_ativa"):
                                         sync_active = win.is_sincronizacao_ativa()
@@ -229,7 +245,18 @@ class FiltroEventosDicom(QObject):
                                         if v_nome != self.nome_visao:
                                             p_alvo = nav.planos.get(v_nome)
                                             if p_alvo and hasattr(p_alvo, "Push"):
-                                                nav.empurrar_plano_limitado(p_alvo, delta_mm, nav.volume_ativo)
+                                                vol_alvo = (
+                                                    nav.obter_volume_visao(v_nome)
+                                                    if hasattr(nav, "obter_volume_visao")
+                                                    else nav.volume_ativo
+                                                )
+                                                nav.empurrar_plano_limitado(p_alvo, delta_mm, vol_alvo)
+                                                if hasattr(parent_obj, "coordenador_medidas") and parent_obj.coordenador_medidas:
+                                                    parent_obj.coordenador_medidas.verificar_visibilidade(
+                                                        v_nome, p_alvo.GetOrigin(), p_alvo.GetNormal()
+                                                    )
+                                                if hasattr(nav, "atualizar_overlays_viewport"):
+                                                    nav.atualizar_overlays_viewport(v_nome)
                                 # --------------------------------------------
                                 
                                 # Notifica APENAS as fatias que estão fisicamente visíveis no layout ativo
@@ -281,21 +308,15 @@ class FiltroEventosDicom(QObject):
                     if hasattr(self, 'ferramenta_atual'):
                         if self.ferramenta_atual.on_mouse_release(event, self):
                             return True
+                    # Atualiza fator de Zoom no HUD após Zoom nativo com botão direito
+                    if ev.button() == Qt.MouseButton.RightButton and hasattr(self.navegador_2d, "atualizar_overlays_viewport"):
+                        self.navegador_2d.atualizar_overlays_viewport(self.nome_visao)
                     # Consome releases perdidos se alguma flag ficou ativada
                     if getattr(self, 'arrastando_janelamento', False) or getattr(self, 'arrastando_zoom', False) or getattr(self, 'arrastando_pan', False) or getattr(self, 'arrastando_crosshair', False):
                         self.arrastando_janelamento = self.arrastando_zoom = self.arrastando_pan = self.arrastando_crosshair = False
                         self.interactor.setCursor(Qt.CursorShape.ArrowCursor)
                         return True
                 elif ev.type() == QEvent.Type.KeyPress:
-                    # Pega a tecla 'C' (ignorando a repetição automática do teclado)
-                    if ev.key() == Qt.Key.Key_C and not ev.isAutoRepeat():
-                        self.modo_crosshair = True
-                        if hasattr(parent_obj, 'operador_crosshair'):
-                            parent_obj.operador_crosshair.ator.SetVisibility(True)
-                            for n, f in parent_obj.filtros_eventos.items():
-                                f.interactor.GetRenderWindow().Render()
-                        return True
-                        
                     if ev.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
                         if self.medida_selecionada and hasattr(parent_obj, 'coordenador_medidas'):
                             parent_obj.coordenador_medidas.remover_medida(self.medida_selecionada)
@@ -304,15 +325,6 @@ class FiltroEventosDicom(QObject):
                             self.ultima_posicao_medida = None
                             self.interactor.GetRenderWindow().Render()
                             return True
-    
-                elif ev.type() == QEvent.Type.KeyRelease:
-                    if ev.key() == Qt.Key.Key_C and not ev.isAutoRepeat():
-                        self.modo_crosshair = False
-                        if hasattr(parent_obj, 'operador_crosshair'):
-                            parent_obj.operador_crosshair.ator.SetVisibility(False)
-                            for n, f in parent_obj.filtros_eventos.items():
-                                f.interactor.GetRenderWindow().Render()
-                        return True
                     
         except Exception:
             import traceback; traceback.print_exc()

@@ -53,6 +53,10 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
             "Columns",
             "SamplesPerPixel",
             "FrameOfReferenceUID",
+            "StudyInstanceUID",
+            "StudyDescription",
+            "StudyDate",
+            "SliceThickness",
         ]
 
         try:
@@ -101,6 +105,16 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
         cols = _parse_int_safe(getattr(ds, "Columns", 0), default=0)
         samples_per_pixel = _parse_int_safe(getattr(ds, "SamplesPerPixel", 1), default=1)
         frame_uid = str(getattr(ds, "FrameOfReferenceUID", "") or "").strip()
+        study_uid = str(getattr(ds, "StudyInstanceUID", "") or "").strip()
+        study_desc = str(getattr(ds, "StudyDescription", "") or "").strip()
+        study_date = str(getattr(ds, "StudyDate", "") or "").strip()
+        slice_thick_raw = getattr(ds, "SliceThickness", None)
+        slice_thick = ""
+        if slice_thick_raw not in (None, ""):
+            try:
+                slice_thick = f"{float(slice_thick_raw):.1f}"
+            except (TypeError, ValueError):
+                slice_thick = str(slice_thick_raw).strip()
 
         iop = getattr(ds, "ImageOrientationPatient", None)
         ipp = getattr(ds, "ImagePositionPatient", None)
@@ -132,6 +146,10 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
             "cols": cols,
             "samples_per_pixel": max(1, samples_per_pixel),
             "frame_uid": frame_uid,
+            "study_uid": study_uid,
+            "study_desc": study_desc,
+            "study_date": study_date,
+            "slice_thickness": slice_thick,
         }
     except Exception:
         return None
@@ -257,6 +275,10 @@ class CarregadorPastasDicom(QObject):
                     "NumFrames": total_frames,
                     "IsMultiFrame": eh_multiframe,
                     "FrameOfReferenceUID": item0.get("frame_uid", ""),
+                    "StudyInstanceUID": item0.get("study_uid", ""),
+                    "StudyDescription": item0.get("study_desc", ""),
+                    "StudyDate": item0.get("study_date", ""),
+                    "SliceThickness": item0.get("slice_thickness", ""),
                 }
             )
 

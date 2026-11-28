@@ -268,8 +268,13 @@ class GerenciadorProcessamento:
     def ativar_ferramenta_semente_dsa(self) -> None:
         if not hasattr(self.main_window, "coordenador_navegacao") or not self.main_window.coordenador_navegacao:
             return
-        self.main_window.statusBar().showMessage("Semente Vascular ativada: Clique na Aorta na visão 2D.")
-        QMessageBox.information(self.main_window, "Subtração Rápida", "Clique no vaso de interesse na visão 2D.")
+        self.main_window.statusBar().showMessage(
+            "Semente Vascular ativada: clique no vaso de interesse na visão 2D (Esc para cancelar)."
+        )
+        coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
+        barra = getattr(coord_exib, "barra_contextual", None) if coord_exib else None
+        if barra is not None and hasattr(barra, "mostrar_semente"):
+            barra.mostrar_semente()
 
         for _nome, filtro in self.main_window.coordenador_navegacao.filtros_eventos.items():
             if hasattr(filtro, "ferramenta_ativa"):
@@ -283,6 +288,11 @@ class GerenciadorProcessamento:
                 dlg.setValue(valor)
 
     def iniciar_subtracao_semente(self, index_itk: Tuple[int, int, int]) -> None:
+        coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
+        barra = getattr(coord_exib, "barra_contextual", None) if coord_exib else None
+        if barra is not None and getattr(barra, "_modo_atual", "") == "semente":
+            barra.ocultar()
+
         if not hasattr(self.main_window, "_sitk_img_ref") or self.main_window._sitk_img_ref is None:
             QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada para subtração.")
             return

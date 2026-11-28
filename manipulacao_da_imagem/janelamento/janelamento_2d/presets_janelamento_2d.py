@@ -1,40 +1,34 @@
+# -*- coding: utf-8 -*-
 """
-Módulo de presets de janelamento 2D (MPR) específicos para neurologia.
+Módulo de presets de janelamento 2D (MPR), unificado com `ui.config_presets`.
 """
+from __future__ import annotations
+
+from typing import Any, Dict, List, Tuple
 from PyQt6.QtCore import QObject
 
+from ui.config_presets import ALIASES_PRESETS, PRESETS_CLINICOS, obter_preset_clinico
+
+
 class PresetsJanelamento2D(QObject):
-    """
-    Organiza e fornece os presets de janelamento (Window Width e Window Level) pré-definidos
-    para diagnósticos clínicos em imagens 2D (MPR).
-    """
-    def __init__(self):
+    """Fornece presets de janelamento 2D a partir da fonte única `PRESETS_CLINICOS`."""
+
+    def __init__(self) -> None:
         super().__init__()
-        # Presets neurológicos clínicos padrão
-        self.presets = {
-            "avc_isquemico": {"nome": "AVC Isquêmico Agudo", "ww": 30, "wl": 30},
-            "cerebro": {"nome": "Cérebro (Parênquima)", "ww": 80, "wl": 40},
-            "osso": {"nome": "Osso (Janela Óssea)", "ww": 2000, "wl": 500},
-            "sangue_agudo": {"nome": "Sangue Agudo (Hemorragia)", "ww": 150, "wl": 70}
-        }
+        self.presets: Dict[str, Dict[str, Any]] = PRESETS_CLINICOS
 
-    def obter_preset(self, nome_preset: str) -> tuple:
-        """
-        Retorna uma tupla (WW, WL) contendo os valores pré-definidos para o preset solicitado.
-        """
-        if nome_preset in self.presets:
-            preset = self.presets[nome_preset]
-            return preset["ww"], preset["wl"]
-        return 80, 40  # Default to cérebro if not found
+    def obter_preset(self, nome_preset: str) -> Tuple[float, float]:
+        preset = obter_preset_clinico(nome_preset)
+        if preset is not None and preset.get("ww", 0) > 0:
+            return float(preset["ww"]), float(preset["wl"])
+        padrao = PRESETS_CLINICOS["cerebro"]
+        return float(padrao["ww"]), float(padrao["wl"])
 
-    def listar_presets(self) -> list:
-        """
-        Retorna a lista de chaves de todos os presets disponíveis para 2D.
-        """
-        return list(self.presets.keys())
-        
-    def obter_dados_presets(self) -> dict:
-        """
-        Retorna o dicionário completo com informações de todos os presets.
-        """
+    def listar_presets(self) -> List[str]:
+        return [k for k in self.presets.keys() if k != "customizado"]
+
+    def obter_dados_presets(self) -> Dict[str, Dict[str, Any]]:
         return self.presets
+
+    def resolver_alias(self, chave: str) -> str:
+        return ALIASES_PRESETS.get(chave, chave)
