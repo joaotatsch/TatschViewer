@@ -20,8 +20,10 @@ from PyQt6.QtWidgets import (
 )
 
 from carregamento.carregamento_dicom import CarregadorDicom
+from core.protocols import ViewerShellProtocol, as_qobject, as_qwidget
 from core.task_runner import TaskContext, TaskRunner
 from core.utils_profiling import profiler_time
+from core.viewer_store import ViewerStore
 from core.volume_bridge import sitk_to_vtk_and_numpy
 from processamento_imagem.precheck_dsa import PrecheckResult, validate_dsa_pair
 from processamento_imagem.threads_subtracao import (
@@ -35,8 +37,16 @@ logger = logging.getLogger(__name__)
 
 class GerenciadorProcessamento:
     @profiler_time
-    def __init__(self, main_window: Any) -> None:
-        self.main_window: Any = main_window
+    def __init__(
+        self,
+        main_window: ViewerShellProtocol,
+        store: Optional[ViewerStore] = None,
+    ) -> None:
+        self.main_window: ViewerShellProtocol = main_window
+        store_attr = getattr(main_window, "store", None)
+        self.store: ViewerStore = store if store is not None else (
+            store_attr if isinstance(store_attr, ViewerStore) else ViewerStore()
+        )
         self._fallback_runner: Optional[TaskRunner] = None
 
     def _obter_task_runner(self) -> TaskRunner:
@@ -60,14 +70,14 @@ class GerenciadorProcessamento:
 
     def processar_sementes(self) -> None:
         if self.main_window._sitk_img_ref is None:
-            QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada para processamento.")
+            QMessageBox.warning(as_qwidget(self.main_window), "Aviso", "Nenhuma série carregada para processamento.")
             return
 
         coord = getattr(self.main_window, "coordenador_navegacao", None)
         lista_seeds = getattr(coord, "lista_sementes", []) if coord else []
         if not lista_seeds:
             QMessageBox.warning(
-                self.main_window, "Aviso", "Por favor, adicione pelo menos uma semente antes de processar."
+                as_qwidget(self.main_window), "Aviso", "Por favor, adicione pelo menos uma semente antes de processar."
             )
             return
 
@@ -97,7 +107,7 @@ class GerenciadorProcessamento:
         self._fechar_progresso_dsa()
         if hasattr(self.main_window, "action_processar_sementes"):
             self.main_window.action_processar_sementes.setEnabled(True)
-        QMessageBox.critical(self.main_window, "Erro de Processamento", f"Falha na extração por semente: {mensagem}")
+        QMessageBox.critical(as_qwidget(self.main_window), "Erro de Processamento", f"Falha na extração por semente: {mensagem}")
 
     def limpar_sementes(self) -> None:
         if hasattr(self.main_window, "coordenador_navegacao") and self.main_window.coordenador_navegacao:
@@ -105,10 +115,10 @@ class GerenciadorProcessamento:
 
     def iniciar_subtracao_lenta(self) -> None:
         if not hasattr(self.main_window, "series_carregadas") or not self.main_window.series_carregadas:
-            QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada. Abra uma pasta DICOM primeiro.")
+            QMessageBox.warning(as_qwidget(self.main_window), "Aviso", "Nenhuma série carregada. Abra uma pasta DICOM primeiro.")
             return
 
-        dialog = QDialog(self.main_window)
+        dialog = QDialog(as_qwidget(self.main_window))
         dialog.setWindowTitle("Subtração Óssea Lenta (Registration)")
         dialog.setMinimumWidth(400)
         layout = QVBoxLayout(dialog)
@@ -152,7 +162,7 @@ class GerenciadorProcessamento:
 
         if serie_angio["id"] == serie_sem["id"]:
             QMessageBox.warning(
-                self.main_window, "Aviso", "Por favor, selecione séries diferentes para o Registro."
+                as_qwidget(self.main_window), "Aviso", "Por favor, selecione séries diferentes para o Registro."
             )
             return
 
@@ -163,7 +173,7 @@ class GerenciadorProcessamento:
             "Cancelar",
             0,
             0,
-            self.main_window,
+            as_qwidget(self.main_window),
         )
         dlg_prep.setWindowTitle("Preparando Subtração Lenta")
         dlg_prep.setWindowModality(Qt.WindowModality.WindowModal)
@@ -203,7 +213,7 @@ class GerenciadorProcessamento:
             if not precheck.ok:
                 logger.warning("Pré-check DSA rejeitou par de séries: %s", precheck.errors)
                 QMessageBox.critical(
-                    self.main_window,
+                    as_qwidget(self.main_window),
                     "Incompatibilidade Espacial / Clínica (DSA)",
                     "Não é possível executar a Subtração Lenta para este par de séries:\n\n• "
                     + "\n• ".join(precheck.errors),
@@ -213,7 +223,7 @@ class GerenciadorProcessamento:
             if precheck.warnings:
                 logger.warning("Avisos do pré-check DSA: %s", precheck.warnings)
                 resp = QMessageBox.warning(
-                    self.main_window,
+                    as_qwidget(self.main_window),
                     "Avisos de Compatibilidade Espacial (DSA)",
                     "Foram detectados avisos antes do registro 3D:\n\n• "
                     + "\n• ".join(precheck.warnings)
@@ -234,7 +244,7 @@ class GerenciadorProcessamento:
         def _on_prep_err(msg: str) -> None:
             self._fechar_progresso_dsa()
             logger.error("Erro na preparação/pré-check da DSA Lenta: %s", msg)
-            QMessageBox.critical(self.main_window, "Erro", f"Erro ao ler imagens para DSA:\n{msg}")
+            QMessageBox.critical(as_qwidget(self.main_window), "Erro", f"Erro ao ler imagens para DSA:\n{msg}")
 
         handle.signals.finished.connect(_on_prep_ok)
         handle.signals.cancelled.connect(_on_prep_cancel)
@@ -242,7 +252,7 @@ class GerenciadorProcessamento:
 
     def _executar_thread_dsa_lenta(self, img_sem: Any, img_angio: Any) -> None:
         self._fechar_progresso_dsa()
-        dlg_dsa = QProgressDialog("Inicializando Registro 3D...", "Cancelar", 0, 0, self.main_window)
+        dlg_dsa = QProgressDialog("Inicializando Registro 3D...", "Cancelar", 0, 0, as_qwidget(self.main_window))
         dlg_dsa.setWindowTitle("Subtração Lenta")
         dlg_dsa.setWindowModality(Qt.WindowModality.WindowModal)
         dlg_dsa.setAutoClose(False)
@@ -294,7 +304,7 @@ class GerenciadorProcessamento:
             barra.ocultar()
 
         if not hasattr(self.main_window, "_sitk_img_ref") or self.main_window._sitk_img_ref is None:
-            QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada para subtração.")
+            QMessageBox.warning(as_qwidget(self.main_window), "Aviso", "Nenhuma série carregada para subtração.")
             return
 
         is_mr = (
@@ -310,7 +320,7 @@ class GerenciadorProcessamento:
 
         self._fechar_progresso_dsa()
         msg_progresso = "Isolamento Vascular MR (Anti-Leaking)..." if is_mr else "Iniciando subtração..."
-        dlg = QProgressDialog(msg_progresso, "Cancelar", 0, 100, self.main_window)
+        dlg = QProgressDialog(msg_progresso, "Cancelar", 0, 100, as_qwidget(self.main_window))
         dlg.setWindowTitle("Subtração Óssea Guiada")
         dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.setAutoClose(False)
@@ -341,7 +351,7 @@ class GerenciadorProcessamento:
 
     def iniciar_subtracao_rapida(self) -> None:
         if not hasattr(self.main_window, "_sitk_img_ref") or self.main_window._sitk_img_ref is None:
-            QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada para subtração.")
+            QMessageBox.warning(as_qwidget(self.main_window), "Aviso", "Nenhuma série carregada para subtração.")
             return
 
         self.ativar_ferramenta_semente_dsa()
@@ -381,7 +391,7 @@ class GerenciadorProcessamento:
         self.main_window.list_series.setCurrentItem(item)
         self.main_window.gerenciador_arquivos.carregar_serie_selecionada(item)
 
-        QMessageBox.information(self.main_window, "Sucesso", f"{nome} processada e anexada na lista com sucesso!")
+        QMessageBox.information(as_qwidget(self.main_window), "Sucesso", f"{nome} processada e anexada na lista com sucesso!")
 
     def on_subtracao_erro(self, erro: str) -> None:
         self._fechar_progresso_dsa()
@@ -390,7 +400,7 @@ class GerenciadorProcessamento:
         else:
             logger.error("Erro na subtração óssea: %s", erro)
             self.main_window.statusBar().showMessage("Erro no processamento da subtração.")
-            QMessageBox.critical(self.main_window, "Erro", f"Ocorreu um erro durante a subtração:\n{erro}")
+            QMessageBox.critical(as_qwidget(self.main_window), "Erro", f"Ocorreu um erro durante a subtração:\n{erro}")
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
 
@@ -401,7 +411,7 @@ class GerenciadorProcessamento:
         self._fechar_progresso_dsa()
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
-        QMessageBox.critical(self.main_window, "Erro de Processamento", f"Falha na subtração óssea: {mensagem}")
+        QMessageBox.critical(as_qwidget(self.main_window), "Erro de Processamento", f"Falha na subtração óssea: {mensagem}")
 
     def on_subtracao_concluida(self, sitk_img_result: sitk.Image) -> None:
         self._fechar_progresso_dsa()
@@ -413,18 +423,20 @@ class GerenciadorProcessamento:
         vtk_image, np_array, _geom = sitk_to_vtk_and_numpy(sitk_img_result)
         self.main_window._np_view_ref = np_array
 
-        if getattr(self.main_window, "_prop_dicom_ref", None) is None:
-            self.main_window._prop_dicom_ref = {"Nome": "Volume Externo", "Modality": "CT"}
+        prop_ref = getattr(self.main_window, "_prop_dicom_ref", None)
+        if prop_ref is None:
+            prop_ref = {"Nome": "Volume Externo", "Modality": "CT"}
+            self.main_window._prop_dicom_ref = prop_ref
 
-        is_mr = self.main_window._prop_dicom_ref.get("Modality", "") == "MR"
+        is_mr = prop_ref.get("Modality", "") == "MR"
         if is_mr:
             min_val = float(np.min(np_array))
             p99_9 = float(np.percentile(np_array, 99.9))
             if p99_9 > min_val:
                 ww = p99_9 - min_val
                 wl = min_val + (ww / 2.0)
-                self.main_window._prop_dicom_ref["WindowWidth"] = str(ww)
-                self.main_window._prop_dicom_ref["WindowCenter"] = str(wl)
+                prop_ref["WindowWidth"] = str(ww)
+                prop_ref["WindowCenter"] = str(wl)
                 logger.info("[MR WINDOWING - PÓS-EXTRAÇÃO] WW=%.1f WL=%.1f", ww, wl)
 
         self.main_window.vtk_image_ativa = vtk_image
@@ -442,7 +454,7 @@ class GerenciadorProcessamento:
 
             self.main_window.coordenador_exibicao.show()
             self.main_window.setCentralWidget(self.main_window.coordenador_exibicao)
-            self.main_window.coordenador_navegacao = CoordenadorNavegacao(self.main_window)
+            self.main_window.coordenador_navegacao = CoordenadorNavegacao(as_qobject(self.main_window), viewer_host=self.main_window)
             self.main_window.coordenador_navegacao.inicializar_visualizacao(
                 vtk_image,
                 self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,

@@ -67,12 +67,10 @@ class FerramentaBisturi(FerramentaBase):
                 filtro.bisturi_poly.SetPoints(pts)
                 filtro.bisturi_poly.SetLines(cells)
                 
-                if hasattr(filtro.parent(), 'lista_sementes'): # A duck-typing way to check if it's CoordenadorNavegacao
-                    filtro.parent().pontos_corte = filtro.bisturi_pontos
-                    filtro.parent().renderer_corte = renderer
-                elif hasattr(filtro.parent(), 'parent') and hasattr(filtro.parent().parent(), 'lista_sementes'):
-                    filtro.parent().parent().pontos_corte = filtro.bisturi_pontos
-                    filtro.parent().parent().renderer_corte = renderer
+                coord = getattr(filtro, "coordenador", None) or filtro.parent()
+                if coord is not None and hasattr(coord, "pontos_corte"):
+                    coord.pontos_corte = filtro.bisturi_pontos
+                    coord.renderer_corte = renderer
                     
             filtro.interactor.GetRenderWindow().Render()
             return True

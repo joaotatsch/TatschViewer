@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 import logging
-from typing import Any, Dict, List
+from typing import Dict, List, Optional
 
-from PyQt6.QtCore import QThread
+from PyQt6.QtCore import QObject, QThread
 
 logger = logging.getLogger(__name__)
 
@@ -13,8 +13,8 @@ class ThreadManager:
     e encerramento travado na aplicação.
     """
 
-    def __init__(self, main_window: Any) -> None:
-        self.main_window: Any = main_window
+    def __init__(self, main_window: Optional[QObject] = None) -> None:
+        self.main_window: Optional[QObject] = main_window
         self.active_threads: List[QThread] = []
         self.threads_isoladas: List[QThread] = []
         self.threads_prefetch: Dict[str, QThread] = {}

@@ -56,9 +56,10 @@ class FerramentaSementeDSA(FerramentaBase):
                 filtro.picker.Pick(x_vtk, y_vtk, 0.0, renderer)
                 pos_world = filtro.picker.GetPickPosition()
                 
-                main_window = filtro.parent().parent() if hasattr(filtro.parent(), 'parent') else None
+                coord = getattr(filtro, "coordenador", None) or filtro.parent()
+                main_window = getattr(filtro, "viewer_host", None) or getattr(coord, "viewer_host", None)
                 vtk_img = filtro.navegador_2d.volume_ativo
-                
+
                 if main_window and vtk_img:
                     try:
                         idx = [0.0, 0.0, 0.0]
@@ -72,9 +73,8 @@ class FerramentaSementeDSA(FerramentaBase):
                         main_window.gerenciador_processamento.iniciar_subtracao_semente(index_itk)
                     except Exception as e:
                         main_window.statusBar().showMessage(f"Erro ao converter semente: {str(e)}")
-                
+
                 # Reseta a ferramenta em todos os filtros 2D para evitar estado parcial
-                coord = filtro.parent()
                 if coord and hasattr(coord, "filtros_eventos"):
                     for f in coord.filtros_eventos.values():
                         if hasattr(f, "ferramenta_ativa"):

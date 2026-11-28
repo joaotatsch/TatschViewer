@@ -21,6 +21,8 @@ from PyQt6.QtWidgets import (
     QTextEdit,
 )
 
+from core.protocols import ViewerShellProtocol
+from core.viewer_store import ViewerStore
 from ui.config_presets import ATALHOS_PRESETS
 
 _MAPA_TECLAS_DIGITO = {
@@ -46,9 +48,17 @@ def _widget_em_edicao_texto() -> bool:
 
 
 class FiltroTeclado(QObject):
-    def __init__(self, main_window: Any) -> None:
+    def __init__(
+        self,
+        main_window: ViewerShellProtocol,
+        store: Optional[ViewerStore] = None,
+    ) -> None:
         super().__init__(main_window if isinstance(main_window, QObject) else None)
-        self.main_window: Any = main_window
+        self.main_window: ViewerShellProtocol = main_window
+        store_attr = getattr(main_window, "store", None)
+        self.store: ViewerStore = store if store is not None else (
+            store_attr if isinstance(store_attr, ViewerStore) else ViewerStore()
+        )
 
     def _navegar_fatias_teclado(self, incremento: int, step: int) -> bool:
         try:

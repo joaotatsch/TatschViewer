@@ -9,7 +9,10 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
 
-from PyQt6.QtWidgets import QAbstractButton, QApplication
+from PyQt6.QtWidgets import QAbstractButton
+
+from core.protocols import ViewerShellProtocol
+from core.viewer_store import ViewerStore
 
 logger = logging.getLogger(__name__)
 
@@ -30,14 +33,24 @@ class LayoutStateSnapshot:
 
 
 class GerenciadorLayouts:
-    def __init__(self, main_window: Any) -> None:
-        self.main_window: Any = main_window
+    def __init__(
+        self,
+        main_window: ViewerShellProtocol,
+        store: Optional[ViewerStore] = None,
+    ) -> None:
+        self.main_window: ViewerShellProtocol = main_window
+        store_attr = getattr(main_window, "store", None)
+        self.store: ViewerStore = store if store is not None else (
+            store_attr if isinstance(store_attr, ViewerStore) else ViewerStore()
+        )
         self.sincronizacao_ativa: bool = False
         self.layout_modo_atual: str = "1-up"
 
     def definir_quadrante_ativo(self, quadrante: Any) -> None:
         """Atualiza o viewport focado e destaca sua borda visualmente (`2px solid #00a8ff`)."""
         self.main_window.active_quadrante = quadrante
+        if quadrante is not None and hasattr(quadrante, "nome"):
+            self.store.set_active_viewport(str(quadrante.nome))
         coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
         layout_ativo = getattr(coord_exib, "widget_layout_ativo", None) if coord_exib else None
         visoes = getattr(layout_ativo, "visoes", {}) if layout_ativo else {}
@@ -95,9 +108,10 @@ class GerenciadorLayouts:
         if not visoes:
             return
 
+        from core.protocols import as_qobject
         from navegacao import CoordenadorNavegacao
 
-        coord_nav = CoordenadorNavegacao(self.main_window)
+        coord_nav = CoordenadorNavegacao(as_qobject(self.main_window), viewer_host=self.main_window)
         self.main_window.coordenador_navegacao = coord_nav
         self.main_window.vtk_image_ativa = snap.vtk_image
 
@@ -211,6 +225,7 @@ class GerenciadorLayouts:
         modo_destino = "4-up" if tipo_layout in ("MPR", "Normal", "4-Up") else tipo_layout
         coord_exib.definir_layout(modo_destino)
         self.layout_modo_atual = modo_destino
+        self.store.set_layout_mode(modo_destino)
 
         if snapshot.vtk_image is not None:
             self.restaurar_estado_visual(snapshot)
@@ -235,6 +250,7 @@ class GerenciadorLayouts:
 
         layout_ativo.aplicar_modo_visualizacao(modo)
         self.layout_modo_atual = modo
+        self.store.set_layout_mode(modo)
 
         primeiro_visivel = None
         if hasattr(layout_ativo, "visoes"):
@@ -258,6 +274,7 @@ class GerenciadorLayouts:
         if not hasattr(self.main_window, "coordenador_exibicao"):
             return
         self.main_window._layout_explicitamente_escolhido = True
+        self.store.set_layout_mode(modo, explicit=True)
         self.alterar_layout_modo(modo)
 
     def alternar_maximizacao_ativo(self) -> bool:
@@ -281,6 +298,7 @@ class GerenciadorLayouts:
     def aplicar_visibilidade_overlays(self, visivel: bool) -> None:
         """Exibe ou oculta todos os overlays clínicos 2D/3D (atalho O)."""
         self.main_window.overlays_visiveis = bool(visivel)
+        self.store.set_overlays_visible(bool(visivel))
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None:
             if hasattr(coord_nav, "navegador_2d") and hasattr(coord_nav.navegador_2d, "set_overlays_visiveis"):
@@ -299,6 +317,7 @@ class GerenciadorLayouts:
 
     def on_sync_scroll_toggled(self, checked: bool) -> None:
         self.sincronizacao_ativa = bool(checked)
+        self.store.set_sync_scroll(self.sincronizacao_ativa)
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None and hasattr(coord_nav, "navegador_2d"):
             if hasattr(coord_nav.navegador_2d, "set_sync_indicador"):

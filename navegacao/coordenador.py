@@ -4,6 +4,7 @@ from typing import Any, Callable, Dict, List, Optional
 from PyQt6.QtCore import QObject
 import vtk
 
+from core.protocols import ViewerShellProtocol
 from core.task_runner import TaskContext, TaskRunner
 from .navegacao_2d import Navegador2D
 from .navegacao_3d import Navegador3D
@@ -17,8 +18,13 @@ class CoordenadorNavegacao(QObject):
     para direcionar as atualizações nos modos 2D (MPR) e 3D do visualizador.
     """
     filtros_eventos: Dict[str, Any]
-    def __init__(self, parent: Optional[QObject] = None) -> None:
+    def __init__(
+        self,
+        parent: Optional[QObject] = None,
+        viewer_host: Optional[ViewerShellProtocol] = None,
+    ) -> None:
         super().__init__(parent)
+        self.viewer_host: Any = viewer_host if viewer_host is not None else parent
         # Conecta as classes de navegação subalternas
         self.navegador_2d = Navegador2D()
         self.navegador_3d = Navegador3D()
@@ -76,7 +82,9 @@ class CoordenadorNavegacao(QObject):
                     self.operador_interacao_reslice, 
                     janelamento_callback, 
                     espessura_callback, 
-                    parent=self
+                    parent=self,
+                    coordenador=self,
+                    viewer_host=self.viewer_host,
                 )
                 quadrante.interactor.installEventFilter(filtro)
                 self.filtros_eventos[nome] = filtro
@@ -97,7 +105,13 @@ class CoordenadorNavegacao(QObject):
             style_3d = vtk.vtkInteractorStyleTrackballCamera()
             quadrante_3d.interactor.SetInteractorStyle(style_3d)
             
-            filtro_3d = FiltroEventosDicom3D(self.navegador_3d, quadrante_3d.interactor, janelamento_callback, parent=self)
+            filtro_3d = FiltroEventosDicom3D(
+                self.navegador_3d,
+                quadrante_3d.interactor,
+                janelamento_callback,
+                parent=self,
+                coordenador=self,
+            )
             quadrante_3d.interactor.installEventFilter(filtro_3d)
             self.filtros_eventos["3D"] = filtro_3d
             
@@ -131,9 +145,23 @@ class CoordenadorNavegacao(QObject):
 
     def inicializar_tela_dinamica(self, nome_visao: str, vtk_image: vtk.vtkImageData, quadrante: Any, janelamento_cb: Optional[Callable[[float, float], None]], espessura_cb: Optional[Callable[[float], None]]) -> None:
         self.navegador_2d.adicionar_visao_independente(nome_visao, vtk_image, quadrante.renderer)
-        filtro = FiltroEventosDicom(nome_visao, self.navegador_2d, quadrante.interactor, self.operador_interacao_reslice, janelamento_cb, espessura_cb, parent=self)
+        filtro = FiltroEventosDicom(
+            nome_visao,
+            self.navegador_2d,
+            quadrante.interactor,
+            self.operador_interacao_reslice,
+            janelamento_cb,
+            espessura_cb,
+            parent=self,
+            coordenador=self,
+            viewer_host=self.viewer_host,
+        )
         quadrante.interactor.installEventFilter(filtro)
         self.filtros_eventos[nome_visao] = filtro
+        quadrante.interactor.filtro_dicom = filtro
+        quadrante.filtro_dicom = filtro
+        quadrante.interactor.coordenador_local = self
+        quadrante.coordenador_local = self
         
         self.navegador_2d.inicializar_orientadores(quadrante.interactor, nome_visao)
         quadrante.interactor.GetRenderWindow().Render()

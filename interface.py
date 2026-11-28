@@ -17,6 +17,7 @@ import traducoes
 from ui.main_window_builder import UIBuilder
 from core.thread_manager import ThreadManager
 from core.task_runner import TaskRunner
+from core.viewer_store import ViewerStore
 from controladores.gerenciador_eventos_arquivos import GerenciadorEventosArquivos
 from controladores.gerenciador_processamento import GerenciadorProcessamento
 from controladores.gerenciador_ferramentas import GerenciadorFerramentas
@@ -48,17 +49,19 @@ class MainWindow(QMainWindow):
         self.resize(1200, 800)
         self.setAcceptDrops(True)
 
-        # Inicializa gerenciadores centrais
+        # Inicializa store central e gerenciadores com injeção explícita
+        self.store = ViewerStore(self)
+        self.store.status_message_changed.connect(self.on_status_mensagem)
         self.thread_manager = ThreadManager(self)
         self.task_runner = TaskRunner(self)
-        self.gerenciador_arquivos = GerenciadorEventosArquivos(self)
-        self.gerenciador_processamento = GerenciadorProcessamento(self)
-        self.gerenciador_ferramentas = GerenciadorFerramentas(self)
-        self.gerenciador_layouts = GerenciadorLayouts(self)
+        self.gerenciador_arquivos = GerenciadorEventosArquivos(self, store=self.store)
+        self.gerenciador_processamento = GerenciadorProcessamento(self, store=self.store)
+        self.gerenciador_ferramentas = GerenciadorFerramentas(self, store=self.store)
+        self.gerenciador_layouts = GerenciadorLayouts(self, store=self.store)
 
         # Referências a instâncias de volume e cache
         self.active_quadrante = None
-        self.filtro_teclado = FiltroTeclado(self)
+        self.filtro_teclado = FiltroTeclado(self, store=self.store)
         app = QApplication.instance()
         if app:
             app.installEventFilter(self.filtro_teclado)

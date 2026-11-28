@@ -3,6 +3,7 @@ from __future__ import annotations
 from PyQt6.QtCore import QObject, QEvent, Qt
 import vtk
 from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
+from core.protocols import CoordenadorNavegacaoProtocol, ScrollSyncHostProtocol
 if TYPE_CHECKING:
     from .navegacao_2d import Navegador2D
     from .navegacao_3d import Navegador3D
@@ -12,9 +13,26 @@ class FiltroEventosDicom(QObject):
     Instala o vtkInteractorStyleImage nativo e escuta seus eventos de janelamento,
     enquanto consome o scroll da roda do mouse para avanço de fatias e Ctrl+Left para roll 2D.
     """
-    def __init__(self, nome_visao: str, navegador_2d: Navegador2D, interactor: vtk.vtkRenderWindowInteractor, operador_interacao_reslice: Any = None, janelamento_callback: Optional[Callable[[float, float], None]] = None, espessura_callback: Optional[Callable[[float], None]] = None, parent: Optional[QObject] = None) -> None:
+    def __init__(
+        self,
+        nome_visao: str,
+        navegador_2d: Navegador2D,
+        interactor: vtk.vtkRenderWindowInteractor,
+        operador_interacao_reslice: Any = None,
+        janelamento_callback: Optional[Callable[[float, float], None]] = None,
+        espessura_callback: Optional[Callable[[float], None]] = None,
+        parent: Optional[QObject] = None,
+        coordenador: Optional[CoordenadorNavegacaoProtocol] = None,
+        viewer_host: Optional[ScrollSyncHostProtocol] = None,
+    ) -> None:
         super().__init__(parent)
         self.ativo = True
+        self.coordenador: Any = coordenador if coordenador is not None else parent
+        self.viewer_host: Any = (
+            viewer_host
+            if viewer_host is not None
+            else getattr(self.coordenador, "viewer_host", None)
+        )
         self.nome_visao = nome_visao
         self.navegador_2d = navegador_2d
         self.interactor = interactor
@@ -102,10 +120,14 @@ class FiltroEventosDicom(QObject):
             if hasattr(self.ferramenta_atual, 'on_enter'):
                 self.ferramenta_atual.on_enter(self)
 
+    def _obter_viewer_host(self) -> Any:
+        if self.viewer_host is not None:
+            return self.viewer_host
+        coord = self.coordenador or self.parent()
+        return getattr(coord, "viewer_host", None)
+
     def _sincronizar_scrollbars_mpr(self) -> None:
-        win: Any = self.parent()
-        while win is not None and not hasattr(win, "coordenador_exibicao"):
-            win = win.parent() if hasattr(win, "parent") else None
+        win = self._obter_viewer_host()
         if not win or not getattr(win, "coordenador_exibicao", None):
             return
         layout_ativo = getattr(win.coordenador_exibicao, "widget_layout_ativo", None)
@@ -121,17 +143,20 @@ class FiltroEventosDicom(QObject):
     def _renderizar_seguro(self) -> None:
         if "TELA" in self.nome_visao:
             rnd = self.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
-            if rnd: rnd.ResetCameraClippingRange()
+            if rnd:
+                rnd.ResetCameraClippingRange()
             self.interactor.GetRenderWindow().Render()
         else:
-            parent_obj: Any = self.parent()
+            parent_obj: Any = self.coordenador or self.parent()
             for v in ["Axial", "Coronal", "Sagital"]:
-                if hasattr(parent_obj, 'filtros_eventos') and v in parent_obj.filtros_eventos:
+                if hasattr(parent_obj, "filtros_eventos") and v in parent_obj.filtros_eventos:
                     interactor = parent_obj.filtros_eventos[v].interactor
                     if interactor.GetRenderWindow():
                         rnd = interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
-                        if rnd: rnd.ResetCameraClippingRange()
+                        if rnd:
+                            rnd.ResetCameraClippingRange()
                         interactor.GetRenderWindow().Render()
+
     def _hit_test(self, pos: Any) -> Optional[str]:
         if "Sagital" not in self.navegador_2d.planos or "Coronal" not in self.navegador_2d.planos or "Axial" not in self.navegador_2d.planos:
             return None
@@ -141,38 +166,43 @@ class FiltroEventosDicom(QObject):
         centros = {"Sagital": cx, "Coronal": cy, "Axial": cz}
         idx_map = {"Sagital": 0, "Coronal": 1, "Axial": 2}
         visoes_cruzadas = []
-        if self.nome_visao == "Axial": visoes_cruzadas = ["Sagital", "Coronal"]
-        elif self.nome_visao == "Coronal": visoes_cruzadas = ["Sagital", "Axial"]
-        elif self.nome_visao == "Sagital": visoes_cruzadas = ["Coronal", "Axial"]
-        
-        proj: Any = getattr(self.parent(), 'operador_projecao', None)
-        
+        if self.nome_visao == "Axial":
+            visoes_cruzadas = ["Sagital", "Coronal"]
+        elif self.nome_visao == "Coronal":
+            visoes_cruzadas = ["Sagital", "Axial"]
+        elif self.nome_visao == "Sagital":
+            visoes_cruzadas = ["Coronal", "Axial"]
+
+        coord = self.coordenador or self.parent()
+        proj: Any = getattr(coord, "operador_projecao", None)
+
         # Se a projeção estiver em modo Normal, ignora completamente as linhas
         if not proj or proj.modos.get(self.nome_visao, "Normal") == "Normal":
             return None
-            
+
         tol = 5.0
-        
+
         v1, v2 = visoes_cruzadas[0], visoes_cruzadas[1]
         if abs(pos[idx_map[v1]] - centros[v1]) < tol and abs(pos[idx_map[v2]] - centros[v2]) < tol:
             return "Centro"
-            
+
         for v_alvo in visoes_cruzadas:
             esp = proj.espessuras.get(v_alvo, 0)
             if esp > 0 and abs(abs(pos[idx_map[v_alvo]] - centros[v_alvo]) - (esp / 2.0)) < tol:
                 return "Espessura_" + v_alvo
-                
+
         for v_alvo in visoes_cruzadas:
             if abs(pos[idx_map[v_alvo]] - centros[v_alvo]) < tol:
                 return v_alvo
-                
+
         return None
+
     def eventFilter(self, obj: Optional[QObject], event: Optional[QEvent]) -> bool:
         ev: Any = event
-        parent_obj: Any = self.parent()
-        if not getattr(self, 'ativo', True):
+        parent_obj: Any = self.coordenador or self.parent()
+        if not getattr(self, "ativo", True):
             return True
-        if not hasattr(self, 'interactor') or self.interactor is None:
+        if not hasattr(self, "interactor") or self.interactor is None:
             return super().eventFilter(obj, event)
         try:
             if obj == self.interactor:
@@ -182,19 +212,17 @@ class FiltroEventosDicom(QObject):
                         if delta != 0:
                             inc = 1 if delta > 0 else -1
                             nav = self.navegador_2d
-                            
-                            # Obtém o plano correspondente ou usa o primeiro disponível (fallback seguro)
+
                             plane = nav.planos.get(self.nome_visao)
                             if plane is None and len(nav.planos) > 0:
                                 plane = list(nav.planos.values())[0]
-                                
+
                             if plane and nav.volume_ativo:
                                 spacing = nav.volume_ativo.GetSpacing()
                                 normal = plane.GetNormal()
-                                esp = abs(normal[0]*spacing[0]) + abs(normal[1]*spacing[1]) + abs(normal[2]*spacing[2])
+                                esp = abs(normal[0] * spacing[0]) + abs(normal[1] * spacing[1]) + abs(normal[2] * spacing[2])
                                 delta_mm = inc * esp
-                                
-                                # 1. Empurra o plano de origem local respeitando os limites do volume
+
                                 vol_visao = (
                                     nav.obter_volume_visao(self.nome_visao)
                                     if hasattr(nav, "obter_volume_visao")
@@ -202,7 +230,6 @@ class FiltroEventosDicom(QObject):
                                 )
                                 nav.empurrar_plano_limitado(plane, delta_mm, vol_visao)
 
-                                # Atualiza visibilidade das medidas para esta fatia
                                 if hasattr(parent_obj, "coordenador_medidas") and parent_obj.coordenador_medidas:
                                     parent_obj.coordenador_medidas.verificar_visibilidade(
                                         self.nome_visao, plane.GetOrigin(), plane.GetNormal()
@@ -211,21 +238,16 @@ class FiltroEventosDicom(QObject):
                                 if hasattr(nav, "atualizar_overlays_viewport"):
                                     nav.atualizar_overlays_viewport(self.nome_visao)
 
-                                # Atualiza as linhas do MIP apenas se todos os planos padrão existirem no navegador
-                                if hasattr(parent_obj, 'operador_projecao') and parent_obj.operador_projecao:
+                                if hasattr(parent_obj, "operador_projecao") and parent_obj.operador_projecao:
                                     if "Sagital" in nav.planos and "Coronal" in nav.planos and "Axial" in nav.planos:
                                         cx = nav.planos["Sagital"].GetOrigin()[0]
                                         cy = nav.planos["Coronal"].GetOrigin()[1]
                                         cz = nav.planos["Axial"].GetOrigin()[2]
                                         parent_obj.operador_projecao.atualizar_linhas(cx, cy, cz, nav.planos)
-                                        
-                                # --- FILTRO DE VISIBILIDADE ATIVA E SINCRONIA DE QSCROLLBAR ---
-                                # Busca segura pela MainWindow para extrair as visões ativas na tela agora
-                                win = self.parent()
-                                while win is not None and not hasattr(win, "coordenador_exibicao"):
-                                    win = win.parent() if hasattr(win, "parent") else None
-                                    
-                                visoes_visiveis = []
+
+                                # Usa o viewer_host injetado (zero parent().parent() / topLevelWidgets())
+                                win = self._obter_viewer_host()
+                                visoes_visiveis: List[str] = []
                                 sync_active = False
                                 if win and hasattr(win, "coordenador_exibicao") and win.coordenador_exibicao.widget_layout_ativo:
                                     visoes = win.coordenador_exibicao.widget_layout_ativo.visoes
@@ -234,13 +256,10 @@ class FiltroEventosDicom(QObject):
                                         quadrante = visoes[self.nome_visao]
                                         if hasattr(quadrante, "sincronizar_scrollbar") and vol_visao:
                                             quadrante.sincronizar_scrollbar(plane, vol_visao)
-                                            
                                     if hasattr(win, "is_sincronizacao_ativa"):
-                                        sync_active = win.is_sincronizacao_ativa()
-                                
-                                # --- SINCRONIA INTERNA DOS PLANOS-IRMÃOS ---
+                                        sync_active = bool(win.is_sincronizacao_ativa())
+
                                 if sync_active:
-                                    # Se a sincronia estiver ativa, empurra os planos das OUTRAS telas visíveis deste mesmo coordenador
                                     for v_nome in visoes_visiveis:
                                         if v_nome != self.nome_visao:
                                             p_alvo = nav.planos.get(v_nome)
@@ -257,36 +276,18 @@ class FiltroEventosDicom(QObject):
                                                     )
                                                 if hasattr(nav, "atualizar_overlays_viewport"):
                                                     nav.atualizar_overlays_viewport(v_nome)
-                                # --------------------------------------------
-                                
-                                # Notifica APENAS as fatias que estão fisicamente visíveis no layout ativo
+
                                 for visao_nome, rnd in nav.renderers_2d.items():
-                                    if visao_nome in visoes_visiveis:  # Filtro rígido
+                                    if not visoes_visiveis or visao_nome in visoes_visiveis:
                                         if rnd and rnd.GetRenderWindow():
                                             try:
                                                 rnd.ResetCameraClippingRange()
                                                 rnd.GetRenderWindow().Render()
                                             except Exception:
-                                                import traceback; traceback.print_exc()
                                                 pass
-                                        
-                                # Sincronização de rolagem global (Sync Scroll)
-                                from PyQt6.QtWidgets import QApplication
-                                win_sync = None
-                                for widget in QApplication.topLevelWidgets():
-                                    if hasattr(widget, "sincronizar_rolagem_global"):
-                                        win_sync = widget
-                                        break
-                                        
-                                if win_sync is not None:
-                                    sync_active = False
-                                    if hasattr(win_sync, "is_sincronizacao_ativa"):
-                                        sync_active = win_sync.is_sincronizacao_ativa()
-                                    elif getattr(win_sync, "sincronizacao_ativa", False):
-                                        sync_active = True
-                                        
-                                    if sync_active:
-                                        win_sync.sincronizar_rolagem_global(self.parent(), self.nome_visao, delta_mm)
+
+                                if win is not None and sync_active and hasattr(win, "sincronizar_rolagem_global"):
+                                    win.sincronizar_rolagem_global(parent_obj, self.nome_visao, delta_mm)
                     except Exception as e:
                         print(f"[Aviso] Erro capturado no scroll da fatia: {e}")
                     return True
@@ -336,9 +337,17 @@ class FiltroEventosDicom3D(QObject):
     Intercepta Shift + Clique Esquerdo para ajustar o janelamento 3D,
     deixando rotação nativa (Left Click comum), Pan (Middle) e Zoom (Right) fluírem.
     """
-    def __init__(self, navegador_3d: Navegador3D, interactor: Any, janelamento_callback: Optional[Callable[[float, float], None]] = None, parent: Optional[QObject] = None) -> None:
+    def __init__(
+        self,
+        navegador_3d: Navegador3D,
+        interactor: Any,
+        janelamento_callback: Optional[Callable[[float, float], None]] = None,
+        parent: Optional[QObject] = None,
+        coordenador: Optional[CoordenadorNavegacaoProtocol] = None,
+    ) -> None:
         super().__init__(parent)
         self.ativo = True
+        self.coordenador: Any = coordenador if coordenador is not None else parent
         self.navegador_3d = navegador_3d
         self.interactor = interactor
         self.janelamento_callback = janelamento_callback

@@ -12,8 +12,10 @@ from carregamento import CoordenadorCarregamento
 from carregamento.controlador_arquivos import ControladorArquivos
 from carregamento.threads_carregamento import ThreadCarregamento
 from controladores.utils_disco import detectar_unidades_opticas
+from core.protocols import ViewerShellProtocol
 from core.task_runner import TaskCancelledError, TaskContext, TaskHandle, TaskRunner
 from core.utils_profiling import profiler_time
+from core.viewer_store import ViewerStore
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +29,17 @@ class GerenciadorEventosArquivos(QObject):
     sinal_cursor_espera = pyqtSignal(bool)
 
     @profiler_time
-    def __init__(self, main_window: Any) -> None:
+    def __init__(
+        self,
+        main_window: ViewerShellProtocol,
+        store: Optional[ViewerStore] = None,
+    ) -> None:
         super().__init__(main_window if isinstance(main_window, QObject) else None)
-        self.main_window = main_window
+        self.main_window: ViewerShellProtocol = main_window
+        store_attr = getattr(main_window, "store", None)
+        self.store: ViewerStore = store if store is not None else (
+            store_attr if isinstance(store_attr, ViewerStore) else ViewerStore()
+        )
         self.controlador_arquivos = ControladorArquivos(main_window)
         self._cancelar_operacao: bool = False
         self._active_task: Optional[TaskHandle] = None
@@ -103,6 +113,7 @@ class GerenciadorEventosArquivos(QObject):
                 return
             self.main_window.diretorio_ativo = diretorio
             self.main_window.series_carregadas = series
+            self.store.set_series_list(diretorio, series)
             self._iniciar_carregamento_primeira_serie(series, "Carregando série DICOM em alta velocidade...")
 
         def _on_cancel() -> None:
@@ -400,9 +411,12 @@ class GerenciadorEventosArquivos(QObject):
             if hasattr(coord_nav, "operador_projecao"):
                 coord_nav.operador_projecao.bounds = vtk_image.GetBounds()
         else:
+            from core.protocols import as_qobject
             from navegacao import CoordenadorNavegacao
 
-            self.main_window.coordenador_navegacao = CoordenadorNavegacao(self.main_window)
+            self.main_window.coordenador_navegacao = CoordenadorNavegacao(
+                as_qobject(self.main_window), viewer_host=self.main_window
+            )
             self.main_window.coordenador_navegacao.inicializar_visualizacao(
                 vtk_image,
                 self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,
@@ -424,6 +438,7 @@ class GerenciadorEventosArquivos(QObject):
                     if serie_meta.get(campo):
                         meta_enriquecida[campo] = serie_meta[campo]
         self.main_window._prop_dicom_ref = meta_enriquecida
+        self.store.set_active_series(series_id, meta_enriquecida)
 
         hud_texto = formatar_texto_hud(meta_enriquecida)
         nav2d = self.main_window.coordenador_navegacao.navegador_2d
@@ -702,18 +717,22 @@ class GerenciadorEventosArquivos(QObject):
         self.on_carregamento_concluido(resultado_tupla, series_id)
 
     def carregar_serie_no_quadrante(self, dados_serie: Dict[str, Any], quadrante: Any) -> None:
-        series_id = dados_serie.get("id")
+        series_id = str(dados_serie.get("id") or "")
 
-        if series_id in getattr(self.main_window, "cache_series", {}):
+        if series_id and series_id in getattr(self.main_window, "cache_series", {}):
             tupla = self.main_window.cache_series[series_id]
             vtk_image = tupla[0]
             prop_dicom = tupla[3]
             nome_visao = quadrante.label.text()
+            self.store.set_viewport_series(nome_visao, series_id)
 
             if getattr(self.main_window, "coordenador_navegacao", None) is None:
+                from core.protocols import as_qobject
                 from navegacao import CoordenadorNavegacao
 
-                self.main_window.coordenador_navegacao = CoordenadorNavegacao(self.main_window)
+                self.main_window.coordenador_navegacao = CoordenadorNavegacao(
+                    as_qobject(self.main_window), viewer_host=self.main_window
+                )
                 self.main_window.coordenador_navegacao.inicializar_visualizacao(
                     vtk_image,
                     self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,
@@ -763,11 +782,16 @@ class GerenciadorEventosArquivos(QObject):
         def on_loaded(res: Tuple[Any, Any, Any, Dict[str, Any]], q: Any = quadrante) -> None:
             nome_visao = q.label.text()
             vtk_image, sitk_image, np_view, prop_dicom = res
+            if series_id:
+                self.store.set_viewport_series(nome_visao, series_id)
 
             if getattr(self.main_window, "coordenador_navegacao", None) is None:
+                from core.protocols import as_qobject
                 from navegacao import CoordenadorNavegacao
 
-                self.main_window.coordenador_navegacao = CoordenadorNavegacao(self.main_window)
+                self.main_window.coordenador_navegacao = CoordenadorNavegacao(
+                    as_qobject(self.main_window), viewer_host=self.main_window
+                )
                 self.main_window.coordenador_navegacao.inicializar_visualizacao(
                     vtk_image,
                     self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,

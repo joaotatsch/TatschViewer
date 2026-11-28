@@ -14,14 +14,24 @@ from typing import Any, Dict, Optional
 
 from PyQt6.QtCore import Qt
 
+from core.protocols import ViewerShellProtocol
+from core.viewer_store import ViewerStore
 from ui.config_presets import PRESETS_CLINICOS, obter_preset_clinico
 
 logger = logging.getLogger(__name__)
 
 
 class GerenciadorFerramentas:
-    def __init__(self, main_window: Any) -> None:
-        self.main_window: Any = main_window
+    def __init__(
+        self,
+        main_window: ViewerShellProtocol,
+        store: Optional[ViewerStore] = None,
+    ) -> None:
+        self.main_window: ViewerShellProtocol = main_window
+        store_attr = getattr(main_window, "store", None)
+        self.store: ViewerStore = store if store is not None else (
+            store_attr if isinstance(store_attr, ViewerStore) else ViewerStore()
+        )
 
     def _obter_barra_contextual(self) -> Any:
         coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
@@ -74,6 +84,7 @@ class GerenciadorFerramentas:
 
     def aplicar_ww_wl(self, ww: float, wl: float) -> None:
         try:
+            self.store.set_window_level(ww, wl)
             coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
             if coord_nav is not None and hasattr(coord_nav, "navegador_2d") and coord_nav.navegador_2d:
                 coord_nav.navegador_2d.aplicar_preset(ww, wl)
@@ -86,6 +97,7 @@ class GerenciadorFerramentas:
         self.on_preset_changed(nome_preset)
 
     def on_mouse_janelamento_changed(self, ww: float, wl: float) -> None:
+        self.store.set_window_level(ww, wl)
         preset_encontrado: Optional[Dict[str, Any]] = None
         for chave, preset in PRESETS_CLINICOS.items():
             if chave == "customizado":
@@ -152,6 +164,7 @@ class GerenciadorFerramentas:
                 barra.mostrar_mip(modo, esp)
             elif getattr(barra, "_modo_atual", "") == "mip":
                 barra.ocultar()
+        self.store.set_projection(modo, float(esp))
 
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None and hasattr(coord_nav, "operador_projecao") and coord_nav.operador_projecao:

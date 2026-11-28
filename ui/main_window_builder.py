@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ajuda import GerenciadorAjuda
+from core.protocols import ViewerShellProtocol
 from core.utils_profiling import profiler_time
 from traducoes import tr
 from ui.config_presets import PRESETS_CLINICOS
@@ -46,7 +47,7 @@ def _icone(nome: str) -> QIcon:
 class UIBuilder:
     @staticmethod
     @profiler_time
-    def setup_ui(main_window: Any) -> None:
+    def setup_ui(main_window: ViewerShellProtocol) -> None:
         main_window.setStyleSheet(QSS_TEMA_CLINICO)
         UIBuilder._construir_area_central(main_window)
         UIBuilder._construir_toolbar(main_window)
