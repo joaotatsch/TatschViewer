@@ -24,18 +24,14 @@ from core.navigation_bindings import (
 )
 from core.protocols import CoordenadorNavegacaoProtocol, InteractorProtocol, ScrollSyncHostProtocol
 from navegacao.acoes_diretas_2d import (
-    avancar_fatias,
-    executar_janelamento_direto,
-    executar_pan_direto,
-    executar_zoom_direto,
-    finalizar_acao_direta_2d,
-    hit_test_projecao,
-    iniciar_acao_direta_2d,
-    mover_acao_direta_2d,
-    tratar_roda_mouse_2d,
+    avancar_fatias, executar_janelamento_direto, executar_pan_direto, executar_zoom_direto,
+    finalizar_acao_direta_2d, hit_test_projecao, iniciar_acao_direta_2d, mover_acao_direta_2d, tratar_roda_mouse_2d,
 )
 from navegacao.disseccao_3d import criar_overlay_bisturi_2d as _criar_overlay_bisturi_2d
 from navegacao.filtro_eventos_3d import FiltroEventosDicom3D  # noqa: F401 (re-export)
+from navegacao.interacao_atlas_2d import (
+    atualizar_hover_atlas_2d, limpar_hover_atlas_2d, tratar_press_alt_atlas, tratar_release_alt_atlas,
+)
 
 if TYPE_CHECKING:
     from core.viewer_store import ViewerStore
@@ -123,6 +119,8 @@ class FiltroEventosDicom(QObject):
         self.arrastando_bisturi = False
         self.modo_esquerdo: str = "W"
         self._ultimo_hover_hud_ts: float = 0.0
+        self._ultimo_hover_atlas_ts: float = 0.0
+        self._atlas_alt_click_ativo: bool = False
 
         self._acao_direta_ativa: Optional[str] = None
         self._botao_acao_direta: Optional[Qt.MouseButton] = None
@@ -208,6 +206,7 @@ class FiltroEventosDicom(QObject):
         self._botao_ferramenta_ativa = None
         self._ferramenta_botao_ativa = None
         self._arraste_confirmado = False
+        self._atlas_alt_click_ativo = False
         self._stack_scroll_acum_px = 0.0
 
     def _cursor_padrao_ferramenta(self) -> Qt.CursorShape:
@@ -350,6 +349,8 @@ class FiltroEventosDicom(QObject):
                     return True
 
                 if ev_type == QEvent.Type.MouseButtonPress:
+                    if tratar_press_alt_atlas(self, ev):
+                        return True
                     mods = ev.modifiers() if hasattr(ev, "modifiers") else Qt.KeyboardModifier.NoModifier
                     acao = cfg.resolve_drag_action(ev.button(), mods)
                     if acao in DIRECT_NAV_ACTIONS:
@@ -368,57 +369,45 @@ class FiltroEventosDicom(QObject):
                     return False
 
                 if ev_type == QEvent.Type.MouseMove:
+                    if self._atlas_alt_click_ativo:
+                        return True
+                    if ev.buttons() == Qt.MouseButton.NoButton:
+                        atualizar_hover_atlas_2d(self, float(ev.position().x()), float(ev.position().y()))
                     if self._acao_direta_ativa is not None:
                         mover_acao_direta_2d(self, ev, cfg)
                         return True
                     if self._ferramenta_botao_ativa is not None:
-                        ev_eff = (
-                            _DelegatedMouseEvent(ev)
-                            if self._botao_ferramenta_ativa not in (None, Qt.MouseButton.LeftButton)
-                            else ev
-                        )
+                        ev_eff = _DelegatedMouseEvent(ev) if self._botao_ferramenta_ativa not in (None, Qt.MouseButton.LeftButton) else ev
                         if self._ferramenta_botao_ativa.on_mouse_move(ev_eff, self):
                             return True
                     if cfg.has_direct_tool_action("reslice") and self.operador_interacao_reslice is not None:
                         if self.ferramentas["Reslice"].on_mouse_move(ev, self):
                             return True
-                    if hasattr(self, "ferramenta_atual"):
-                        if self.ferramenta_atual.on_mouse_move(ev, self):
-                            return True
+                    if hasattr(self, "ferramenta_atual") and self.ferramenta_atual.on_mouse_move(ev, self):
+                        return True
 
                 elif ev_type == QEvent.Type.MouseButtonRelease:
-                    if self._acao_direta_ativa is not None and (
-                        ev.button() == self._botao_acao_direta or ev.buttons() == Qt.MouseButton.NoButton
-                    ):
-                        finalizar_acao_direta_2d(self)
+                    if tratar_release_alt_atlas(self, ev):
                         return True
-                    if self._ferramenta_botao_ativa is not None and (
-                        ev.button() == self._botao_ferramenta_ativa or ev.buttons() == Qt.MouseButton.NoButton
-                    ):
+                    if self._acao_direta_ativa is not None and (ev.button() == self._botao_acao_direta or ev.buttons() == Qt.MouseButton.NoButton):
+                        finalizar_acao_direta_2d(self, ev)
+                        return True
+                    if self._ferramenta_botao_ativa is not None and (ev.button() == self._botao_ferramenta_ativa or ev.buttons() == Qt.MouseButton.NoButton):
                         tool_rel = self._ferramenta_botao_ativa
-                        ev_eff = (
-                            _DelegatedMouseEvent(ev)
-                            if self._botao_ferramenta_ativa not in (None, Qt.MouseButton.LeftButton)
-                            else ev
-                        )
+                        ev_eff = _DelegatedMouseEvent(ev) if self._botao_ferramenta_ativa not in (None, Qt.MouseButton.LeftButton) else ev
                         self._botao_ferramenta_ativa = None
                         self._ferramenta_botao_ativa = None
                         if tool_rel.on_mouse_release(ev_eff, self):
                             return True
-                    elif hasattr(self, "ferramenta_atual"):
-                        if self.ferramenta_atual.on_mouse_release(ev, self):
-                            return True
-                    if any(
-                        getattr(self, f, False)
-                        for f in ("arrastando_janelamento", "arrastando_zoom", "arrastando_pan", "arrastando_crosshair", "arrastando_bisturi")
-                    ):
-                        self.arrastando_janelamento = (
-                            self.arrastando_zoom
-                        ) = self.arrastando_pan = self.arrastando_crosshair = self.arrastando_bisturi = False
+                    elif hasattr(self, "ferramenta_atual") and self.ferramenta_atual.on_mouse_release(ev, self):
+                        return True
+                    if any(getattr(self, f, False) for f in ("arrastando_janelamento", "arrastando_zoom", "arrastando_pan", "arrastando_crosshair", "arrastando_bisturi")):
+                        self.arrastando_janelamento = self.arrastando_zoom = self.arrastando_pan = self.arrastando_crosshair = self.arrastando_bisturi = False
                         self.interactor.setCursor(self._cursor_padrao_ferramenta())
                         return True
 
                 elif ev_type == QEvent.Type.Leave:
+                    limpar_hover_atlas_2d(self)
                     if hasattr(self.navegador_2d, "limpar_cursor_viewport"):
                         if self.navegador_2d.limpar_cursor_viewport(self.nome_visao):
                             self._agendar_render(self.interactor.GetRenderWindow())

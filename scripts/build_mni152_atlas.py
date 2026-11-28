@@ -43,42 +43,12 @@ SOURCES: Dict[str, str] = {
 }
 
 ATLAS_ATTRIBUTIONS: Tuple[Dict[str, str], ...] = (
-    {
-        "name": "Clinical Toolbox MNI152 CT Template (scct)",
-        "authors": "Chris Rorden et al.",
-        "license": "BSD-2-Clause",
-        "url": "https://github.com/neurolabusc/Clinical",
-    },
-    {
-        "name": "TemplateFlow MNI152NLin6Asym (T1w & Brain Mask)",
-        "authors": "Ciric et al. / TemplateFlow",
-        "license": "CC0-1.0",
-        "url": "https://www.templateflow.org/",
-    },
-    {
-        "name": "Harvard-Oxford Cortical & Subcortical Structural Atlases",
-        "authors": "CMA / FMRIB (FSL)",
-        "license": "FSL Open Academic",
-        "url": "https://neurovault.org/collections/262/",
-    },
-    {
-        "name": "JHU-ICBM-DTI-81 White-Matter Labels",
-        "authors": "Mori et al., Johns Hopkins University (FSL)",
-        "license": "FSL Open Academic",
-        "url": "https://neurovault.org/collections/264/",
-    },
-    {
-        "name": "Probabilistic Cerebellar Atlas (MNIfnirt)",
-        "authors": "Diedrichsen et al. (FSL)",
-        "license": "FSL Open Academic",
-        "url": "https://git.fmrib.ox.ac.uk/fsl/data_atlases",
-    },
-    {
-        "name": "Digital 3D Brain MRI Arterial Territories Atlas",
-        "authors": "Liu et al., Scientific Data (2023), Johns Hopkins University",
-        "license": "CC BY-SA 4.0",
-        "url": "https://github.com/Chin-Fu-Liu/Arterial_Atlas",
-    },
+    {"name": "Clinical Toolbox MNI152 CT Template (scct)", "authors": "Chris Rorden et al.", "license": "BSD-2-Clause", "url": "https://github.com/neurolabusc/Clinical"},
+    {"name": "TemplateFlow MNI152NLin6Asym (T1w & Brain Mask)", "authors": "Ciric et al. / TemplateFlow", "license": "CC0-1.0", "url": "https://www.templateflow.org/"},
+    {"name": "Harvard-Oxford Cortical & Subcortical Structural Atlases", "authors": "CMA / FMRIB (FSL)", "license": "FSL Open Academic", "url": "https://neurovault.org/collections/262/"},
+    {"name": "JHU-ICBM-DTI-81 White-Matter Labels", "authors": "Mori et al., Johns Hopkins University (FSL)", "license": "FSL Open Academic", "url": "https://neurovault.org/collections/264/"},
+    {"name": "Probabilistic Cerebellar Atlas (MNIfnirt)", "authors": "Diedrichsen et al. (FSL)", "license": "FSL Open Academic", "url": "https://git.fmrib.ox.ac.uk/fsl/data_atlases"},
+    {"name": "Digital 3D Brain MRI Arterial Territories Atlas", "authors": "Liu et al., Scientific Data (2023), Johns Hopkins University", "license": "CC BY-SA 4.0", "url": "https://github.com/Chin-Fu-Liu/Arterial_Atlas"},
 )
 
 
@@ -155,28 +125,66 @@ def _ras_grids() -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     return x, y, z, np.abs(x)
 
 
+def _reconstruir_tronco_continuo(
+    ho_c: np.ndarray, ho_s: np.ndarray, jhu: np.ndarray, cereb_m: np.ndarray,
+    brain_mask: np.ndarray, t1_u8: np.ndarray, thalamus: np.ndarray,
+    other_sub: np.ndarray, other_ic: np.ndarray, y: np.ndarray, z: np.ndarray, ax: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Reconstrui o tronco encefálico contínuo sem hiato entre tálamo e ponte integrando
+    Harvard-Oxford Brain-Stem, pedúnculos cerebrais (`JHU-ICBM-DTI-81`) e parênquima
+    mesencefálico T1w, dividindo Mesencéfalo/Ponte/Bulbo por planos oblíquos anatômicos.
+    """
+    z_pm = -19.0 - 0.28 * (y + 26.0)
+    z_bp = -42.0 - 0.42 * (y + 30.0)
+    ho_bs = (ho_s == 8) & (z >= FORAMEN_MAGNUM_Z_MIN_MM)
+    cer_ped = np.isin(jhu, (15, 16)) & brain_mask & (z >= z_pm - 2.0) & (z <= 0.0)
+    midbrain_env = (
+        brain_mask & (ax <= 18.0) & (y >= -40.0) & (y <= -10.0) & (z >= z_pm - 2.0) & (z <= 2.0)
+        & (~((ax <= 6.0) & (y > -12.0))) & (~((ax > 14.0) & (y < -28.0)))
+        & (~cereb_m) & (~other_sub) & (~other_ic) & (ho_c == 0)
+    )
+    mid_seed = (ho_bs & (z >= z_pm - 2.0)) | cer_ped | (midbrain_env & (t1_u8 >= 118))
+    mid_closed = sitk.GetArrayFromImage(
+        sitk.BinaryMorphologicalClosing(sitk.GetImageFromArray(mid_seed.astype(np.uint8)), (1, 1, 1))
+    ) > 0
+    mid_bridge = mid_closed | (
+        midbrain_env & _dilate_bool(thalamus, 1) & (z <= 0.0) & (z >= -6.0) & (y >= -30.0) & (y <= -12.0) & (ax <= 12.0) & (t1_u8 >= 75)
+    )
+    bs_raw = (ho_bs | (mid_bridge & midbrain_env)) & (~thalamus) & (~other_sub) & (~other_ic) & (z >= FORAMEN_MAGNUM_Z_MIN_MM)
+    cc = sitk.RelabelComponent(sitk.ConnectedComponent(sitk.GetImageFromArray(bs_raw.astype(np.uint8))), sortByObjectSize=True)
+    bs_clean = sitk.GetArrayFromImage(sitk.Equal(cc, 1)) > 0
+    return bs_clean & (z >= z_pm), bs_clean & (z < z_pm) & (z >= z_bp), bs_clean & (z < z_bp)
+
+
 def _build_neuro_penfield(
     ho_c: np.ndarray,
     ho_s: np.ndarray,
     jhu: np.ndarray,
     cereb: np.ndarray,
     brain_mask: np.ndarray,
+    t1_u8: np.ndarray,
 ) -> np.ndarray:
     _x, y, z, ax = _ras_grids()
     mask = np.zeros(MNI_SHAPE_ZYX, dtype=np.uint8)
 
-    # 1. Cerebelo e Tronco (estritamente acima do forame magno: z >= -56 mm)
-    mask[(cereb > 0) & brain_mask] = 18
-    brainstem = (ho_s == 8) & (z >= FORAMEN_MAGNUM_Z_MIN_MM)
-    mask[brainstem & (z >= -18.0)] = 15
-    mask[brainstem & (z >= -38.0) & (z < -18.0)] = 16
-    mask[brainstem & (z < -38.0)] = 17
-
-    # 2. Tálamo e Núcleos da Base reais (Harvard-Oxford Subcortical, voxel = XML index + 1)
+    # 1. Tálamo, Núcleos da Base reais (Harvard-Oxford Subcortical, voxel = XML index + 1) e Cerebelo
+    cereb_m = (cereb > 0) & brain_mask
     thalamus = np.isin(ho_s, (4, 15)) & brain_mask
     caudate = np.isin(ho_s, (5, 16)) & brain_mask
     putamen = np.isin(ho_s, (6, 17)) & brain_mask
     pallidum = np.isin(ho_s, (7, 18)) & brain_mask
+    other_sub = np.isin(ho_s, (3, 5, 6, 7, 9, 10, 11, 14, 16, 17, 18, 19, 20, 21))
+    other_ic = np.isin(jhu, (17, 18, 19, 20, 21, 22))
+
+    mesenc, ponte, bulbo = _reconstruir_tronco_continuo(
+        ho_c, ho_s, jhu, cereb_m, brain_mask, t1_u8, thalamus, other_sub, other_ic, y, z, ax
+    )
+
+    mask[cereb_m] = 18
+    mask[mesenc] = 15
+    mask[ponte] = 16
+    mask[bulbo] = 17
     mask[thalamus] = 14
     mask[caudate] = 8
     mask[putamen] = 9
@@ -357,7 +365,7 @@ def build_atlas_npz(out_path: Path = DEFAULT_OUT_NPZ, cache_dir: Path | None = N
     cereb = _resample_to_canonical(paths["cereb_2mm.nii.gz"], ref, is_label=True)
     art = _resample_to_canonical(paths["arterial_l1.nii"], ref, is_label=True, override_arterial_geom=True)
 
-    neuro = _build_neuro_penfield(ho_c, ho_s, jhu, cereb, brain_mask)
+    neuro = _build_neuro_penfield(ho_c, ho_s, jhu, cereb, brain_mask, t1_u8)
     aspects = _build_aspects(ho_c, art, neuro, brain_mask)
     arterial = _build_arterial(art, ho_c, ho_s, neuro, brain_mask)
 

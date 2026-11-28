@@ -95,6 +95,7 @@ HIDDEN_IMPORTS = [
     'navegacao.filtros_eventos',
     'navegacao.hit_test_2d',
     'navegacao.hud_2d',
+    'navegacao.interacao_atlas_2d',
     'navegacao.navegacao_2d',
     'navegacao.navegacao_3d',
     'navegacao.presets_3d',

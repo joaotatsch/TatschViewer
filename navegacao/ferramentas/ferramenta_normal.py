@@ -10,6 +10,7 @@ Ferramenta de navegação padrão 2D:
 """
 from __future__ import annotations
 
+import math
 import time
 from typing import Any, Optional
 
@@ -18,6 +19,7 @@ from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 from ..ferramentas_base import FerramentaBase
 from ..hit_test_2d import display_to_plane_world, hit_test_medidas_2d, world_to_display_xy
+from ..interacao_atlas_2d import atlas_ativo_no_filtro, tentar_clique_atlas_2d
 
 _VISOES_MPR = frozenset({"Axial", "Coronal", "Sagital"})
 
@@ -92,22 +94,26 @@ class FerramentaNormal(FerramentaBase):
                         filtro.interactor.setCursor(Qt.CursorShape.ClosedHandCursor)
                         return True
 
-            # 3. Interação no fundo: Ctrl = Rotação 2D; senão respeita modo W / Z / P
+            # 3. Interação no fundo: Ctrl = Rotação 2D; senão respeita modo W / Z / P (com guarda de 4 px para Atlas)
             filtro.ultimo_pos_x = event.position().x()
             filtro.ultimo_pos_y = event.position().y()
             filtro._normal_press_xy = (float(filtro.ultimo_pos_x), float(filtro.ultimo_pos_y))
+            filtro._normal_drag_confirmado = not atlas_ativo_no_filtro(filtro)
             if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
                 filtro.arrastando_rotacao = True
+                filtro._normal_drag_confirmado = True
                 return True
 
             modo_esq = str(getattr(filtro, "modo_esquerdo", "W")).upper()
             if modo_esq == "Z":
                 filtro.arrastando_zoom = True
-                filtro.interactor.setCursor(Qt.CursorShape.SizeVerCursor)
+                if filtro._normal_drag_confirmado:
+                    filtro.interactor.setCursor(Qt.CursorShape.SizeVerCursor)
                 return True
             if modo_esq == "P":
                 filtro.arrastando_pan = True
-                filtro.interactor.setCursor(Qt.CursorShape.ClosedHandCursor)
+                if filtro._normal_drag_confirmado:
+                    filtro.interactor.setCursor(Qt.CursorShape.ClosedHandCursor)
                 return True
 
             filtro.arrastando_janelamento = True
@@ -267,6 +273,19 @@ class FerramentaNormal(FerramentaBase):
                     filtro._renderizar_seguro()
             return True
 
+        # Guarda clique curto (<= 4 px) quando o Atlas está ativo: não altera W/L, Zoom nem Pan antes do arraste
+        if any(getattr(filtro, f, False) for f in ("arrastando_janelamento", "arrastando_zoom", "arrastando_pan")):
+            if not getattr(filtro, "_normal_drag_confirmado", True):
+                px, py = getattr(filtro, "_normal_press_xy", (0.0, 0.0))
+                if math.hypot(float(event.position().x()) - px, float(event.position().y()) - py) <= 4.0:
+                    return True
+                filtro._normal_drag_confirmado = True
+                filtro.ultimo_pos_x, filtro.ultimo_pos_y = px, py
+                if getattr(filtro, "arrastando_zoom", False):
+                    filtro.interactor.setCursor(Qt.CursorShape.SizeVerCursor)
+                elif getattr(filtro, "arrastando_pan", False):
+                    filtro.interactor.setCursor(Qt.CursorShape.ClosedHandCursor)
+
         # Janelamento sincronizado nos 3 planos MPR (Shift = individual; coalescido a 60 Hz)
         if getattr(filtro, "arrastando_janelamento", False):
             dx = event.position().x() - filtro.ultimo_pos_x
@@ -382,10 +401,10 @@ class FerramentaNormal(FerramentaBase):
 
             px, py = getattr(filtro, "_normal_press_xy", (-1e9, -1e9))
             rx, ry = float(event.position().x()), float(event.position().y())
-            if abs(rx - px) < 4.0 and abs(ry - py) < 4.0 and not getattr(filtro, "alvo_arraste", None):
-                from ..acoes_diretas_2d import tentar_clique_atlas_2d
-
+            drag_confirmado = getattr(filtro, "_normal_drag_confirmado", True)
+            if (not drag_confirmado or math.hypot(rx - px, ry - py) <= 4.0) and not getattr(filtro, "alvo_arraste", None):
                 tentar_clique_atlas_2d(filtro, rx, ry)
+            filtro._normal_drag_confirmado = False
             filtro.arrastando_janelamento = False
             filtro.arrastando_rotacao = False
             filtro.arrastando_zoom = False

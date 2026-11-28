@@ -514,3 +514,46 @@ def test_registro_ct_realista_com_pescoco_e_rinofaringe_sem_vazamento_base_crani
         assert int(np.count_nonzero(proj[: max(0, gt_min_z - 3)])) == 0, f"{layer_id} vazou abaixo do forame magno"
         assert int(np.count_nonzero((proj > 0) & (pat_ct > 300))) == 0, f"{layer_id} vazou sobre osso"
         assert int(np.count_nonzero((proj > 0) & (pat_ct < -500))) == 0, f"{layer_id} vazou sobre ar/seios"
+
+
+def test_mesencefalo_continuo_e_planos_obliquos_tronco_mni152() -> None:
+    """
+    Valida no ativo real `assets/atlas_mni152.npz`:
+    - Presença anatômica contínua de `[MESENC]` (15) no plano sagital mediano (`x = 0 mm`),
+      fazendo fronteira direta com `[TAL]` (14) superiormente e `[PONTE]` (16) inferiormente.
+    - `[BULBO]` (17) contínuo abaixo da ponte até o forame magno (`z >= -56 mm`) sem vazamento inferior.
+    - Inclinação oblíqua anatômica nos limites pontomesencefálico e bulbopontino (mais altos
+      posteriormente e mais baixos anteriormente junto ao clivo).
+    """
+    from core.atlas_mni_builder import carregar_mascaras_mni152
+
+    neuro = carregar_mascaras_mni152()[LAYER_NEURO_PENFIELD]
+    mid = neuro[:, :, 45]  # plano sagital mediano x = 0 mm
+
+    def _adj4(a: np.ndarray, b: np.ndarray) -> bool:
+        return bool(
+            np.any(a[:-1, :] & b[1:, :])
+            or np.any(a[1:, :] & b[:-1, :])
+            or np.any(a[:, :-1] & b[:, 1:])
+            or np.any(a[:, 1:] & b[:, :-1])
+        )
+
+    assert int(np.count_nonzero(mid == 15)) >= 40
+    assert int(np.count_nonzero(mid == 17)) >= 40
+    assert _adj4(mid == 15, mid == 14), "MESENC não faz fronteira contínua com TAL no plano mediano"
+    assert _adj4(mid == 15, mid == 16), "MESENC não faz fronteira contínua com PONTE no plano mediano"
+    assert _adj4(mid == 16, mid == 17), "PONTE não faz fronteira contínua com BULBO no plano mediano"
+    assert int(np.count_nonzero(neuro[:8])) == 0  # zero rótulos abaixo do forame magno (z < -56 mm)
+
+    # Inclinação oblíqua: porção anterior (y maior) desce em Z em relação à porção posterior
+    z_coords = -72.0 + np.arange(91, dtype=np.float32) * 2.0
+    m_z, m_y = np.where(mid == 15)
+    p_z, p_y = np.where(mid == 16)
+    b_z, b_y = np.where(mid == 17)
+    assert float(np.mean(z_coords[m_z[m_y <= int(np.median(m_y))]])) > float(
+        np.mean(z_coords[m_z[m_y > int(np.median(m_y))]])
+    )
+    assert float(np.mean(z_coords[b_z[b_y <= int(np.median(b_y))]])) > float(
+        np.mean(z_coords[b_z[b_y > int(np.median(b_y))]])
+    )
+    assert float(np.max(z_coords[p_z])) > float(np.min(z_coords[p_z]))

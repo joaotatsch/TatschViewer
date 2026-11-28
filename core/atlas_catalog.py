@@ -187,7 +187,7 @@ _NEURO_PENFIELD_ITEMS: Tuple[AtlasStructureInfo, ...] = (
         "Tratos corticoespinais, núcleos do III e IV nervos cranianos, substância negra e sistema reticular ativador ascendente.",
         "Artéria Basilar (topo da basilar), segmento P1 da ACP e Artéria Cerebelar Superior (SCA).",
         "Síndrome de Weber (paralisia do III NC ipsilateral + hemiparesia contralateral) ou coma súbito na oclusão do topo da basilar.",
-        (244, 63, 94), (0.0, -32.0, -12.0), bilateral=False,
+        (244, 63, 94), (0.0, -24.0, -12.0), bilateral=False,
     ),
     _S(
         LAYER_NEURO_PENFIELD, 16, "PONTE", "Ponte",

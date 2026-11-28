@@ -213,6 +213,14 @@ class AtlasEducationalSidebar(QWidget):
         ctrl_lay.addLayout(row_nudge)
         root.addWidget(ctrl_box)
 
+        self.lbl_hover_cursor = QLabel("Sob o cursor: —", self)
+        self.lbl_hover_cursor.setWordWrap(True)
+        self.lbl_hover_cursor.setStyleSheet(
+            "background: #10151e; color: #8fa6c6; border: 1px solid #222c3c; "
+            "border-radius: 5px; padding: 3px 7px; font-size: 10px; font-weight: 600;"
+        )
+        root.addWidget(self.lbl_hover_cursor)
+
         # Card Educativo (scrollável)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
@@ -292,8 +300,7 @@ class AtlasEducationalSidebar(QWidget):
         self.lista_estruturas.setIconSize(QSize(12, 12))
         self.lista_estruturas.setMaximumHeight(165)
         vbar_l = self.lista_estruturas.verticalScrollBar()
-        if vbar_l is not None:
-            vbar_l.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
+        if vbar_l is not None: vbar_l.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
         self.lista_estruturas.setStyleSheet(
             "QListWidget { background: #11161f; border: 1px solid #242d3b; border-radius: 6px; font-size: 11px; color: #dbe4f0; }"
             "QListWidget::item { padding: 4px 6px; border-radius: 4px; }"
@@ -302,13 +309,8 @@ class AtlasEducationalSidebar(QWidget):
         )
         self.lista_estruturas.itemClicked.connect(self._on_lista_item_clicked)
         root.addWidget(self.lista_estruturas, stretch=2)
-
-        lbl_ref = QLabel(
-            "Atlas MNI152 real (Harvard-Oxford · JHU-DTI · Diedrichsen · Rorden CT BSD-2 · Liu Arterial CC BY-SA 4.0) — uso educacional.",
-            self,
-        )
-        lbl_ref.setWordWrap(True)
-        lbl_ref.setStyleSheet("color: #607089; font-size: 9px;")
+        lbl_ref = QLabel("Atlas MNI152 real (Harvard-Oxford · JHU-DTI · Diedrichsen · Rorden CT BSD-2 · Liu Arterial CC BY-SA 4.0) — uso educacional.", self)
+        lbl_ref.setWordWrap(True); lbl_ref.setStyleSheet("color: #607089; font-size: 9px;")
         root.addWidget(lbl_ref)
 
     def _criar_spin_nudge(self, prefixo: str, parent: QWidget) -> QDoubleSpinBox:
@@ -418,7 +420,17 @@ class AtlasEducationalSidebar(QWidget):
     def exibir_hit(self, hit: AtlasHitResult) -> None:
         self.exibir_estrutura(hit.structure, hemisphere=hit.hemisphere, mni_mm=hit.mni_mm)
 
+    def atualizar_hover_cursor(self, texto: str = "") -> None:
+        """Exibe de forma discreta a estrutura sob o cursor sem alterar a seleção fixada."""
+        limpo = str(texto or "").strip()
+        self.lbl_hover_cursor.setText(f"Sob o cursor: {limpo}" if limpo else "Sob o cursor: —")
+        fg, bg, bd = ("#93c5fd", "#121c2b", "#2b4466") if limpo else ("#8fa6c6", "#10151e", "#222c3c")
+        self.lbl_hover_cursor.setStyleSheet(
+            f"background: {bg}; color: {fg}; border: 1px solid {bd}; border-radius: 5px; padding: 3px 7px; font-size: 10px; font-weight: 600;"
+        )
+
     def limpar_selecao(self, mensagem_hint: Optional[str] = None) -> None:
+        self.atualizar_hover_cursor("")
         self.lbl_cor_swatch.setStyleSheet("background: #334155; border-radius: 3px; border: 1px solid #0b0d11;")
         self.lbl_estrutura_nome.setText("Selecione uma estrutura")
         self.lbl_badge_codigo.hide()

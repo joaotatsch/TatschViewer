@@ -42,19 +42,17 @@ def _renderizar_visiveis(main_window: Any) -> None:
             continue
         inter = getattr(quad, "interactor", None)
         if inter is not None and inter.GetRenderWindow():
-            try:
-                inter.GetRenderWindow().Render()
-            except Exception:
-                pass
+            try: inter.GetRenderWindow().Render()
+            except Exception: pass
 
 
-def _atualizar_status_sidebar(
-    main_window: Any,
-    mensagem: str,
-    *,
-    em_andamento: bool = False,
-    progresso: int = 0,
-) -> None:
+def _atualizar_hover_sidebar(main_window: Any, texto: str) -> None:
+    sidebar = getattr(main_window, "atlas_sidebar", None)
+    if sidebar is not None and hasattr(sidebar, "atualizar_hover_cursor"):
+        sidebar.atualizar_hover_cursor(texto)
+
+
+def _atualizar_status_sidebar(main_window: Any, mensagem: str, *, em_andamento: bool = False, progresso: int = 0) -> None:
     sidebar = getattr(main_window, "atlas_sidebar", None)
     if sidebar is not None and hasattr(sidebar, "atualizar_status_registro"):
         sidebar.atualizar_status_registro(mensagem, em_andamento=em_andamento, progresso=progresso)
@@ -127,6 +125,7 @@ class GerenciadorAtlas(QObject):
         self._reg_generation: int = 0
         self._local_runner: Optional[TaskRunner] = None
         self._active_series_key: str = ""
+        self._ultimo_hover_txt: str = ""
 
     @property
     def ativo(self) -> bool:
@@ -281,43 +280,32 @@ class GerenciadorAtlas(QObject):
     def alternar_modo_atlas(self, ativar: bool) -> None:
         novo_estado = bool(ativar)
         if novo_estado == self._ativo:
-            if novo_estado and getattr(self.main_window, "dock_atlas", None) is not None:
-                self.main_window.dock_atlas.show()
-                self.main_window.dock_atlas.raise_()
+            dock = getattr(self.main_window, "dock_atlas", None)
+            if novo_estado and dock is not None:
+                dock.show(); dock.raise_()
             return
-
-        self._ativo = novo_estado
+        self._ativo, self._ultimo_hover_txt = novo_estado, ""
         btn = getattr(self.main_window, "btn_atlas", None)
         if btn is not None and hasattr(btn, "setChecked") and btn.isChecked() != novo_estado:
-            btn.blockSignals(True)
-            btn.setChecked(novo_estado)
-            btn.blockSignals(False)
-
+            btn.blockSignals(True); btn.setChecked(novo_estado); btn.blockSignals(False)
         dock = getattr(self.main_window, "dock_atlas", None)
         if novo_estado:
             self._selected_label = None
             self._sincronizar_volume_ativo()
-            if dock is not None:
-                dock.show()
-                dock.raise_()
+            if dock is not None: dock.show(); dock.raise_()
             sidebar = getattr(self.main_window, "atlas_sidebar", None)
             if sidebar is not None:
                 sidebar.definir_camada_ativa(self._layer_id, emitir=False)
-                if hasattr(sidebar, "definir_modo_alinhamento"):
-                    sidebar.definir_modo_alinhamento(self._alignment_mode, emitir=False)
+                if hasattr(sidebar, "definir_modo_alinhamento"): sidebar.definir_modo_alinhamento(self._alignment_mode, emitir=False)
                 sidebar.limpar_selecao()
-            if hasattr(self.main_window, "store"):
-                self.main_window.store.set_status_message("🧠 Atlas Educativo ativado — clique em qualquer estrutura no 2D/3D.")
+            if hasattr(self.main_window, "store"): self.main_window.store.set_status_message("🧠 Atlas Educativo ativado — clique em qualquer estrutura no 2D/3D.")
         else:
             self._selected_label = None
             self.cancelar_registro(silencioso=True)
-            if self._overlay is not None:
-                self._overlay.desinstalar()
-            if dock is not None:
-                dock.hide()
+            if self._overlay is not None: self._overlay.desinstalar()
+            if dock is not None: dock.hide()
             _renderizar_visiveis(self.main_window)
-            if hasattr(self.main_window, "store"):
-                self.main_window.store.set_status_message("Atlas Educativo desativado.")
+            if hasattr(self.main_window, "store"): self.main_window.store.set_status_message("Atlas Educativo desativado.")
 
     def definir_modo_alinhamento(self, modo: str) -> None:
         if modo in (ALIGNMENT_MODE_ELASTIC, ALIGNMENT_MODE_FAST):
@@ -387,6 +375,20 @@ class GerenciadorAtlas(QObject):
         if self._ativo:
             self._sincronizar_volume_ativo(force_recompute=True)
 
+    def on_hover_mundo(self, wx: Optional[float], wy: Optional[float] = None, wz: Optional[float] = None, visao: str = "Axial") -> Optional[str]:
+        """Consulta em tempo real a estrutura sob o cursor sem alterar a seleção nem re-renderizar VTK."""
+        if not self._ativo or self._engine is None:
+            return None
+        txt = ""
+        if wx is not None and wy is not None and wz is not None:
+            hit = self._engine.consultar_ponto_mundo((wx, wy, wz), layer_id=self._layer_id)
+            if hit is not None:
+                txt = f"[{hit.structure.code}] {hit.structure.name} · {hit.hemisphere}"
+        if txt != self._ultimo_hover_txt:
+            self._ultimo_hover_txt = txt
+            _atualizar_hover_sidebar(self.main_window, txt)
+        return txt or None
+
     def on_clique_mundo(self, wx: float, wy: float, wz: float, visao: str = "Axial") -> bool:
         if not self._ativo: return False
         eng = self._garantir_motor()
@@ -411,12 +413,10 @@ class GerenciadorAtlas(QObject):
         info = get_structure_info(layer_id, label_id)
         if info is None:
             return
-        self._layer_id = layer_id
-        self._selected_label = label_id
+        self._layer_id, self._selected_label = layer_id, label_id
         sidebar = getattr(self.main_window, "atlas_sidebar", None)
         if sidebar is not None:
-            hemi = "Linha Média" if not info.bilateral else "Hemisfério Esquerdo"
-            sidebar.exibir_estrutura(info, hemisphere=hemi)
+            sidebar.exibir_estrutura(info, hemisphere="Linha Média" if not info.bilateral else "Hemisfério Esquerdo")
         if not self._ativo:
             return
         if self._overlay is not None:
@@ -433,8 +433,6 @@ class GerenciadorAtlas(QObject):
             if hasattr(nav2d, "atualizar_todos_overlays"):
                 nav2d.atualizar_todos_overlays()
             if getattr(coord_nav, "operador_crosshair", None) and planos:
-                try:
-                    coord_nav.operador_crosshair.atualizar_posicao(list(centro), planos)
-                except Exception:
-                    pass
+                try: coord_nav.operador_crosshair.atualizar_posicao(list(centro), planos)
+                except Exception: pass
         _renderizar_visiveis(self.main_window)
