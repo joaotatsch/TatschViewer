@@ -8,8 +8,11 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
-import vtk
 from PyQt6.QtCore import QObject
+from vtkmodules.vtkCommonDataModel import vtkImageData, vtkPlane
+from vtkmodules.vtkCommonTransforms import vtkTransform
+from vtkmodules.vtkRenderingCore import vtkImageSlice, vtkTextActor
+from vtkmodules.vtkRenderingImage import vtkImageResliceMapper
 
 from exibicao.formatador_hud import (
     formatar_hud_inferior_direito,
@@ -55,7 +58,7 @@ def _criar_ator_hud_canto(
     cor: Tuple[float, float, float] = (0.82, 0.86, 0.92),
     font_size: int = 11,
 ) -> Any:
-    act = vtk.vtkTextActor()
+    act = vtkTextActor()
     tp = act.GetTextProperty()
     tp.SetFontFamilyToArial()
     tp.SetFontSize(font_size)
@@ -150,7 +153,7 @@ class Navegador2D(QObject):
             "dir": (0.975, 0.50),
         }
         for lado, pos in posicoes_bussola.items():
-            act = vtk.vtkTextActor()
+            act = vtkTextActor()
             act.SetInput("?")
             tp = act.GetTextProperty()
             tp.SetFontFamilyToArial()
@@ -206,7 +209,7 @@ class Navegador2D(QObject):
             except Exception:
                 pass
 
-    def atualizar_volume(self, novo_vtk_image: vtk.vtkImageData) -> None:
+    def atualizar_volume(self, novo_vtk_image: vtkImageData) -> None:
         self.volume_ativo = novo_vtk_image
         if self.operador_reslice is not None:
             self.operador_reslice.dados = novo_vtk_image
@@ -223,7 +226,7 @@ class Navegador2D(QObject):
             self._configurar_camera_padrao_visao(visao, novo_vtk_image)
             self.atualizar_overlays_viewport(visao)
 
-    def _configurar_camera_padrao_visao(self, nome_plano: str, vtk_image: vtk.vtkImageData) -> None:
+    def _configurar_camera_padrao_visao(self, nome_plano: str, vtk_image: vtkImageData) -> None:
         renderer = self.renderers_2d.get(nome_plano)
         if renderer is None:
             return
@@ -272,7 +275,7 @@ class Navegador2D(QObject):
         self.atualizar_bussola()
         self.atualizar_overlays_viewport(visao)
 
-    def configurar_mpr(self, vtk_image: vtk.vtkImageData, renderers_2d: Dict[str, Any]) -> Dict[str, Any]:
+    def configurar_mpr(self, vtk_image: vtkImageData, renderers_2d: Dict[str, Any]) -> Dict[str, Any]:
         """Instancia vtkImageResliceMapper, vtkImageSlice e HUD nos 4 cantos para os renderers 2D."""
         self.volume_ativo = vtk_image
 
@@ -313,10 +316,10 @@ class Navegador2D(QObject):
 
         for nome_plano, renderer in renderers_2d.items():
             self._volumes_por_visao[nome_plano] = vtk_image
-            mapper = vtk.vtkImageResliceMapper()
+            mapper = vtkImageResliceMapper()
             mapper.SetInputData(vtk_image)
 
-            plane = vtk.vtkPlane()
+            plane = vtkPlane()
             plane.SetOrigin(cx, cy, cz)
             if nome_plano == "Coronal":
                 plane.SetNormal(0, 1, 0)
@@ -329,7 +332,7 @@ class Navegador2D(QObject):
             self.mappers[nome_plano] = mapper
             self.planos[nome_plano] = plane
 
-            ator = vtk.vtkImageSlice()
+            ator = vtkImageSlice()
             ator.SetMapper(mapper)
             ator.GetProperty().SetColorWindow(2000)
             ator.GetProperty().SetColorLevel(400)
@@ -352,7 +355,7 @@ class Navegador2D(QObject):
         self.atualizar_todos_overlays()
         return self.atores
 
-    def adicionar_visao_independente(self, nome_visao: str, vtk_image: vtk.vtkImageData, renderer: Any) -> None:
+    def adicionar_visao_independente(self, nome_visao: str, vtk_image: vtkImageData, renderer: Any) -> None:
         renderer.RemoveAllViewProps()
 
         for d in (
@@ -375,10 +378,10 @@ class Navegador2D(QObject):
         self.renderers_2d[nome_visao] = renderer
         self._volumes_por_visao[nome_visao] = vtk_image
 
-        mapper = vtk.vtkImageResliceMapper()
+        mapper = vtkImageResliceMapper()
         mapper.SetInputData(vtk_image)
 
-        plane = vtk.vtkPlane()
+        plane = vtkPlane()
         cx, cy, cz = vtk_image.GetCenter()
         plane.SetOrigin(cx, cy, cz)
         plane.SetNormal(0, 0, 1)
@@ -387,7 +390,7 @@ class Navegador2D(QObject):
         self.mappers[nome_visao] = mapper
         self.planos[nome_visao] = plane
 
-        ator = vtk.vtkImageSlice()
+        ator = vtkImageSlice()
         ator.SetMapper(mapper)
         ator.GetProperty().SetColorWindow(2000)
         ator.GetProperty().SetColorLevel(400)
@@ -643,7 +646,7 @@ class Navegador2D(QObject):
         if abs(angle_deg) < 0.1:
             return
 
-        transform = vtk.vtkTransform()
+        transform = vtkTransform()
         transform.RotateWXYZ(angle_deg, float(axis[0]), float(axis[1]), float(axis[2]))
 
         new_normal = transform.TransformDoubleVector(plane_alvo.GetNormal())
@@ -661,7 +664,7 @@ class Navegador2D(QObject):
         self.atualizar_bussola()
         self.atualizar_overlays_viewport(visao_alvo)
 
-    def update_volume_data(self, novo_vtk_image: vtk.vtkImageData) -> None:
+    def update_volume_data(self, novo_vtk_image: vtkImageData) -> None:
         self.volume_ativo = novo_vtk_image
         if self.operador_reslice is not None:
             self.operador_reslice.dados = novo_vtk_image

@@ -2,7 +2,6 @@
 Módulo para Projeção de Intensidade Mínima (MinIP).
 """
 from PyQt6.QtCore import QObject
-import vtk
 
 class OperadorMinIP(QObject):
     """

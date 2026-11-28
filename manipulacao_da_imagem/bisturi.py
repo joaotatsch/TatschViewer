@@ -2,7 +2,10 @@
 import logging
 import time
 import numpy as np
-import vtk
+from vtkmodules.vtkCommonCore import vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkImageData, vtkPolyData, vtkPolygon
+from vtkmodules.vtkFiltersModeling import vtkLinearExtrusionFilter
+from vtkmodules.vtkImagingStencil import vtkImageStencil, vtkPolyDataToImageStencil
 
 logger = logging.getLogger(__name__)
 
@@ -56,8 +59,8 @@ class OperadorBisturi:
         renderer.WorldToDisplay()
         z_display = renderer.GetDisplayPoint()[2]
 
-        points = vtk.vtkPoints()
-        polygon = vtk.vtkPolygon()
+        points = vtkPoints()
+        polygon = vtkPolygon()
         polygon.GetPointIds().SetNumberOfIds(len(pts_reduzidos))
         recuo = dir_norm_fake * diag
 
@@ -71,14 +74,14 @@ class OperadorBisturi:
             points.InsertNextPoint(p_recuado)
             polygon.GetPointIds().SetId(i, i)
 
-        polygons = vtk.vtkCellArray()
+        polygons = vtkCellArray()
         polygons.InsertNextCell(polygon)
 
-        poly_data = vtk.vtkPolyData()
+        poly_data = vtkPolyData()
         poly_data.SetPoints(points)
         poly_data.SetPolys(polygons)
 
-        extruder = vtk.vtkLinearExtrusionFilter()
+        extruder = vtkLinearExtrusionFilter()
         extruder.SetInputData(poly_data)
         extruder.SetExtrusionTypeToVectorExtrusion()
         extruder.SetVector(dir_norm_fake)
@@ -86,7 +89,7 @@ class OperadorBisturi:
         extruder.CappingOn()
         extruder.Update()
 
-        malha = vtk.vtkPolyData()
+        malha = vtkPolyData()
         malha.DeepCopy(extruder.GetOutput())
         return malha
 
@@ -100,14 +103,14 @@ class OperadorBisturi:
         spacing = self.volume_original.GetSpacing()
         extent = self.volume_original.GetExtent()
 
-        stencil_gen = vtk.vtkPolyDataToImageStencil()
+        stencil_gen = vtkPolyDataToImageStencil()
         stencil_gen.SetInputData(malha_extrudada)
         stencil_gen.SetOutputOrigin(origin)
         stencil_gen.SetOutputSpacing(spacing)
         stencil_gen.SetOutputWholeExtent(extent)
         stencil_gen.Update()
 
-        stencil = vtk.vtkImageStencil()
+        stencil = vtkImageStencil()
         stencil.SetInputData(self.volume_original)
         stencil.SetStencilConnection(stencil_gen.GetOutputPort())
         stencil.SetBackgroundValue(background_value)
@@ -117,7 +120,7 @@ class OperadorBisturi:
             stencil.ReverseStencilOn()
         stencil.Update()
 
-        novo_volume = vtk.vtkImageData()
+        novo_volume = vtkImageData()
         novo_volume.DeepCopy(stencil.GetOutput())
         logger.debug("Bisturi 3D rasterizado e aplicado em %.3fs", time.perf_counter() - t0)
         return novo_volume

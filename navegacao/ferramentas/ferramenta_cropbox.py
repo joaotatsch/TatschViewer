@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 from typing import Any
 from PyQt6.QtCore import Qt
-import vtk
 from ..ferramentas_base import FerramentaBase
 
 class FerramentaCropBox(FerramentaBase):

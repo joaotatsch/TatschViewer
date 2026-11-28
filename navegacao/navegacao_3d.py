@@ -9,8 +9,24 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-import vtk
 from PyQt6.QtCore import QObject
+from vtkmodules.vtkCommonCore import vtkCommand
+from vtkmodules.vtkCommonDataModel import vtkImageData, vtkPiecewiseFunction, vtkPlanes
+from vtkmodules.vtkInteractionWidgets import (
+    vtkBoxRepresentation,
+    vtkBoxWidget2,
+    vtkOrientationMarkerWidget,
+    vtkWidgetEvent,
+)
+from vtkmodules.vtkRenderingAnnotation import vtkAnnotatedCubeActor
+from vtkmodules.vtkRenderingCore import (
+    vtkColorTransferFunction,
+    vtkRenderer,
+    vtkTextActor,
+    vtkVolume,
+    vtkVolumeProperty,
+)
+from vtkmodules.vtkRenderingVolumeOpenGL2 import vtkSmartVolumeMapper
 
 from exibicao.hardware_profile import (
     HardwareProfile,
@@ -27,7 +43,7 @@ class Navegador3D(QObject):
     cortes de volume e transfer functions adaptativas ao hardware).
     """
 
-    def __init__(self, renderizador_3d: Optional[vtk.vtkRenderer] = None) -> None:
+    def __init__(self, renderizador_3d: Optional[vtkRenderer] = None) -> None:
         super().__init__()
         self.renderizador: Any = renderizador_3d
         self.volume_ator: Any = None
@@ -38,13 +54,13 @@ class Navegador3D(QObject):
         self.hardware_profile: Optional[HardwareProfile] = None
 
         # Transfer functions reutilizáveis (mutadas in-place sem realocar objetos VTK)
-        self._opacity_tf: Any = vtk.vtkPiecewiseFunction()
-        self._color_tf: Any = vtk.vtkColorTransferFunction()
+        self._opacity_tf: Any = vtkPiecewiseFunction()
+        self._color_tf: Any = vtkColorTransferFunction()
 
     def is_configurado(self) -> bool:
         return self.volume_ator is not None and self.renderizador is not None
 
-    def atualizar_volume(self, novo_vtk_image: vtk.vtkImageData) -> None:
+    def atualizar_volume(self, novo_vtk_image: vtkImageData) -> None:
         if self.volume_ator:
             mapper = self.volume_ator.GetMapper()
             mapper.SetInputData(novo_vtk_image)
@@ -60,14 +76,14 @@ class Navegador3D(QObject):
             self.renderizador.ResetCamera()
             self.renderizador.ResetCameraClippingRange()
 
-    def configurar_3d(self, vtk_image: vtk.vtkImageData, renderer_3d: vtk.vtkRenderer) -> vtk.vtkVolume:
+    def configurar_3d(self, vtk_image: vtkImageData, renderer_3d: vtkRenderer) -> vtkVolume:
         """
         Configura o pipeline de Volume Rendering 3D adaptativo ao hardware (HardwareProfile),
         ativando LOD interativo e mutação in-place de Transfer Functions.
         """
         self.renderizador = renderer_3d
 
-        volume_mapper = vtk.vtkSmartVolumeMapper()
+        volume_mapper = vtkSmartVolumeMapper()
         volume_mapper.SetInputData(vtk_image)
         volume_mapper.Update()
 
@@ -76,7 +92,7 @@ class Navegador3D(QObject):
         self.hardware_profile = detect_hardware_profile(rw)
         apply_volume_profile(volume_mapper, renderer_3d, self.hardware_profile)
 
-        propriedades = vtk.vtkVolumeProperty()
+        propriedades = vtkVolumeProperty()
         propriedades.ShadeOn()
         propriedades.SetInterpolationTypeToLinear()
         propriedades.SetScalarOpacityUnitDistance(0.5)
@@ -87,7 +103,7 @@ class Navegador3D(QObject):
         propriedades.SetScalarOpacity(self._opacity_tf)
         propriedades.SetColor(self._color_tf)
 
-        volume = vtk.vtkVolume()
+        volume = vtkVolume()
         volume.SetMapper(volume_mapper)
         volume.SetProperty(propriedades)
 
@@ -99,7 +115,7 @@ class Navegador3D(QObject):
         self.aplicar_preset_3d_anatomico()
 
         # HUD vtkTextActor para metadados
-        self.meta_actor = vtk.vtkTextActor()
+        self.meta_actor = vtkTextActor()
         prop_txt = self.meta_actor.GetTextProperty()
         prop_txt.SetFontFamilyToArial()
         prop_txt.SetFontSize(11)
@@ -110,7 +126,7 @@ class Navegador3D(QObject):
         renderer_3d.AddActor2D(self.meta_actor)
 
         # Cubo de orientação anatômico 3D
-        cubo = vtk.vtkAnnotatedCubeActor()
+        cubo = vtkAnnotatedCubeActor()
         cubo.SetXPlusFaceText("R")
         cubo.SetXMinusFaceText("L")
         cubo.SetYPlusFaceText("A")
@@ -121,7 +137,7 @@ class Navegador3D(QObject):
         prop_cubo = cubo.GetCubeProperty()
         prop_cubo.SetColor(0.2, 0.2, 0.2)
 
-        marcador = vtk.vtkOrientationMarkerWidget()
+        marcador = vtkOrientationMarkerWidget()
         marcador.SetOrientationMarker(cubo)
         self.marcador_orientacao = marcador
 
@@ -140,12 +156,12 @@ class Navegador3D(QObject):
         renderer_3d.ResetCameraClippingRange()
 
         # Ferramenta de dissecção (Box Cropping)
-        self.crop_widget = vtk.vtkBoxWidget2()
+        self.crop_widget = vtkBoxWidget2()
         translator = self.crop_widget.GetEventTranslator()
-        translator.SetTranslation(vtk.vtkCommand.RightButtonPressEvent, vtk.vtkWidgetEvent.NoEvent)
-        translator.SetTranslation(vtk.vtkCommand.RightButtonReleaseEvent, vtk.vtkWidgetEvent.NoEvent)
+        translator.SetTranslation(vtkCommand.RightButtonPressEvent, vtkWidgetEvent.NoEvent)
+        translator.SetTranslation(vtkCommand.RightButtonReleaseEvent, vtkWidgetEvent.NoEvent)
 
-        self.crop_representation = vtk.vtkBoxRepresentation()
+        self.crop_representation = vtkBoxRepresentation()
         self.crop_representation.SetPlaceFactor(1.0)
         self.crop_widget.SetRepresentation(self.crop_representation)
         self.crop_widget.SetRotationEnabled(False)
@@ -179,7 +195,7 @@ class Navegador3D(QObject):
     def aplicar_recorte_caixa(self) -> None:
         if not hasattr(self, "crop_representation") or getattr(self, "crop_representation") is None:
             return
-        planes = vtk.vtkPlanes()
+        planes = vtkPlanes()
         self.crop_representation.SetInsideOut(True)
         self.crop_representation.GetPlanes(planes)
         if self.volume_ator is not None:
@@ -395,7 +411,7 @@ class Navegador3D(QObject):
             if self.renderizador.GetRenderWindow():
                 self.renderizador.GetRenderWindow().Render()
 
-    def update_volume_data(self, novo_vtk_image: vtk.vtkImageData) -> None:
+    def update_volume_data(self, novo_vtk_image: vtkImageData) -> None:
         if self.volume_ator:
             try:
                 mapper = self.volume_ator.GetMapper()

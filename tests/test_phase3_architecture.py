@@ -424,3 +424,76 @@ def test_lazy_opengl_contexts_3up_e_layout_dinamico(qapp: QApplication) -> None:
     for q in lay_dyn.todas_telas:
         q.interactor.Finalize()
     lay_dyn.close()
+
+
+# ---------------------------------------------------------------------------
+# Etapa 3D: Bootstrap Seletivo VTK 9.6 (Zero `import vtk` / `vtkmodules.all`) & Spec Enxuto
+# ---------------------------------------------------------------------------
+
+
+def test_vtk_bootstrap_seletivo_em_subprocesso_limpo() -> None:
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; "
+        "from core.vtk_bootstrap import bootstrap_vtk_factories, is_vtk_bootstrapped, REQUIRED_VTK_FACTORY_MODULES; "
+        "assert not is_vtk_bootstrapped(); "
+        "mods1 = bootstrap_vtk_factories(); "
+        "mods2 = bootstrap_vtk_factories(); "
+        "assert mods1 == mods2 == REQUIRED_VTK_FACTORY_MODULES; "
+        "assert is_vtk_bootstrapped(); "
+        "from vtkmodules.vtkRenderingCore import vtkRenderWindow, vtkRenderer, vtkTextActor; "
+        "from vtkmodules.vtkRenderingVolumeOpenGL2 import vtkSmartVolumeMapper; "
+        "from vtkmodules.vtkRenderingImage import vtkImageResliceMapper; "
+        "from vtkmodules.vtkRenderingAnnotation import vtkAnnotatedCubeActor, vtkCaptionActor2D; "
+        "from vtkmodules.vtkInteractionWidgets import vtkBoxWidget2; "
+        "rw = vtkRenderWindow(); r = vtkRenderer(); "
+        "assert 'OpenGL' in type(rw).__name__, f'Factory ausente para RenderWindow: {type(rw).__name__}'; "
+        "assert 'OpenGL' in type(r).__name__, f'Factory ausente para Renderer: {type(r).__name__}'; "
+        "_ = (vtkTextActor(), vtkSmartVolumeMapper(), vtkImageResliceMapper(), vtkAnnotatedCubeActor(), vtkCaptionActor2D(), vtkBoxWidget2()); "
+        "assert 'vtk' not in sys.modules, 'import vtk foi carregado indevidamente'; "
+        "assert 'vtkmodules.all' not in sys.modules, 'vtkmodules.all foi carregado indevidamente'; "
+        "print('OK', type(rw).__name__, type(r).__name__)"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Falha no bootstrap VTK seletivo:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
+    assert "OK " in proc.stdout
+
+
+def test_zero_import_vtk_ou_vtkmodules_all_em_producao_e_spec() -> None:
+    import re
+
+    root = Path(__file__).resolve().parent.parent
+    ignorar = {".git", "tests", "_arquivados", "build", "dist", "__pycache__", ".mypy_cache"}
+    padrao = re.compile(r"^\s*(import\s+vtk\b|from\s+vtk\b|import\s+vtkmodules\.all|from\s+vtkmodules\.all)", re.M)
+
+    violacoes: List[str] = []
+    for p in sorted(root.rglob("*.py")):
+        if any(part in ignorar for part in p.parts):
+            continue
+        txt = p.read_text(encoding="utf-8", errors="ignore")
+        if padrao.search(txt):
+            violacoes.append(p.relative_to(root).as_posix())
+
+    assert violacoes == [], f"Arquivos de produção ainda usando `import vtk`/`vtkmodules.all`: {violacoes}"
+
+    spec_txt = (root / "TatschViewer.spec").read_text(encoding="utf-8")
+    hidden_block = spec_txt.split("HIDDEN_IMPORTS = [", 1)[1].split("]", 1)[0]
+    assert "'vtk'" not in hidden_block
+    assert "'vtkmodules.all'" not in hidden_block
+    for req in (
+        "'core.vtk_bootstrap'",
+        "'vtkmodules.vtkRenderingOpenGL2'",
+        "'vtkmodules.vtkRenderingVolumeOpenGL2'",
+        "'vtkmodules.vtkRenderingFreeType'",
+        "'vtkmodules.vtkInteractionStyle'",
+        "'vtkmodules.vtkRenderingUI'",
+    ):
+        assert req in hidden_block, f"{req} ausente de HIDDEN_IMPORTS no TatschViewer.spec"

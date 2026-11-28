@@ -69,15 +69,15 @@ def configure_vtk_file_logging(log_dir: Optional[str] = None) -> Optional[str]:
     """Redireciona avisos e erros internos do VTK para arquivo, sem abrir popups nativos."""
     global _VTK_FILE_WINDOW
     try:
-        import vtk
+        from vtkmodules.vtkCommonCore import vtkFileOutputWindow, vtkOutputWindow
 
         resolved_dir = _resolve_log_dir(log_dir)
         vtk_log_path = os.path.join(resolved_dir, "vtk_warnings.log")
-        file_win = vtk.vtkFileOutputWindow()
+        file_win = vtkFileOutputWindow()
         file_win.SetFileName(vtk_log_path)
         file_win.AppendOn()
-        vtk.vtkOutputWindow.SetInstance(file_win)
-        vtk.vtkOutputWindow.SetGlobalWarningDisplay(0)
+        vtkOutputWindow.SetInstance(file_win)
+        vtkOutputWindow.SetGlobalWarningDisplay(0)
         _VTK_FILE_WINDOW = file_win
         return vtk_log_path
     except Exception as exc:

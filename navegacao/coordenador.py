@@ -2,7 +2,8 @@
 import logging
 from typing import Any, Callable, Dict, List, Optional
 from PyQt6.QtCore import QObject
-import vtk
+from vtkmodules.vtkCommonDataModel import vtkImageData
+from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 
 from core.protocols import ViewerShellProtocol
 from core.render_scheduler import RenderScheduler
@@ -56,14 +57,14 @@ class CoordenadorNavegacao(QObject):
         from manipulacao_da_imagem.reslice import OperadorInteracaoReslice
         self.operador_interacao_reslice = OperadorInteracaoReslice(self.navegador_2d)
 
-    def _ativar_pipeline_3d(self, vtk_image: vtk.vtkImageData, quadrante_3d: Any) -> bool:
+    def _ativar_pipeline_3d(self, vtk_image: vtkImageData, quadrante_3d: Any) -> bool:
         if quadrante_3d is None or vtk_image is None:
             return False
         if hasattr(quadrante_3d, "garantir_interactor_inicializado"):
             quadrante_3d.garantir_interactor_inicializado()
         self.navegador_3d.configurar_3d(vtk_image, quadrante_3d.renderer)
 
-        style_3d = vtk.vtkInteractorStyleTrackballCamera()
+        style_3d = vtkInteractorStyleTrackballCamera()
         quadrante_3d.interactor.SetInteractorStyle(style_3d)
 
         filtro_antigo = self.filtros_eventos.get("3D")
@@ -134,7 +135,7 @@ class CoordenadorNavegacao(QObject):
         if self._3d_inicializado and self.navegador_3d.is_configurado():
             self.navegador_3d.atualizar_transfer_functions(ww, wl, is_mr=is_mr)
 
-    def inicializar_visualizacao(self, vtk_image: vtk.vtkImageData, quadrantes_interactors: Dict[str, Any], janelamento_callback: Optional[Callable[[float, float], None]] = None, espessura_callback: Optional[Callable[[float], None]] = None) -> None:
+    def inicializar_visualizacao(self, vtk_image: vtkImageData, quadrantes_interactors: Dict[str, Any], janelamento_callback: Optional[Callable[[float, float], None]] = None, espessura_callback: Optional[Callable[[float], None]] = None) -> None:
         """
         Distribui o volume para os quadrantes 2D e configura o 3D apenas quando visível
         (Lazy OpenGL para economizar VRAM/GPU em modos 1-up e 3-up).
@@ -219,7 +220,7 @@ class CoordenadorNavegacao(QObject):
         """
         pass
 
-    def inicializar_tela_dinamica(self, nome_visao: str, vtk_image: vtk.vtkImageData, quadrante: Any, janelamento_cb: Optional[Callable[[float, float], None]], espessura_cb: Optional[Callable[[float], None]]) -> None:
+    def inicializar_tela_dinamica(self, nome_visao: str, vtk_image: vtkImageData, quadrante: Any, janelamento_cb: Optional[Callable[[float, float], None]], espessura_cb: Optional[Callable[[float], None]]) -> None:
         self.navegador_2d.adicionar_visao_independente(nome_visao, vtk_image, quadrante.renderer)
         filtro = FiltroEventosDicom(
             nome_visao,
@@ -250,7 +251,7 @@ class CoordenadorNavegacao(QObject):
             return
 
         if not hasattr(self, 'volume_original_bisturi'):
-            self.volume_original_bisturi = vtk.vtkImageData()
+            self.volume_original_bisturi = vtkImageData()
             self.volume_original_bisturi.DeepCopy(self.navegador_3d.volume_ator.GetMapper().GetInput())
 
         from manipulacao_da_imagem.bisturi import OperadorBisturi
@@ -323,8 +324,7 @@ class CoordenadorNavegacao(QObject):
     def resetar_bisturi(self) -> None:
         """Restaura o volume original do exame."""
         if hasattr(self, 'volume_original_bisturi'):
-            import vtk
-            volume_restaurado = vtk.vtkImageData()
+            volume_restaurado = vtkImageData()
             volume_restaurado.DeepCopy(self.volume_original_bisturi)
             
             self.navegador_2d.update_volume_data(volume_restaurado)

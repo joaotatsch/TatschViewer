@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 from typing import Any
 from PyQt6.QtCore import Qt
-import vtk
+from vtkmodules.vtkCommonCore import vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyLine
 from ..ferramentas_base import FerramentaBase
 
 class FerramentaBisturi(FerramentaBase):
@@ -31,14 +32,14 @@ class FerramentaBisturi(FerramentaBase):
             
             filtro.bisturi_pontos.append((x_vtk, y_vtk))
             
-            pts = vtk.vtkPoints()
-            polyLine = vtk.vtkPolyLine()
+            pts = vtkPoints()
+            polyLine = vtkPolyLine()
             polyLine.GetPointIds().SetNumberOfIds(len(filtro.bisturi_pontos))
             for i, p in enumerate(filtro.bisturi_pontos):
                 pts.InsertNextPoint(p[0], p[1], 0.0)
                 polyLine.GetPointIds().SetId(i, i)
             
-            cells = vtk.vtkCellArray()
+            cells = vtkCellArray()
             cells.InsertNextCell(polyLine)
             
             filtro.bisturi_poly.SetPoints(pts)
@@ -56,13 +57,13 @@ class FerramentaBisturi(FerramentaBase):
             
             if len(filtro.bisturi_pontos) > 2:
                 filtro.bisturi_pontos.append(filtro.bisturi_pontos[0])
-                pts = vtk.vtkPoints()
-                polyLine = vtk.vtkPolyLine()
+                pts = vtkPoints()
+                polyLine = vtkPolyLine()
                 polyLine.GetPointIds().SetNumberOfIds(len(filtro.bisturi_pontos))
                 for i, p in enumerate(filtro.bisturi_pontos):
                     pts.InsertNextPoint(p[0], p[1], 0.0)
                     polyLine.GetPointIds().SetId(i, i)
-                cells = vtk.vtkCellArray()
+                cells = vtkCellArray()
                 cells.InsertNextCell(polyLine)
                 filtro.bisturi_poly.SetPoints(pts)
                 filtro.bisturi_poly.SetLines(cells)

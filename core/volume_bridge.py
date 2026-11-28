@@ -16,8 +16,9 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Sequence, Tuple
 
 import numpy as np
-import vtk
 from vtkmodules.util import numpy_support
+from vtkmodules.vtkCommonDataModel import vtkImageData
+from vtkmodules.vtkCommonMath import vtkMatrix3x3
 
 
 def _normalizar_triplet(vals: Sequence[float], padrao: Tuple[float, float, float]) -> Tuple[float, float, float]:
@@ -74,8 +75,8 @@ class VolumeGeometry:
         ox, oy, oz = self.origin_lps
         return (-ox, -oy, oz)
 
-    def to_vtk_direction_matrix(self) -> vtk.vtkMatrix3x3:
-        mat = vtk.vtkMatrix3x3()
+    def to_vtk_direction_matrix(self) -> vtkMatrix3x3:
+        mat = vtkMatrix3x3()
         for r in range(3):
             for c in range(3):
                 val = self.direction_lps[r * 3 + c]
@@ -96,9 +97,9 @@ def _garantir_volume_3d_contiguo(np_array: np.ndarray) -> np.ndarray:
     return arr
 
 
-def numpy_to_vtk_image(np_array: np.ndarray, geometry: VolumeGeometry) -> vtk.vtkImageData:
+def numpy_to_vtk_image(np_array: np.ndarray, geometry: VolumeGeometry) -> vtkImageData:
     """
-    Converte um array NumPy `(Z, Y, X)` em `vtk.vtkImageData` sem copiar voxels (`deep=False`),
+    Converte um array NumPy `(Z, Y, X)` em `vtkImageData` sem copiar voxels (`deep=False`),
     preservando o `dtype` exato e ancorando o array no objeto VTK contra GC prematuro.
     """
     arr = _garantir_volume_3d_contiguo(np_array)
@@ -111,7 +112,7 @@ def numpy_to_vtk_image(np_array: np.ndarray, geometry: VolumeGeometry) -> vtk.vt
         array_type=vtk_type,
     )
 
-    vtk_image = vtk.vtkImageData()
+    vtk_image = vtkImageData()
     vtk_image.SetDimensions(nx, ny, nz)
     vtk_image.SetSpacing(*geometry.spacing)
     vtk_image.SetOrigin(*geometry.to_vtk_origin_ras())
@@ -121,7 +122,7 @@ def numpy_to_vtk_image(np_array: np.ndarray, geometry: VolumeGeometry) -> vtk.vt
     vtk_image.GetScalarRange()
 
     # Retenção forte impedindo dangling pointer no ponteiro C++ do VTK
-    vtk_image._np_ref = arr
+    setattr(vtk_image, "_np_ref", arr)
     return vtk_image
 
 
@@ -151,7 +152,7 @@ def extract_sitk_geometry(sitk_img: Any) -> VolumeGeometry:
     )
 
 
-def sitk_to_vtk_and_numpy(sitk_img: Any) -> Tuple[vtk.vtkImageData, np.ndarray, VolumeGeometry]:
+def sitk_to_vtk_and_numpy(sitk_img: Any) -> Tuple[vtkImageData, np.ndarray, VolumeGeometry]:
     """
     Converte `SimpleITK.Image` para `(vtkImageData, np.ndarray, VolumeGeometry)`
     preservando `dtype`, `Spacing`, `Origin` (LPS -> RAS) e `DirectionMatrix`.
@@ -177,15 +178,15 @@ class VolumeBundle:
     np_array: np.ndarray
     geometry: VolumeGeometry
     metadata: Dict[str, Any] = field(default_factory=dict)
-    vtk_image: vtk.vtkImageData = field(init=False)
+    vtk_image: vtkImageData = field(init=False)
     _sitk_cache: Optional[Any] = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.np_array = _garantir_volume_3d_contiguo(self.np_array)
         self.vtk_image = numpy_to_vtk_image(self.np_array, self.geometry)
-        self.vtk_image._volume_bundle = self
+        setattr(self.vtk_image, "_volume_bundle", self)
         if self.series_uid:
-            self.vtk_image.SeriesInstanceUID = self.series_uid
+            setattr(self.vtk_image, "SeriesInstanceUID", self.series_uid)
 
     @property
     def nbytes(self) -> int:

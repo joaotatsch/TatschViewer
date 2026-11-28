@@ -1,16 +1,16 @@
 """
 Módulo indicador visual de janelamento 2D em tempo real integrado ao VTK.
 """
-import vtk
+from vtkmodules.vtkRenderingCore import vtkRenderer, vtkTextActor
 
 class IndicadorJanelamento2D:
     """
     Monitora e exibe em tempo real qual o Window Width (WW) e o Window Level (WL)
     do janelamento de cada tela plana do layout, utilizando um vtkTextActor sobreposto.
     """
-    def __init__(self, renderer: vtk.vtkRenderer):
+    def __init__(self, renderer: vtkRenderer):
         self.renderer = renderer
-        self.text_actor = vtk.vtkTextActor()
+        self.text_actor = vtkTextActor()
         
         # Configura as propriedades visuais do texto (cinza-claro minimalista)
         prop = self.text_actor.GetTextProperty()

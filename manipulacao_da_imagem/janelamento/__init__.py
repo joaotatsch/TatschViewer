@@ -2,7 +2,6 @@
 Módulo de coordenação geral de janelamento (Windowing).
 """
 from PyQt6.QtCore import QObject
-import vtk
 
 class CoordenadorJanelamento(QObject):
     """

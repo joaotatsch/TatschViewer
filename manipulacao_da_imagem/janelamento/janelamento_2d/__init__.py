@@ -2,7 +2,6 @@
 Módulo de coordenação de janelamento em visualizações 2D (MPR).
 """
 from PyQt6.QtCore import QObject
-import vtk
 
 class CoordenadorJanelamento2D(QObject):
     """

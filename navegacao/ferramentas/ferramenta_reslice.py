@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 from typing import Any
 from PyQt6.QtCore import Qt
-import vtk
+from vtkmodules.vtkRenderingCore import vtkCellPicker
 from ..ferramentas_base import FerramentaBase
 
 
@@ -18,7 +18,7 @@ class FerramentaReslice(FerramentaBase):
                 pos = filtro.picker.GetPickPosition()
                 filtro.alvo_reslice = filtro.operador_interacao_reslice.hit_test(filtro.nome_visao, pos)
                 if filtro.alvo_reslice is not None:
-                    cell_picker = vtk.vtkCellPicker()
+                    cell_picker = vtkCellPicker()
                     cell_picker.Pick(x_vtk, y_vtk, 0.0, renderer)
                     filtro.ultima_posicao_medida = cell_picker.GetPickPosition()
                     return True
@@ -54,7 +54,7 @@ class FerramentaReslice(FerramentaBase):
             y_vtk = (filtro.interactor.height() - event.position().y()) * dpr
             renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
             if renderer and getattr(filtro, "ultima_posicao_medida", None):
-                cell_picker = vtk.vtkCellPicker()
+                cell_picker = vtkCellPicker()
                 cell_picker.Pick(x_vtk, y_vtk, 0.0, renderer)
                 pos = cell_picker.GetPickPosition()
 

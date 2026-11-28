@@ -20,6 +20,7 @@ from core.task_runner import TaskRunner
 from core.memory_cache import MemoryBudgetCache
 from core.render_scheduler import RenderScheduler
 from core.viewer_store import ViewerStore
+from core.vtk_bootstrap import bootstrap_vtk_factories
 from controladores.gerenciador_eventos_arquivos import GerenciadorEventosArquivos
 from controladores.gerenciador_processamento import GerenciadorProcessamento
 from controladores.gerenciador_ferramentas import GerenciadorFerramentas
@@ -39,6 +40,7 @@ class MainWindow(QMainWindow):
     @profiler_time
     def __init__(self):
         super().__init__()
+        bootstrap_vtk_factories()
         try:
             import pyi_splash
             if pyi_splash.is_alive():

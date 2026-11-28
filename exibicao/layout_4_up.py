@@ -9,11 +9,13 @@ import json
 import os
 from typing import Any, Dict, List, Optional
 
-import vtk
 from PyQt6.QtCore import QEvent, QObject, Qt
 from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollBar, QWidget
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
+from vtkmodules.vtkInteractionStyle import vtkInteractorStyleImage
+from vtkmodules.vtkRenderingCore import vtkRenderer
 
+from core.vtk_bootstrap import bootstrap_vtk_factories
 from ui.study_browser import SERIES_MIME_TYPE
 from ui.textos_e_estilos import QSS_SCROLLBAR_VIEWPORT
 
@@ -26,6 +28,7 @@ class QuadranteVisualizador(QFrame):
 
     def __init__(self, nome: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        bootstrap_vtk_factories()
         self.nome = nome
         self._ativo: bool = False
         self._overlay_visivel: bool = True
@@ -50,12 +53,12 @@ class QuadranteVisualizador(QFrame):
             self.scrollbar.hide()
         self.layout_hbox.addWidget(self.scrollbar)
 
-        self.renderer = vtk.vtkRenderer()
+        self.renderer = vtkRenderer()
         self.interactor.GetRenderWindow().AddRenderer(self.renderer)
         self.renderer.SetBackground(0.04, 0.045, 0.055)
 
         self.setAcceptDrops(True)
-        style = vtk.vtkInteractorStyleImage()
+        style = vtkInteractorStyleImage()
         self.interactor.SetInteractorStyle(style)
 
         # Badge compacto de plano (não colide com HUD inferior)

@@ -235,8 +235,9 @@ def main():
     splash.show()
     app.processEvents()
     
-    # Realiza a importação tardia das dependências pesadas e de MainWindow
-    import vtk
+    # Registra explicitamente object factories OpenGL2/UI/FreeType do VTK 9.6 (sem vtkmodules.all)
+    from core.vtk_bootstrap import bootstrap_vtk_factories
+    bootstrap_vtk_factories()
     # Redireciona avisos do VTK para arquivo dedicado e desativa janela popup nativa
     configure_vtk_file_logging()
     

@@ -5,8 +5,8 @@ import logging
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
-import vtk
 from PyQt6.QtCore import Qt
+from vtkmodules.vtkCommonDataModel import vtkImageData
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -366,7 +366,7 @@ class GerenciadorProcessamento:
 
         self.ativar_ferramenta_semente_dsa()
 
-    def on_serie_virtual_criada(self, vtk_image: vtk.vtkImageData, sitk_image: Any, nome: str) -> None:
+    def on_serie_virtual_criada(self, vtk_image: vtkImageData, sitk_image: Any, nome: str) -> None:
         self._fechar_progresso_dsa()
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)

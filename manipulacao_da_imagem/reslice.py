@@ -2,19 +2,21 @@
 Módulo para funcionalidade de Re-fatiamento Oblíquo (Reslice).
 """
 from PyQt6.QtCore import QObject
-import vtk
+from vtkmodules.vtkCommonDataModel import vtkImageData
+from vtkmodules.vtkCommonTransforms import vtkTransform
+from vtkmodules.vtkRenderingCore import vtkImageSliceMapper
 
 class OperadorReslice(QObject):
     """
     Organiza como funciona a função de scroll de fatias, utilizando nativamente
     o vtkImageSliceMapper e isolando as atualizações para cada visão.
     """
-    def __init__(self, volume_dados: vtk.vtkImageData):
+    def __init__(self, volume_dados: vtkImageData):
         super().__init__()
         self.dados = volume_dados
 
     def deslocar_fatia(self, orientacao: str, incremento: int,
-                       mapper: vtk.vtkImageSliceMapper) -> int:
+                       mapper: vtkImageSliceMapper) -> int:
         """
         Adiciona o incremento (scroll) na fatia atual suportada pelo mapper.
         Garante que o índice não exceda os limites da imagem original.
@@ -89,7 +91,7 @@ class OperadorInteracaoReslice:
         
         if abs(angle_deg) < 0.1: return
         
-        transform = vtk.vtkTransform()
+        transform = vtkTransform()
         transform.Translate(centro[0], centro[1], centro[2])
         transform.RotateWXYZ(angle_deg, axis[0], axis[1], axis[2])
         transform.Translate(-centro[0], -centro[1], -centro[2])

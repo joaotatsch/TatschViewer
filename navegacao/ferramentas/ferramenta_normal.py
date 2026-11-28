@@ -13,8 +13,8 @@ from __future__ import annotations
 import time
 from typing import Any, Optional
 
-import vtk
 from PyQt6.QtCore import Qt
+from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 from ..ferramentas_base import FerramentaBase
 from ..hit_test_2d import display_to_plane_world, hit_test_medidas_2d, world_to_display_xy
@@ -71,7 +71,7 @@ class FerramentaNormal(FerramentaBase):
                     if pos_w is not None:
                         filtro.ultima_posicao_medida = pos_w
                     else:
-                        cell_picker = vtk.vtkCellPicker()
+                        cell_picker = vtkCellPicker()
                         cell_picker.Pick(x_vtk, y_vtk, 0.0, renderer)
                         filtro.ultima_posicao_medida = cell_picker.GetPickPosition()
                     filtro.arrastando_medida = True

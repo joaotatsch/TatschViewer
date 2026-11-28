@@ -408,7 +408,8 @@ class GerenciadorFerramentas:
 
     def on_box_adjust_toggled(self, checked: bool) -> None:
         try:
-            import vtk
+            from vtkmodules.vtkCommonCore import vtkCommand
+            from vtkmodules.vtkInteractionWidgets import vtkBoxWidget2, vtkWidgetEvent
 
             if checked:
                 self._desativar_outras_ferramentas("action_caixa_recorte")
@@ -468,14 +469,14 @@ class GerenciadorFerramentas:
                     for nome in ["Axial", "Coronal", "Sagital"]:
                         if nome in visoes:
                             if nome not in nav2d.crop_widgets:
-                                bw = vtk.vtkBoxWidget2()
+                                bw = vtkBoxWidget2()
                                 translator = bw.GetEventTranslator()
-                                translator.SetTranslation(vtk.vtkCommand.RightButtonPressEvent, vtk.vtkWidgetEvent.NoEvent)
-                                translator.SetTranslation(vtk.vtkCommand.RightButtonReleaseEvent, vtk.vtkWidgetEvent.NoEvent)
+                                translator.SetTranslation(vtkCommand.RightButtonPressEvent, vtkWidgetEvent.NoEvent)
+                                translator.SetTranslation(vtkCommand.RightButtonReleaseEvent, vtkWidgetEvent.NoEvent)
                                 bw.SetInteractor(visoes[nome].interactor)
                                 bw.SetRepresentation(rep_compartilhada)
                                 bw.SetRotationEnabled(False)
-                                bw.AddObserver("InteractionEvent", renderizar_todas_as_telas)
+                                bw.AddObserver(vtkCommand.InteractionEvent, renderizar_todas_as_telas)
                                 nav2d.crop_widgets[nome] = bw
 
                             if checked:

@@ -1,9 +1,17 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 from PyQt6.QtCore import QObject, QEvent, Qt
-import vtk
 from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
-from core.protocols import CoordenadorNavegacaoProtocol, ScrollSyncHostProtocol
+from vtkmodules.vtkCommonDataModel import vtkPolyData
+from vtkmodules.vtkInteractionStyle import vtkInteractorStyleImage
+from vtkmodules.vtkRenderingCore import (
+    vtkActor2D,
+    vtkCellPicker,
+    vtkCoordinate,
+    vtkPointPicker,
+    vtkPolyDataMapper2D,
+)
+from core.protocols import CoordenadorNavegacaoProtocol, InteractorProtocol, ScrollSyncHostProtocol
 if TYPE_CHECKING:
     from .navegacao_2d import Navegador2D
     from .navegacao_3d import Navegador3D
@@ -17,7 +25,7 @@ class FiltroEventosDicom(QObject):
         self,
         nome_visao: str,
         navegador_2d: Navegador2D,
-        interactor: vtk.vtkRenderWindowInteractor,
+        interactor: InteractorProtocol,
         operador_interacao_reslice: Any = None,
         janelamento_callback: Optional[Callable[[float, float], None]] = None,
         espessura_callback: Optional[Callable[[float], None]] = None,
@@ -79,11 +87,11 @@ class FiltroEventosDicom(QObject):
         self.ultimo_pick_mundo = None
         self.ultimo_pos_x = 0
         self.ultimo_pos_y = 0
-        self.picker = vtk.vtkCellPicker()
+        self.picker = vtkCellPicker()
         self.picker.SetTolerance(0.005)
         
         # Cria o interactor style nativo 2D do VTK
-        self.style = vtk.vtkInteractorStyleImage()
+        self.style = vtkInteractorStyleImage()
         self.interactor.SetInteractorStyle(self.style)
                 
     @property
@@ -152,10 +160,12 @@ class FiltroEventosDicom(QObject):
 
     def _renderizar_seguro(self) -> None:
         if "TELA" in self.nome_visao:
-            rnd = self.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
-            if rnd:
-                rnd.ResetCameraClippingRange()
-            self._agendar_render(self.interactor.GetRenderWindow())
+            rw = self.interactor.GetRenderWindow()
+            if rw is not None:
+                rnd = rw.GetRenderers().GetFirstRenderer()
+                if rnd:
+                    rnd.ResetCameraClippingRange()
+                self._agendar_render(rw)
         else:
             parent_obj: Any = self.coordenador or self.parent()
             for v in ["Axial", "Coronal", "Sagital"]:
@@ -362,7 +372,7 @@ class FiltroEventosDicom3D(QObject):
         self.interactor = interactor
         self.janelamento_callback = janelamento_callback
         
-        self.picker = vtk.vtkPointPicker()
+        self.picker = vtkPointPicker()
         self.picker.PickFromListOn()
         self.ultimo_pos_x = 0
         self.ultimo_pos_y = 0
@@ -379,15 +389,15 @@ class FiltroEventosDicom3D(QObject):
 
 
         self.bisturi_pontos: List[Tuple[float, float]] = []
-        self.bisturi_poly = vtk.vtkPolyData()
-        mapper2d = vtk.vtkPolyDataMapper2D()
+        self.bisturi_poly = vtkPolyData()
+        mapper2d = vtkPolyDataMapper2D()
         mapper2d.SetInputData(self.bisturi_poly)
         
-        coord = vtk.vtkCoordinate()
+        coord = vtkCoordinate()
         coord.SetCoordinateSystemToDisplay()
         mapper2d.SetTransformCoordinate(coord)
         
-        self.bisturi_actor = vtk.vtkActor2D()
+        self.bisturi_actor = vtkActor2D()
         self.bisturi_actor.SetMapper(mapper2d)
         self.bisturi_actor.GetProperty().SetColor(1.0, 1.0, 0.0) # Amarelo
         self.bisturi_actor.GetProperty().SetLineWidth(2.0)

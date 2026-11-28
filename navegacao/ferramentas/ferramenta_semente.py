@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 from typing import Any
 from PyQt6.QtCore import Qt
-import vtk
+from vtkmodules.vtkFiltersSources import vtkSphereSource
+from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
 from ..ferramentas_base import FerramentaBase
 
 class FerramentaSemente(FerramentaBase):
@@ -24,12 +25,12 @@ class FerramentaSemente(FerramentaBase):
                 dims = filtro.navegador_2d.volume_ativo.GetDimensions()
                 if 0 <= ix < dims[0] and 0 <= iy < dims[1] and 0 <= iz < dims[2]:
                     # Desenha a esfera tática
-                    sphere = vtk.vtkSphereSource()
+                    sphere = vtkSphereSource()
                     sphere.SetCenter(pos)
                     sphere.SetRadius(3.0)
-                    mapper = vtk.vtkPolyDataMapper()
+                    mapper = vtkPolyDataMapper()
                     mapper.SetInputConnection(sphere.GetOutputPort())
-                    actor = vtk.vtkActor()
+                    actor = vtkActor()
                     actor.SetMapper(mapper)
                     actor.GetProperty().SetColor(0.0, 1.0, 0.0)
                     renderer.AddActor(actor)

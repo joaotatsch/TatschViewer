@@ -4,7 +4,9 @@ from __future__ import annotations
 import math
 from typing import Any, Optional, Tuple
 
-import vtk
+from vtkmodules.vtkFiltersSources import vtkLineSource
+from vtkmodules.vtkRenderingAnnotation import vtkCaptionActor2D
+from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkTextActor
 
 
 class MedidaRegua:
@@ -54,20 +56,20 @@ class MedidaRegua:
 
         pos1_off = self._offset_pos(pos1)
 
-        self.source = vtk.vtkLineSource()
+        self.source = vtkLineSource()
         self.source.SetPoint1(pos1_off)
         self.source.SetPoint2(pos1_off)
 
-        mapper = vtk.vtkPolyDataMapper()
+        mapper = vtkPolyDataMapper()
         mapper.SetInputConnection(self.source.GetOutputPort())
 
-        self.actor = vtk.vtkActor()
+        self.actor = vtkActor()
         self.actor.SetMapper(mapper)
         self.actor.GetProperty().SetColor(*self.cor_padrao)
         self.actor.GetProperty().SetLineWidth(2.0)
 
-        self.text_actor = vtk.vtkCaptionActor2D()
-        self.text_actor.GetTextActor().SetTextScaleMode(vtk.vtkTextActor.TEXT_SCALE_MODE_NONE)
+        self.text_actor = vtkCaptionActor2D()
+        self.text_actor.GetTextActor().SetTextScaleMode(vtkTextActor.TEXT_SCALE_MODE_NONE)
         self.text_actor.SetCaption("0.0 mm")
         self.text_actor.SetAttachmentPoint(pos1_off)
         self.text_actor.BorderOff()

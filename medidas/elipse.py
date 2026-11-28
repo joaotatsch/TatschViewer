@@ -10,8 +10,10 @@ import math
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
-import vtk
 from vtkmodules.util.numpy_support import vtk_to_numpy
+from vtkmodules.vtkFiltersSources import vtkRegularPolygonSource
+from vtkmodules.vtkRenderingAnnotation import vtkCaptionActor2D
+from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkTextActor
 
 
 class MedidaElipse:
@@ -75,23 +77,23 @@ class MedidaElipse:
 
         self.pos1_off = self._offset_pos(self.pos1)
 
-        self.source = vtk.vtkRegularPolygonSource()
+        self.source = vtkRegularPolygonSource()
         self.source.SetNumberOfSides(50)
         self.source.SetRadius(0.1)
         self.source.SetCenter(self.pos1_off)
         self.source.SetNormal(*self.plane_normal)
 
-        mapper = vtk.vtkPolyDataMapper()
+        mapper = vtkPolyDataMapper()
         mapper.SetInputConnection(self.source.GetOutputPort())
 
-        self.actor = vtk.vtkActor()
+        self.actor = vtkActor()
         self.actor.SetMapper(mapper)
         self.actor.GetProperty().SetColor(*self.cor_padrao)
         self.actor.GetProperty().SetLineWidth(2.0)
         self.actor.GetProperty().SetRepresentationToWireframe()
 
-        self.text_actor = vtk.vtkCaptionActor2D()
-        self.text_actor.GetTextActor().SetTextScaleMode(vtk.vtkTextActor.TEXT_SCALE_MODE_NONE)
+        self.text_actor = vtkCaptionActor2D()
+        self.text_actor.GetTextActor().SetTextScaleMode(vtkTextActor.TEXT_SCALE_MODE_NONE)
         self.text_actor.SetCaption("Calculando...")
         self.text_actor.SetAttachmentPoint(self.pos1_off)
         self.text_actor.BorderOff()
