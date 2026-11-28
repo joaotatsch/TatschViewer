@@ -11,8 +11,28 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 
-def formatar_texto_hud(prop_dicom: Dict[str, Any]) -> str:
-    """Formata o canto Superior-Esquerdo (metadados do paciente e aquisição)."""
+def elidir_linha_hud(texto: str, max_chars: int) -> str:
+    """Limita uma linha do HUD a `max_chars` caracteres com reticências para evitar colisões."""
+    limpo = str(texto or "").strip()
+    limite = max(8, int(max_chars))
+    if len(limpo) <= limite:
+        return limpo
+    return limpo[: limite - 1].rstrip() + "…"
+
+
+def calcular_max_chars_hud(viewport_width_px: int, font_px: float = 7.2) -> int:
+    """
+    Calcula o limite seguro de caracteres para que o texto do canto superior esquerdo
+    nunca ultrapasse 38% da largura do viewport (evitando sobreposição com a bússola superior).
+    """
+    if viewport_width_px <= 0:
+        return 26
+    largura_max_px = float(viewport_width_px) * 0.38
+    return max(12, min(42, int(largura_max_px / max(4.0, font_px))))
+
+
+def formatar_texto_hud(prop_dicom: Dict[str, Any], max_chars: Optional[int] = None) -> str:
+    """Formata o canto Superior-Esquerdo (metadados do paciente e aquisição) com elide opcional."""
     linhas = []
 
     nome = str(prop_dicom.get("Nome", "") or "").strip()
@@ -46,6 +66,42 @@ def formatar_texto_hud(prop_dicom: Dict[str, Any]) -> str:
 
     if linha_data_hora.strip():
         linhas.append(linha_data_hora.strip())
+
+    if max_chars is not None:
+        linhas = [elidir_linha_hud(l, max_chars) for l in linhas]
+
+    return "\n".join(linhas)
+
+
+def formatar_texto_hud_secundario(
+    prop_dicom: Optional[Dict[str, Any]],
+    plano: str = "",
+    max_chars: int = 24,
+) -> str:
+    """
+    Formata o canto Superior-Esquerdo enxuto para viewports MPR secundários (Coronal/Sagital)
+    da mesma série: exibe apenas plano/série/espessura sem repetir demografia do paciente.
+    """
+    prop = prop_dicom or {}
+    linhas = []
+    mod = str(prop.get("Modality", "") or "").strip().upper()
+    num = str(prop.get("Number", "") or "").strip()
+    desc = str(prop.get("Description", "") or prop.get("SeriesDescription", "") or "").strip()
+
+    cabecalho = f"{plano.upper()}" if plano else ""
+    if mod:
+        cabecalho = f"{cabecalho} · {mod}" if cabecalho else mod
+    if num and num != "N/A":
+        cabecalho = f"{cabecalho} #{num}" if cabecalho else f"#{num}"
+    if cabecalho:
+        linhas.append(elidir_linha_hud(cabecalho, max_chars))
+
+    if desc:
+        linhas.append(elidir_linha_hud(desc, max_chars))
+
+    thick = str(prop.get("SliceThickness", "") or "").strip()
+    if thick:
+        linhas.append(elidir_linha_hud(f"Thick: {thick} mm", max_chars))
 
     return "\n".join(linhas)
 

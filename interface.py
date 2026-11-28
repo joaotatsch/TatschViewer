@@ -190,53 +190,101 @@ class MainWindow(QMainWindow):
         else:
             QApplication.restoreOverrideCursor()
 
-    def mostrar_dicas_navegacao(self) -> None:
-        from ui.textos_e_estilos import QSS_DIALOGO_CLINICO
+    def showEvent(self, event: Any) -> None:
+        super().showEvent(event)
+        from ui.textos_e_estilos import aplicar_barra_titulo_escura_windows
+
+        aplicar_barra_titulo_escura_windows(self)
+
+    def mostrar_ajuda_unificada(self, aba_inicial: int = 0) -> None:
+        from PyQt6.QtWidgets import (
+            QHBoxLayout,
+            QListWidget,
+            QPushButton,
+            QScrollArea,
+            QTabWidget,
+            QTextBrowser,
+            QWidget,
+        )
+        from ui.custom_widgets import LabelImagemResponsiva
+        from ui.textos_e_estilos import QSS_DIALOGO_CLINICO, aplicar_barra_titulo_escura_windows
 
         dialog = QDialog(self)
-        dialog.setWindowTitle(tr("lbl_dicas_btn"))
-        dialog.resize(820, 620)
+        dialog.setWindowTitle(tr("menu_ajuda_unificada"))
+        dialog.resize(740, 560)
         dialog.setStyleSheet(QSS_DIALOGO_CLINICO)
+        aplicar_barra_titulo_escura_windows(dialog)
 
         layout = QVBoxLayout(dialog)
-        from ui.custom_widgets import LabelImagemResponsiva
+        tabs = QTabWidget(dialog)
 
+        # Aba 1: Atalhos Clínicos (?)
+        tab_atalhos = QWidget(tabs)
+        lay_at = QVBoxLayout(tab_atalhos)
+        scroll_at = QScrollArea(tab_atalhos)
+        scroll_at.setWidgetResizable(True)
+        lbl_at = QLabel(tr("html_atalhos_clinicos"))
+        lbl_at.setWordWrap(True)
+        lbl_at.setTextFormat(Qt.TextFormat.RichText)
+        lbl_at.setContentsMargins(10, 8, 10, 8)
+        scroll_at.setWidget(lbl_at)
+        lay_at.addWidget(scroll_at)
+        tabs.addTab(tab_atalhos, tr("tab_atalhos"))
+
+        # Aba 2: Dicas de Navegação (2D / 3D)
+        tab_dicas = QWidget(tabs)
+        lay_di = QVBoxLayout(tab_dicas)
         imagem_boas_vindas = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icones", "tela_boas_vindas.png")
-        label_imagem = LabelImagemResponsiva(dialog, imagem_boas_vindas)
-        layout.addWidget(label_imagem, 1)
-
+        label_imagem = LabelImagemResponsiva(tab_dicas, imagem_boas_vindas)
+        lay_di.addWidget(label_imagem, 1)
         label_texto = QLabel(tr("label_dicas_navegacao"))
         label_texto.setWordWrap(True)
         label_texto.setTextFormat(Qt.TextFormat.RichText)
         label_texto.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(label_texto)
+        lay_di.addWidget(label_texto)
+        tabs.addTab(tab_dicas, tr("tab_dicas"))
 
-        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
-        button_box.accepted.connect(dialog.accept)
-        layout.addWidget(button_box)
+        # Aba 3: Guia das Ferramentas
+        tab_guia = QWidget(tabs)
+        lay_gu = QHBoxLayout(tab_guia)
+        lista_topicos = QListWidget(tab_guia)
+        lista_topicos.setFixedWidth(215)
+        visor_topico = QTextBrowser(tab_guia)
+        visor_topico.setStyleSheet("background-color:#11151b; color:#e4e8ef; border:1px solid #2b3342; padding:8px;")
 
-        dialog.exec()
+        topicos = [
+            (tr("ajuda_abrir_lbl"), tr("ajuda_abrir_val")),
+            (tr("ajuda_anonimizador_lbl"), tr("ajuda_anonimizador_val")),
+            (tr("ajuda_multitelas_lbl"), tr("ajuda_multitelas_val")),
+            (tr("ajuda_sync_lbl"), tr("ajuda_sync_val")),
+            (tr("ajuda_janela_lbl"), tr("ajuda_janela_val")),
+            (tr("ajuda_mip_lbl"), tr("ajuda_mip_val")),
+            (tr("ajuda_reslice_lbl"), tr("ajuda_reslice_val")),
+            (tr("ajuda_crosshair_lbl"), tr("ajuda_crosshair_val")),
+            (tr("ajuda_regua_lbl"), tr("ajuda_regua_val")),
+            (tr("ajuda_elipse_lbl"), tr("ajuda_elipse_val")),
+            (tr("ajuda_subtracao_rapida_lbl"), tr("ajuda_subtracao_rapida_val")),
+            (tr("ajuda_subtracao_lenta_lbl"), tr("ajuda_subtracao_lenta_val")),
+            (tr("ajuda_disseccao_cubo_lbl"), tr("ajuda_disseccao_cubo_val")),
+            (tr("ajuda_disseccao_bisturi_lbl"), tr("ajuda_disseccao_bisturi_val")),
+        ]
+        for titulo, _desc in topicos:
+            lista_topicos.addItem(titulo)
 
-    def mostrar_configuracao_navegacao(self) -> None:
-        from ui.navigation_settings_dialog import NavigationSettingsDialog
+        def _mostrar_topico(row: int) -> None:
+            if 0 <= row < len(topicos):
+                t_lbl, t_val = topicos[row]
+                visor_topico.setHtml(f"<h3 style='color:#00a8ff;'>{t_lbl}</h3><p style='line-height:1.55;'>{t_val}</p>")
 
-        dialog = NavigationSettingsDialog(self.store, parent=self)
-        dialog.exec()
+        lista_topicos.currentRowChanged.connect(_mostrar_topico)
+        lista_topicos.setCurrentRow(0)
+        lay_gu.addWidget(lista_topicos)
+        lay_gu.addWidget(visor_topico, 1)
+        tabs.addTab(tab_guia, tr("tab_guia_ferramentas"))
 
-    def mostrar_atalhos_clinicos(self) -> None:
-        from PyQt6.QtWidgets import QHBoxLayout, QPushButton
-        from ui.textos_e_estilos import QSS_DIALOGO_CLINICO
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle(tr("lbl_atalhos_titulo"))
-        dialog.resize(640, 500)
-        dialog.setStyleSheet(QSS_DIALOGO_CLINICO)
-
-        layout = QVBoxLayout(dialog)
-        label_texto = QLabel(tr("html_atalhos_clinicos"))
-        label_texto.setWordWrap(True)
-        label_texto.setTextFormat(Qt.TextFormat.RichText)
-        layout.addWidget(label_texto, 1)
+        if 0 <= aba_inicial < tabs.count():
+            tabs.setCurrentIndex(aba_inicial)
+        layout.addWidget(tabs, 1)
 
         rodape = QHBoxLayout()
         btn_mouse = QPushButton(tr("menu_config_mouse"), dialog)
@@ -250,9 +298,21 @@ class MainWindow(QMainWindow):
         layout.addLayout(rodape)
         dialog.exec()
 
+    def mostrar_dicas_navegacao(self) -> None:
+        self.mostrar_ajuda_unificada(aba_inicial=1)
+
+    def mostrar_configuracao_navegacao(self) -> None:
+        from ui.navigation_settings_dialog import NavigationSettingsDialog
+
+        dialog = NavigationSettingsDialog(self.store, parent=self)
+        dialog.exec()
+
+    def mostrar_atalhos_clinicos(self) -> None:
+        self.mostrar_ajuda_unificada(aba_inicial=0)
+
     def mostrar_diagnostico_hardware(self) -> None:
         from exibicao.hardware_profile import get_active_hardware_profile
-        from ui.textos_e_estilos import QSS_DIALOGO_CLINICO
+        from ui.textos_e_estilos import QSS_DIALOGO_CLINICO, aplicar_barra_titulo_escura_windows
 
         prof = get_active_hardware_profile()
         cache_stats = self.memory_cache.stats()
@@ -281,6 +341,7 @@ class MainWindow(QMainWindow):
         dialog.setWindowTitle(tr("lbl_diag_hw_titulo"))
         dialog.resize(580, 360)
         dialog.setStyleSheet(QSS_DIALOGO_CLINICO)
+        aplicar_barra_titulo_escura_windows(dialog)
         layout = QVBoxLayout(dialog)
         lbl = QLabel(html)
         lbl.setWordWrap(True)

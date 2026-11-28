@@ -199,6 +199,18 @@ class GerenciadorFerramentas:
             self.on_projecao_changed("Normal")
             self._status("Projeção restaurada para Normal.")
 
+    def _sincronizar_botoes_modo_esquerdo(self, modo_ativo: Optional[str]) -> None:
+        mapa = {
+            "W": getattr(self.main_window, "btn_modo_wl", None),
+            "Z": getattr(self.main_window, "btn_modo_zoom", None),
+            "P": getattr(self.main_window, "btn_modo_pan", None),
+        }
+        for chave, btn in mapa.items():
+            if btn is not None and hasattr(btn, "setChecked"):
+                btn.blockSignals(True)
+                btn.setChecked(modo_ativo == chave)
+                btn.blockSignals(False)
+
     def definir_modo_interacao_esquerdo(self, modo: str) -> None:
         """Atalhos `W` (Janelamento), `Z` (Zoom) e `P` (Pan) no botão esquerdo."""
         modo_norm = modo.upper()
@@ -206,6 +218,8 @@ class GerenciadorFerramentas:
             return
         self._desativar_outras_ferramentas(ignorar=None)
         self.main_window.modo_interacao_esquerdo = modo_norm
+        self.store.set_left_mouse_mode(modo_norm)
+        self._sincronizar_botoes_modo_esquerdo(modo_norm)
 
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None:
@@ -239,6 +253,16 @@ class GerenciadorFerramentas:
                     self.on_box_adjust_toggled(False)
                 elif nome == "action_bisturi_desenhar":
                     self.on_bisturi_toggled(False)
+        if ignorar is not None:
+            self._sincronizar_botoes_modo_esquerdo(None)
+
+    def _restaurar_destaque_modo_normal_se_sem_ferramenta(self) -> None:
+        for attr in ("btn_crosshair", "btn_regua", "btn_elipse", "btn_reslice", "action_caixa_recorte", "action_bisturi_desenhar"):
+            btn = getattr(self.main_window, attr, None)
+            if btn is not None and hasattr(btn, "isChecked") and btn.isChecked():
+                return
+        modo_esq = str(getattr(self.main_window, "modo_interacao_esquerdo", "W") or "W").upper()
+        self._sincronizar_botoes_modo_esquerdo(modo_esq)
 
     def abrir_disseccao_3d(self) -> None:
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
@@ -289,6 +313,10 @@ class GerenciadorFerramentas:
 
         if coord_nav is not None and hasattr(coord_nav, "limpar_bisturi_todas_telas"):
             coord_nav.limpar_bisturi_todas_telas(render=False)
+
+        self._restaurar_destaque_modo_normal_se_sem_ferramenta()
+        if hasattr(self.main_window, "btn_medir") and self.main_window.btn_medir is not None:
+            self.main_window.btn_medir.setChecked(False)
 
         if cancelou:
             self._renderizar_visoes_ativas(ignorar_3d=False)
@@ -358,9 +386,22 @@ class GerenciadorFerramentas:
             self._renderizar_visoes_ativas(ignorar_3d=True)
             self._status(f"Câmera do viewport {chave} resetada.")
 
+    def _sincronizar_btn_medir(self) -> None:
+        btn_medir = getattr(self.main_window, "btn_medir", None)
+        if btn_medir is None or not hasattr(btn_medir, "setChecked"):
+            return
+        regua = getattr(self.main_window, "btn_regua", None)
+        elipse = getattr(self.main_window, "btn_elipse", None)
+        ativo = bool((regua and regua.isChecked()) or (elipse and elipse.isChecked()))
+        btn_medir.blockSignals(True)
+        btn_medir.setChecked(ativo)
+        btn_medir.blockSignals(False)
+
     def on_crosshair_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas("btn_crosshair")
+        else:
+            self._restaurar_destaque_modo_normal_se_sem_ferramenta()
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None and hasattr(coord_nav, "operador_crosshair"):
             if hasattr(coord_nav.operador_crosshair, "ator"):
@@ -373,6 +414,9 @@ class GerenciadorFerramentas:
     def on_regua_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas("btn_regua")
+        else:
+            self._restaurar_destaque_modo_normal_se_sem_ferramenta()
+        self._sincronizar_btn_medir()
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None:
             for filtro in coord_nav.filtros_eventos.values():
@@ -382,6 +426,9 @@ class GerenciadorFerramentas:
     def on_elipse_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas("btn_elipse")
+        else:
+            self._restaurar_destaque_modo_normal_se_sem_ferramenta()
+        self._sincronizar_btn_medir()
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None:
             for filtro in coord_nav.filtros_eventos.values():
@@ -391,6 +438,8 @@ class GerenciadorFerramentas:
     def on_reslice_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas("btn_reslice")
+        else:
+            self._restaurar_destaque_modo_normal_se_sem_ferramenta()
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None:
             for filtro in coord_nav.filtros_eventos.values():

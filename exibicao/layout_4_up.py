@@ -10,7 +10,15 @@ import os
 from typing import Any, Dict, List, Optional
 
 from PyQt6.QtCore import QEvent, QObject, Qt
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollBar, QWidget
+from PyQt6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollBar,
+    QWidget,
+)
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleImage
 from vtkmodules.vtkRenderingCore import vtkRenderer
@@ -19,10 +27,28 @@ from core.vtk_bootstrap import bootstrap_vtk_factories
 from ui.study_browser import SERIES_MIME_TYPE
 from ui.textos_e_estilos import QSS_SCROLLBAR_VIEWPORT
 
+_QSS_VIEWPORT_MICRO_BTN = (
+    "QPushButton {"
+    "  background-color: rgba(18, 23, 32, 210);"
+    "  color: #cfd8e6;"
+    "  border: 1px solid #354155;"
+    "  border-radius: 4px;"
+    "  font-size: 12px;"
+    "  font-weight: 700;"
+    "  padding: 0px;"
+    "}"
+    "QPushButton:hover {"
+    "  background-color: #007acc;"
+    "  border-color: #24a0ed;"
+    "  color: #ffffff;"
+    "}"
+)
+
 
 class QuadranteVisualizador(QFrame):
     """
-    Encapsula um `QVTKRenderWindowInteractor`, scrollbar de fatia, badge do plano
+    Encapsula um `QVTKRenderWindowInteractor`, scrollbar de fatia, badge do plano,
+    micro-botões sutis no hover (`↺` Resetar Câmera e `⛶` Maximizar/Restaurar)
     e destaque visual de borda quando o viewport está ativo/focado.
     """
 
@@ -61,7 +87,7 @@ class QuadranteVisualizador(QFrame):
         style = vtkInteractorStyleImage()
         self.interactor.SetInteractorStyle(style)
 
-        # Badge compacto de plano (não colide com HUD inferior)
+        # Badge compacto de plano (QSS válido sem chaves duplicadas)
         self.label = QLabel(nome, self)
         bg_color = "rgba(24, 29, 38, 215)"
         text_color = "#e4e8ef"
@@ -78,9 +104,69 @@ class QuadranteVisualizador(QFrame):
         self.label.setStyleSheet(
             f"QLabel {{ color: {text_color}; background-color: {bg_color}; "
             "border: 1px solid #0b0d11; border-radius: 4px; padding: 2px 8px; "
-            "font-family: 'Segoe UI', Arial, sans-serif; font-weight: 700; font-size: 10px; }}"
+            "font-family: 'Segoe UI', Arial, sans-serif; font-weight: 700; font-size: 10px; }"
         )
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+        # Micro-botões sutis no hover (canto superior direito): Resetar Câmera (↺) e Maximizar/Restaurar (⛶)
+        self._hover_controls = QWidget(self)
+        self._hover_controls.setObjectName("viewport_hover_controls")
+        lay_hover = QHBoxLayout(self._hover_controls)
+        lay_hover.setContentsMargins(0, 0, 0, 0)
+        lay_hover.setSpacing(4)
+
+        self.btn_hover_reset = QPushButton("↺", self._hover_controls)
+        self.btn_hover_reset.setFixedSize(24, 24)
+        self.btn_hover_reset.setToolTip("Resetar Câmera (R)")
+        self.btn_hover_reset.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_hover_reset.setStyleSheet(_QSS_VIEWPORT_MICRO_BTN)
+        self.btn_hover_reset.clicked.connect(self._on_hover_reset_clicked)
+
+        self.btn_hover_max = QPushButton("⛶", self._hover_controls)
+        self.btn_hover_max.setFixedSize(24, 24)
+        self.btn_hover_max.setToolTip("Maximizar / Restaurar (Espaço)")
+        self.btn_hover_max.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_hover_max.setStyleSheet(_QSS_VIEWPORT_MICRO_BTN)
+        self.btn_hover_max.clicked.connect(self._on_hover_max_clicked)
+
+        lay_hover.addWidget(self.btn_hover_reset)
+        lay_hover.addWidget(self.btn_hover_max)
+        self._hover_controls.adjustSize()
+        self._hover_controls.hide()
+
+    def _posicionar_widgets_flutuantes(self) -> None:
+        self.label.adjustSize()
+        # Margem consistente acima das 2 linhas do HUD inferior-esquerdo em todos os viewports
+        self.label.move(12, max(8, self.height() - self.label.height() - 54))
+        self.label.raise_()
+
+        self._hover_controls.adjustSize()
+        sb_w = self.scrollbar.width() + 4 if not self.scrollbar.isHidden() else 4
+        x_hover = max(8, self.width() - self._hover_controls.width() - sb_w - 6)
+        self._hover_controls.move(x_hover, 8)
+        self._hover_controls.raise_()
+
+    def _on_hover_reset_clicked(self) -> None:
+        main_window: Any = self.window()
+        if hasattr(main_window, "gerenciador_layouts") and main_window.gerenciador_layouts:
+            main_window.gerenciador_layouts.definir_quadrante_ativo(self)
+        if hasattr(main_window, "gerenciador_ferramentas") and main_window.gerenciador_ferramentas:
+            main_window.gerenciador_ferramentas.resetar_camera_ativo(reset_geral=False)
+
+    def _on_hover_max_clicked(self) -> None:
+        pai: Any = self.parentWidget()
+        if pai is not None and hasattr(pai, "alternar_maximizacao"):
+            pai.alternar_maximizacao(self)
+
+    def enterEvent(self, event: Any) -> None:
+        super().enterEvent(event)
+        self._posicionar_widgets_flutuantes()
+        self._hover_controls.show()
+        self._hover_controls.raise_()
+
+    def leaveEvent(self, event: Any) -> None:
+        super().leaveEvent(event)
+        self._hover_controls.hide()
 
     def set_ativo(self, ativo: bool) -> None:
         self._ativo = bool(ativo)
@@ -157,9 +243,14 @@ class QuadranteVisualizador(QFrame):
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
-        self.label.adjustSize()
-        # Posiciona badge discretamente no topo-centro-esquerdo sem colidir com HUD superior/inferior
-        self.label.move(10, max(6, self.height() - self.label.height() - 56))
+        self._posicionar_widgets_flutuantes()
+        main_window: Any = self.window()
+        coord = getattr(main_window, "coordenador_navegacao", None)
+        nav2d = getattr(coord, "navegador_2d", None) if coord is not None else None
+        if nav2d is not None and hasattr(nav2d, "atualizar_largura_viewport"):
+            chave = self.nome if self.nome in nav2d.renderers_2d else self.nome.capitalize()
+            if chave in nav2d.renderers_2d:
+                nav2d.atualizar_largura_viewport(chave, self.interactor.width())
 
     def _on_scrollbar_changed(self, value: int) -> None:
         if self.scrollbar.signalsBlocked():

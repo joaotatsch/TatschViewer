@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -29,10 +30,78 @@ from PyQt6.QtWidgets import (
 )
 
 from core.task_runner import TaskContext, TaskRunner
+from ui.textos_e_estilos import QSS_SCROLLBAR_VIEWPORT
 
 logger = logging.getLogger(__name__)
 
 SERIES_MIME_TYPE: str = "application/x-tatschviewer-series"
+
+
+def _numero_serie_sort_key(serie: Dict[str, Any]) -> Tuple[int, int, str]:
+    raw = str(serie.get("Number", "") or "").strip()
+    try:
+        return (0, int(raw), str(serie.get("Description", "") or ""))
+    except ValueError:
+        return (1, 0, str(serie.get("Description", "") or ""))
+
+
+def _agrupar_series_por_estudo(series: List[Dict[str, Any]]) -> List[Tuple[str, str, List[Dict[str, Any]]]]:
+    """
+    Agrupa séries por estudo de forma determinística e sem duplicação de cabeçalhos:
+    - Normaliza `StudyInstanceUID` (strip).
+    - Se houver exatamente 1 `StudyInstanceUID` não-vazio no exame, séries sem UID são
+      anexadas ao mesmo estudo (evitando dividir séries acima e abaixo de `"Estudo DICOM"`).
+    - Caso múltiplas séries não possuam UID, agrupa pelo diretório comum em vez de subpastas.
+    - Seleciona a melhor `StudyDescription` e `StudyDate` não-vazias dentro de cada estudo.
+    """
+    uids_validos = {
+        str(s.get("StudyInstanceUID") or "").strip()
+        for s in series
+        if str(s.get("StudyInstanceUID") or "").strip()
+    }
+    uid_unico = next(iter(uids_validos)) if len(uids_validos) == 1 else ""
+
+    dirs_sem_uid = [
+        str(s.get("Directory") or "").strip()
+        for s in series
+        if not str(s.get("StudyInstanceUID") or "").strip() and str(s.get("Directory") or "").strip()
+    ]
+    raiz_comum = "Estudo"
+    if dirs_sem_uid:
+        try:
+            raiz_comum = os.path.commonpath(dirs_sem_uid)
+        except ValueError:
+            raiz_comum = dirs_sem_uid[0]
+
+    grupos: Dict[str, List[Dict[str, Any]]] = {}
+    ordem_chaves: List[str] = []
+    for s in series:
+        uid = str(s.get("StudyInstanceUID") or "").strip()
+        if not uid:
+            uid = uid_unico if uid_unico else f"__dir__:{raiz_comum}"
+        if uid not in grupos:
+            grupos[uid] = []
+            ordem_chaves.append(uid)
+        grupos[uid].append(s)
+
+    resultado: List[Tuple[str, str, List[Dict[str, Any]]]] = []
+    for chave in ordem_chaves:
+        itens = sorted(grupos[chave], key=_numero_serie_sort_key)
+        study_desc = next(
+            (str(x.get("StudyDescription") or "").strip() for x in itens if str(x.get("StudyDescription") or "").strip()),
+            "Estudo DICOM",
+        )
+        study_date = next(
+            (str(x.get("StudyDate") or "").strip() for x in itens if str(x.get("StudyDate") or "").strip()),
+            "",
+        )
+        if len(study_date) == 8 and study_date.isdigit():
+            study_date_fmt = f"{study_date[6:8]}/{study_date[4:6]}/{study_date[0:4]}"
+        else:
+            study_date_fmt = study_date
+        study_label = f"📁 {study_desc}" + (f" ({study_date_fmt})" if study_date_fmt else "")
+        resultado.append((chave, study_label, itens))
+    return resultado
 
 
 def gerar_thumbnail_bytes_dicom(caminho_arquivo: str, size: int = 64) -> Optional[Tuple[bytes, int, int]]:
@@ -100,7 +169,7 @@ def gerar_thumbnail_bytes_sitk(sitk_image: Any, size: int = 64) -> Optional[Tupl
 
 
 class SeriesCardWidget(QWidget):
-    """Card visual de série no Study Browser (thumbnail 64x64 + badge + descrição + meta)."""
+    """Card compacto de série no Study Browser (thumbnail 52x52 com badge sobreposta + descrição + meta)."""
 
     def __init__(
         self,
@@ -114,44 +183,44 @@ class SeriesCardWidget(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(6, 5, 6, 5)
+        lay.setContentsMargins(6, 4, 6, 4)
         lay.setSpacing(8)
 
-        self.lbl_thumb = QLabel(self)
-        self.lbl_thumb.setFixedSize(56, 56)
+        # Container da thumbnail com a badge CT/MR/[SUB] sobreposta no canto superior esquerdo
+        self._thumb_box = QWidget(self)
+        self._thumb_box.setFixedSize(52, 52)
+
+        self.lbl_thumb = QLabel(self._thumb_box)
+        self.lbl_thumb.setGeometry(0, 0, 52, 52)
         self.lbl_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_thumb.setStyleSheet(
             "background-color:#0b0d11; border:1px solid #2b3342; border-radius:4px; color:#5a6578; font-size:10px;"
         )
         self.lbl_thumb.setText(modalidade or "DCM")
-        lay.addWidget(self.lbl_thumb)
 
-        col_info = QVBoxLayout()
-        col_info.setContentsMargins(0, 0, 0, 0)
-        col_info.setSpacing(3)
-
-        top_row = QHBoxLayout()
-        top_row.setContentsMargins(0, 0, 0, 0)
-        top_row.setSpacing(5)
-
-        badge_text = "[SUB]" if virtual else (modalidade or "DCM")
+        badge_text = "SUB" if virtual else (modalidade or "DCM")
         if virtual:
-            badge_bg = "#c0392b"
+            badge_bg = "rgba(192, 57, 43, 230)"
         elif modalidade == "MR":
-            badge_bg = "#7d3c98"
+            badge_bg = "rgba(125, 60, 152, 230)"
         elif modalidade == "CT":
-            badge_bg = "#007acc"
+            badge_bg = "rgba(0, 122, 204, 230)"
         else:
-            badge_bg = "#3d4656"
+            badge_bg = "rgba(61, 70, 86, 230)"
 
-        self.lbl_badge = QLabel(badge_text, self)
+        self.lbl_badge = QLabel(badge_text, self._thumb_box)
         self.lbl_badge.setStyleSheet(
             f"background-color:{badge_bg}; color:#ffffff; border-radius:3px; "
-            "padding:1px 5px; font-size:10px; font-weight:700;"
+            "padding:0px 4px; font-size:9px; font-weight:700;"
         )
-        top_row.addWidget(self.lbl_badge)
-        top_row.addStretch(1)
-        col_info.addLayout(top_row)
+        self.lbl_badge.adjustSize()
+        self.lbl_badge.move(2, 2)
+        self.lbl_badge.raise_()
+        lay.addWidget(self._thumb_box)
+
+        col_info = QVBoxLayout()
+        col_info.setContentsMargins(0, 1, 0, 1)
+        col_info.setSpacing(2)
 
         self.lbl_desc = QLabel(descricao, self)
         self.lbl_desc.setWordWrap(True)
@@ -165,18 +234,20 @@ class SeriesCardWidget(QWidget):
         self.lbl_meta = QLabel(meta_txt, self)
         self.lbl_meta.setStyleSheet("color:#8b95a7; font-size:10px;")
         col_info.addWidget(self.lbl_meta)
+        col_info.addStretch(1)
 
         lay.addLayout(col_info, stretch=1)
 
     def set_thumbnail_data(self, raw_bytes: bytes, w: int, h: int) -> None:
         qimg = QImage(raw_bytes, w, h, w, QImage.Format.Format_Grayscale8).copy()
         pix = QPixmap.fromImage(qimg).scaled(
-            54,
-            54,
+            50,
+            50,
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
         self.lbl_thumb.setPixmap(pix)
+        self.lbl_badge.raise_()
 
 
 class SeriesBrowserItemAdapter:
@@ -196,7 +267,7 @@ class SeriesBrowserItemAdapter:
 class StudyBrowserWidget(QTreeWidget):
     """
     Painel lateral clínico (Study Browser) agrupado por Estudo, com thumbnails
-    assíncronas e Drag & Drop via `QMimeData` com `series_key` explícito.
+    assíncronas, scrollbar escura e Drag & Drop via `QMimeData` com `series_key` explícito.
     """
 
     itemDoubleClicked = pyqtSignal(object)  # emite SeriesBrowserItemAdapter
@@ -210,6 +281,8 @@ class StudyBrowserWidget(QTreeWidget):
         self.setDragEnabled(True)
         self.setDefaultDropAction(Qt.DropAction.CopyAction)
         self.setUniformRowHeights(False)
+        self.verticalScrollBar().setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
+        self.horizontalScrollBar().setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
 
         self._study_nodes: Dict[str, QTreeWidgetItem] = {}
         self._series_items: List[QTreeWidgetItem] = []
@@ -250,64 +323,58 @@ class StudyBrowserWidget(QTreeWidget):
 
     def popular_series(self, series: List[Dict[str, Any]]) -> None:
         self.clear()
-        for s in series:
-            s_id = str(s["SeriesID"])
-            files = list(s.get("Files", []))
-            num_frames = int(s.get("NumFrames") or len(files))
-            desc_serie = str(s.get("Description", "Desconhecida"))
-            num_serie = str(s.get("Number", "N/A"))
-            modality = str(s.get("Modality", "") or "")
-            thick = str(s.get("SliceThickness", "") or "")
-            study_uid = str(s.get("StudyInstanceUID", "") or s.get("Directory", "Estudo"))
-            study_desc = str(s.get("StudyDescription", "") or "Estudo DICOM")
-            study_date = str(s.get("StudyDate", "") or "")
-            if len(study_date) == 8 and study_date.isdigit():
-                study_date_fmt = f"{study_date[6:8]}/{study_date[4:6]}/{study_date[0:4]}"
-            else:
-                study_date_fmt = study_date
-            study_label = f"📁 {study_desc}" + (f" ({study_date_fmt})" if study_date_fmt else "")
+        grupos = _agrupar_series_por_estudo(series)
+        for study_key, study_label, itens_estudo in grupos:
+            study_node = self._obter_ou_criar_no_estudo(study_key, study_label)
+            for s in itens_estudo:
+                s_id = str(s["SeriesID"])
+                files = list(s.get("Files", []))
+                num_frames = int(s.get("NumFrames") or len(files))
+                desc_serie = str(s.get("Description", "Desconhecida"))
+                num_serie = str(s.get("Number", "N/A"))
+                modality = str(s.get("Modality", "") or "")
+                thick = str(s.get("SliceThickness", "") or "")
 
-            study_node = self._obter_ou_criar_no_estudo(study_uid, study_label)
-            child = QTreeWidgetItem(study_node)
-            child.setSizeHint(0, QSize(210, 72))
+                child = QTreeWidgetItem(study_node)
+                child.setSizeHint(0, QSize(210, 62))
 
-            payload: Dict[str, Any] = {
-                "id": s_id,
-                "series_key": s_id,
-                "dir": s.get("Directory", ""),
-                "files": files,
-                "slice_index": s.get("SliceIndex"),
-                "modality": modality,
-                "description": desc_serie,
-                "slice_thickness": thick,
-                "num_frames": num_frames,
-            }
-            child.setData(0, Qt.ItemDataRole.UserRole, payload)
-            child.setToolTip(
-                0,
-                f"Série {num_serie}: {desc_serie}\nModalidade: {modality or 'N/A'}\n"
-                f"Imagens: {num_frames}\nEspessura: {thick or 'N/A'} mm\nID: {s_id}",
-            )
+                payload: Dict[str, Any] = {
+                    "id": s_id,
+                    "series_key": s_id,
+                    "dir": s.get("Directory", ""),
+                    "files": files,
+                    "slice_index": s.get("SliceIndex"),
+                    "modality": modality,
+                    "description": desc_serie,
+                    "slice_thickness": thick,
+                    "num_frames": num_frames,
+                }
+                child.setData(0, Qt.ItemDataRole.UserRole, payload)
+                child.setToolTip(
+                    0,
+                    f"Série {num_serie}: {desc_serie}\nModalidade: {modality or 'N/A'}\n"
+                    f"Imagens: {num_frames}\nEspessura: {thick or 'N/A'} mm\nID: {s_id}",
+                )
 
-            card = SeriesCardWidget(
-                descricao=f"#{num_serie} {desc_serie}",
-                modalidade=modality,
-                num_fatias=num_frames,
-                espessura_mm=thick,
-                virtual=False,
-                parent=self,
-            )
-            self.setItemWidget(child, 0, card)
+                card = SeriesCardWidget(
+                    descricao=f"#{num_serie} {desc_serie}",
+                    modalidade=modality,
+                    num_fatias=num_frames,
+                    espessura_mm=thick,
+                    virtual=False,
+                    parent=self,
+                )
+                self.setItemWidget(child, 0, card)
 
-            adapter = SeriesBrowserItemAdapter(child, f"Série {num_serie}: {desc_serie} ({num_frames} fatias)")
-            self._series_items.append(child)
-            self._adapters[id(child)] = adapter
-            self._series_by_key[s_id] = payload
-            self._cards_by_key[s_id] = card
+                adapter = SeriesBrowserItemAdapter(child, f"Série {num_serie}: {desc_serie} ({num_frames} fatias)")
+                self._series_items.append(child)
+                self._adapters[id(child)] = adapter
+                self._series_by_key[s_id] = payload
+                self._cards_by_key[s_id] = card
 
-            if files:
-                mid_file = files[len(files) // 2]
-                self._agendar_thumbnail_arquivo(s_id, mid_file)
+                if files:
+                    mid_file = files[len(files) // 2]
+                    self._agendar_thumbnail_arquivo(s_id, mid_file)
 
         if self._series_items:
             self.setCurrentRow(0)
@@ -348,7 +415,7 @@ class StudyBrowserWidget(QTreeWidget):
 
         study_node = self._obter_ou_criar_no_estudo("__virtual__", "⚡ Séries Virtuais (RAM)")
         child = QTreeWidgetItem(study_node)
-        child.setSizeHint(0, QSize(210, 72))
+        child.setSizeHint(0, QSize(210, 62))
 
         s_key = f"virtual_{len(self._series_items)}"
         if isinstance(dados, dict):

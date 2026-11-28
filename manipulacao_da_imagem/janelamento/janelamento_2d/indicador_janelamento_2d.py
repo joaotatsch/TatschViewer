@@ -24,7 +24,7 @@ class IndicadorJanelamento2D:
         self.text_actor.GetPositionCoordinate().SetValue(0.02, 0.02)
         
         # Adiciona o ator de texto à visualização 2D
-        self.renderer.AddActor2D(self.text_actor)
+        self.renderer.AddViewProp(self.text_actor)
         self.atualizar_valores(2000, 400)  # Valores iniciais padrão
 
     def atualizar_valores(self, largura: float, nivel: float):

@@ -668,6 +668,68 @@ class Tradutor:
             "nav_msg_aplicado": {
                 "pt": "Configuração de mouse aplicada ({perfil}).",
                 "en": "Mouse navigation settings applied ({perfil})."
+            },
+
+            # --- Polimento UX/UI: Status bar de navegação, modos da toolbar e ajuda unificada ---
+            "status_perfil_lbl": {
+                "pt": "Perfil",
+                "en": "Profile"
+            },
+            "menu_ajuda_unificada": {
+                "pt": "❓ Ajuda e Atalhos (?)",
+                "en": "❓ Help & Shortcuts (?)"
+            },
+            "tab_atalhos": {
+                "pt": "Atalhos Clínicos (?)",
+                "en": "Clinical Shortcuts (?)"
+            },
+            "tab_dicas": {
+                "pt": "Dicas de Navegação",
+                "en": "Navigation Tips"
+            },
+            "tab_guia_ferramentas": {
+                "pt": "Guia das Ferramentas",
+                "en": "Tools Guide"
+            },
+            "btn_modo_wl": {
+                "pt": "W/L",
+                "en": "W/L"
+            },
+            "tip_modo_wl": {
+                "pt": "Janelamento / Contraste (W)",
+                "en": "Window / Level (W)"
+            },
+            "btn_modo_zoom": {
+                "pt": "Zoom",
+                "en": "Zoom"
+            },
+            "tip_modo_zoom": {
+                "pt": "Zoom Contínuo (Z)",
+                "en": "Continuous Zoom (Z)"
+            },
+            "btn_modo_pan": {
+                "pt": "Pan",
+                "en": "Pan"
+            },
+            "tip_modo_pan": {
+                "pt": "Mover Imagem / Pan (P)",
+                "en": "Pan Viewport (P)"
+            },
+            "btn_reset_vista": {
+                "pt": "Reset",
+                "en": "Reset"
+            },
+            "tip_reset_vista": {
+                "pt": "Resetar Vista Ativa (R) · Shift+R: Reset Geral",
+                "en": "Reset Active View (R) · Shift+R: Full Reset"
+            },
+            "tip_recolher_painel": {
+                "pt": "Recolher Painel de Séries (Tab)",
+                "en": "Collapse Series Panel (Tab)"
+            },
+            "tip_expandir_painel": {
+                "pt": "Expandir Painel de Séries (Tab)",
+                "en": "Expand Series Panel (Tab)"
             }
         }
 

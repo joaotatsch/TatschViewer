@@ -37,7 +37,7 @@ from core.navigation_bindings import (
 )
 from core.viewer_store import ViewerStore
 from traducoes import tr
-from ui.textos_e_estilos import QSS_DIALOGO_CLINICO
+from ui.textos_e_estilos import QSS_DIALOGO_CLINICO, aplicar_barra_titulo_escura_windows
 
 _DRAG_TRIGGER_KEYS = (
     ("left_drag", "nav_trig_left_drag"),
@@ -74,6 +74,7 @@ class NavigationSettingsDialog(QDialog):
         self.setWindowTitle(tr("nav_dlg_titulo"))
         self.setMinimumWidth(580)
         self.setStyleSheet(QSS_DIALOGO_CLINICO)
+        aplicar_barra_titulo_escura_windows(self)
 
         raiz = QVBoxLayout(self)
         raiz.setSpacing(10)

@@ -1,0 +1,255 @@
+# -*- coding: utf-8 -*-
+"""
+Ícones vetoriais monocromáticos/tintados nítidos para a toolbar clínica (HiDPI 2x).
+
+Garante contraste uniforme sobre o fundo escuro `#14181f` e escala idêntica (20×20)
+em todos os botões, eliminando ícones PNG de baixo contraste (como o antigo `Layout`).
+"""
+from __future__ import annotations
+
+from typing import Callable, Dict
+
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+_ICON_CACHE: Dict[str, QIcon] = {}
+
+
+def _render_icon(draw_fn: Callable[[QPainter, QColor, QColor], None], size: int = 40) -> QIcon:
+    pix = QPixmap(size, size)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.scale(size / 24.0, size / 24.0)
+    fg = QColor("#dbe4f0")
+    accent = QColor("#00a8ff")
+    draw_fn(p, fg, accent)
+    p.end()
+    return QIcon(pix)
+
+
+def _pen(color: QColor, width: float = 1.9) -> QPen:
+    pen = QPen(color, width)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    return pen
+
+
+def _draw_open(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.8))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    path = QPainterPath()
+    path.moveTo(3, 7)
+    path.lineTo(3, 18.5)
+    path.quadTo(3, 20, 4.5, 20)
+    path.lineTo(19.5, 20)
+    path.quadTo(21, 20, 21, 18.5)
+    path.lineTo(21, 9)
+    path.quadTo(21, 7.5, 19.5, 7.5)
+    path.lineTo(11.5, 7.5)
+    path.lineTo(9.5, 5.2)
+    path.lineTo(4.5, 5.2)
+    path.quadTo(3, 5.2, 3, 7)
+    p.drawPath(path)
+    p.setPen(_pen(accent, 1.7))
+    p.drawLine(QPointF(7.5, 13.5), QPointF(16.5, 13.5))
+
+
+def _draw_layout(p: QPainter, fg: QColor, accent: QColor) -> None:
+    # Grade 1+2 assimétrica de alto contraste (representa visualmente o layout clínico)
+    p.setPen(_pen(fg, 1.8))
+    p.setBrush(QBrush(QColor(0, 168, 255, 55)))
+    p.drawRoundedRect(QRectF(3.2, 3.5, 8.2, 17.0), 1.8, 1.8)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(QRectF(13.2, 3.5, 7.6, 7.6), 1.8, 1.8)
+    p.setPen(_pen(accent, 1.8))
+    p.drawRoundedRect(QRectF(13.2, 12.9, 7.6, 7.6), 1.8, 1.8)
+
+
+def _draw_sync(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.9))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(QRectF(3.0, 9.0, 9.0, 6.0), 3.0, 3.0)
+    p.setPen(_pen(accent, 1.9))
+    p.drawRoundedRect(QRectF(12.0, 9.0, 9.0, 6.0), 3.0, 3.0)
+    p.setPen(_pen(fg, 1.8))
+    p.drawLine(QPointF(9.0, 12.0), QPointF(15.0, 12.0))
+
+
+def _draw_wl(p: QPainter, fg: QColor, accent: QColor) -> None:
+    # Círculo clássico metade preenchido (Contraste / Window-Level)
+    p.setPen(_pen(fg, 1.9))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(QRectF(4.0, 4.0, 16.0, 16.0))
+    path = QPainterPath()
+    path.moveTo(12.0, 4.0)
+    path.arcTo(QRectF(4.0, 4.0, 16.0, 16.0), 90, 180)
+    path.closeSubpath()
+    p.setBrush(QBrush(accent))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawPath(path)
+
+
+def _draw_zoom(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.9))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(QRectF(4.2, 4.2, 11.6, 11.6))
+    p.drawLine(QPointF(14.3, 14.3), QPointF(19.8, 19.8))
+    p.setPen(_pen(accent, 1.7))
+    p.drawLine(QPointF(7.4, 10.0), QPointF(12.6, 10.0))
+    p.drawLine(QPointF(10.0, 7.4), QPointF(10.0, 12.6))
+
+
+def _draw_pan(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.8))
+    p.drawLine(QPointF(12.0, 3.8), QPointF(12.0, 20.2))
+    p.drawLine(QPointF(3.8, 12.0), QPointF(20.2, 12.0))
+    p.setPen(_pen(accent, 1.8))
+    # Pontas de seta nas 4 direções
+    for pts in (
+        [(9.5, 6.3), (12.0, 3.8), (14.5, 6.3)],
+        [(9.5, 17.7), (12.0, 20.2), (14.5, 17.7)],
+        [(6.3, 9.5), (3.8, 12.0), (6.3, 14.5)],
+        [(17.7, 9.5), (20.2, 12.0), (17.7, 14.5)],
+    ):
+        p.drawLine(QPointF(*pts[0]), QPointF(*pts[1]))
+        p.drawLine(QPointF(*pts[1]), QPointF(*pts[2]))
+
+
+def _draw_reset(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.9))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawArc(QRectF(4.5, 4.5, 15.0, 15.0), 40 * 16, 285 * 16)
+    p.setPen(_pen(accent, 2.0))
+    p.drawLine(QPointF(4.6, 5.2), QPointF(4.6, 9.8))
+    p.drawLine(QPointF(4.6, 9.8), QPointF(9.2, 9.8))
+
+
+def _draw_presets(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.8))
+    for y in (6.5, 12.0, 17.5):
+        p.drawLine(QPointF(4.0, y), QPointF(20.0, y))
+    p.setPen(_pen(accent, 1.8))
+    p.setBrush(QBrush(QColor("#14181f")))
+    p.drawEllipse(QPointF(8.5, 6.5), 2.1, 2.1)
+    p.drawEllipse(QPointF(15.5, 12.0), 2.1, 2.1)
+    p.drawEllipse(QPointF(10.5, 17.5), 2.1, 2.1)
+
+
+def _draw_mip(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.7))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for dy, col in ((0.0, accent), (4.5, fg), (9.0, fg)):
+        p.setPen(_pen(col, 1.7))
+        path = QPainterPath()
+        path.moveTo(12.0, 4.0 + dy)
+        path.lineTo(20.0, 7.6 + dy)
+        path.lineTo(12.0, 11.2 + dy)
+        path.lineTo(4.0, 7.6 + dy)
+        path.closeSubpath()
+        p.drawPath(path)
+
+
+def _draw_crosshair(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.8))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(QRectF(5.5, 5.5, 13.0, 13.0))
+    p.setPen(_pen(accent, 1.8))
+    p.drawLine(QPointF(12.0, 2.8), QPointF(12.0, 8.2))
+    p.drawLine(QPointF(12.0, 15.8), QPointF(12.0, 21.2))
+    p.drawLine(QPointF(2.8, 12.0), QPointF(8.2, 12.0))
+    p.drawLine(QPointF(15.8, 12.0), QPointF(21.2, 12.0))
+
+
+def _draw_reslice(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.8))
+    p.drawLine(QPointF(4.0, 18.0), QPointF(20.0, 6.0))
+    p.setPen(_pen(accent, 1.8))
+    p.drawLine(QPointF(6.0, 4.0), QPointF(18.0, 20.0))
+    p.setBrush(QBrush(accent))
+    p.drawEllipse(QPointF(12.0, 12.0), 2.0, 2.0)
+
+
+def _draw_ruler(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.8))
+    p.drawLine(QPointF(4.5, 19.5), QPointF(19.5, 4.5))
+    p.setPen(_pen(accent, 1.8))
+    p.drawLine(QPointF(3.5, 16.5), QPointF(7.5, 20.5))
+    p.drawLine(QPointF(16.5, 3.5), QPointF(20.5, 7.5))
+    p.setPen(_pen(fg, 1.5))
+    p.drawLine(QPointF(9.0, 12.0), QPointF(11.0, 14.0))
+    p.drawLine(QPointF(12.0, 9.0), QPointF(14.0, 11.0))
+
+
+def _draw_ellipse(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.8))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(QRectF(4.0, 6.0, 16.0, 12.0))
+    p.setPen(_pen(accent, 1.6))
+    p.drawPoint(QPointF(12.0, 12.0))
+    p.drawEllipse(QPointF(12.0, 12.0), 1.5, 1.5)
+
+
+def _draw_vascular(p: QPainter, fg: QColor, accent: QColor) -> None:
+    # Cubo 3D estilizado
+    p.setPen(_pen(fg, 1.7))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    top = QPainterPath()
+    top.moveTo(12, 3.5)
+    top.lineTo(19.5, 7.5)
+    top.lineTo(12, 11.5)
+    top.lineTo(4.5, 7.5)
+    top.closeSubpath()
+    p.drawPath(top)
+    p.drawLine(QPointF(4.5, 7.5), QPointF(4.5, 16.5))
+    p.drawLine(QPointF(4.5, 16.5), QPointF(12, 20.5))
+    p.drawLine(QPointF(12, 20.5), QPointF(19.5, 16.5))
+    p.drawLine(QPointF(19.5, 16.5), QPointF(19.5, 7.5))
+    p.setPen(_pen(accent, 1.8))
+    p.drawLine(QPointF(12, 11.5), QPointF(12, 20.5))
+
+
+def _draw_anonymize(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.8))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    shield = QPainterPath()
+    shield.moveTo(12.0, 3.5)
+    shield.lineTo(19.0, 6.2)
+    shield.lineTo(19.0, 12.2)
+    shield.quadTo(19.0, 17.8, 12.0, 20.5)
+    shield.quadTo(5.0, 17.8, 5.0, 12.2)
+    shield.lineTo(5.0, 6.2)
+    shield.closeSubpath()
+    p.drawPath(shield)
+    p.setPen(_pen(accent, 2.0))
+    p.drawLine(QPointF(8.6, 12.2), QPointF(11.0, 14.6))
+    p.drawLine(QPointF(11.0, 14.6), QPointF(15.6, 9.6))
+
+
+_DRAWERS: Dict[str, Callable[[QPainter, QColor, QColor], None]] = {
+    "open": _draw_open,
+    "layout": _draw_layout,
+    "sync": _draw_sync,
+    "wl": _draw_wl,
+    "zoom": _draw_zoom,
+    "pan": _draw_pan,
+    "reset": _draw_reset,
+    "presets": _draw_presets,
+    "mip": _draw_mip,
+    "crosshair": _draw_crosshair,
+    "reslice": _draw_reslice,
+    "ruler": _draw_ruler,
+    "ellipse": _draw_ellipse,
+    "vascular": _draw_vascular,
+    "anonymize": _draw_anonymize,
+}
+
+
+def obter_icone_toolbar(nome: str) -> QIcon:
+    """Retorna um `QIcon` vetorial nítido e cacheado para o identificador fornecido."""
+    if nome not in _ICON_CACHE:
+        drawer = _DRAWERS.get(nome)
+        if drawer is None:
+            return QIcon()
+        _ICON_CACHE[nome] = _render_icon(drawer)
+    return _ICON_CACHE[nome]

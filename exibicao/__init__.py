@@ -40,6 +40,13 @@ class CoordenadorExibicao(QWidget):
 
     def definir_layout(self, tipo_layout: str) -> None:
         if hasattr(self, "widget_layout_ativo") and self.widget_layout_ativo is not None:
+            for q in getattr(self.widget_layout_ativo, "visoes", {}).values():
+                inter = getattr(q, "interactor", None)
+                if inter is not None:
+                    try:
+                        inter.Finalize()
+                    except Exception:
+                        pass
             self.layout_principal.removeWidget(self.widget_layout_ativo)
             self.widget_layout_ativo.deleteLater()
             self.widget_layout_ativo = None

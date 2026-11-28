@@ -123,7 +123,7 @@ class Navegador3D(QObject):
         prop_txt.SetColor(0.7, 0.7, 0.7)
         self.meta_actor.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
         self.meta_actor.GetPositionCoordinate().SetValue(0.02, 0.85)
-        renderer_3d.AddActor2D(self.meta_actor)
+        renderer_3d.AddViewProp(self.meta_actor)
 
         # Cubo de orientação anatômico 3D
         cubo = vtkAnnotatedCubeActor()

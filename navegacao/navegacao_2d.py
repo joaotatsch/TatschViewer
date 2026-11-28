@@ -11,14 +11,16 @@ from typing import Any, Dict, List, Optional, Tuple
 from PyQt6.QtCore import QObject
 from vtkmodules.vtkCommonDataModel import vtkImageData, vtkPlane
 from vtkmodules.vtkCommonTransforms import vtkTransform
-from vtkmodules.vtkRenderingCore import vtkImageSlice, vtkTextActor
+from vtkmodules.vtkRenderingCore import vtkCoordinate, vtkImageSlice, vtkTextActor
 from vtkmodules.vtkRenderingImage import vtkImageResliceMapper
 
 from exibicao.formatador_hud import (
+    calcular_max_chars_hud,
     formatar_hud_inferior_direito,
     formatar_hud_inferior_esquerdo,
     formatar_hud_topo_direito,
     formatar_texto_hud,
+    formatar_texto_hud_secundario,
 )
 
 # Mapa de eixo dominante para letra anatômica RAS
@@ -51,13 +53,19 @@ def _letra_anatomica(vetor: Tuple[float, float, float]) -> str:
 
 def _criar_ator_hud_canto(
     renderer: Any,
-    pos_x: float,
-    pos_y: float,
+    anchor_x: float,
+    anchor_y: float,
+    offset_x: int,
+    offset_y: int,
     align_right: bool = False,
     align_top: bool = False,
     cor: Tuple[float, float, float] = (0.82, 0.86, 0.92),
     font_size: int = 11,
 ) -> Any:
+    """
+    Cria um `vtkTextActor` com margem exata em pixels ancorada ao canto normalizado
+    (garantindo posicionamento idêntico em Axial, Coronal, Sagital e qualquer altura/DPI).
+    """
     act = vtkTextActor()
     tp = act.GetTextProperty()
     tp.SetFontFamilyToArial()
@@ -73,9 +81,60 @@ def _criar_ator_hud_canto(
         tp.SetVerticalJustificationToTop()
     else:
         tp.SetVerticalJustificationToBottom()
-    act.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
-    act.GetPositionCoordinate().SetValue(pos_x, pos_y)
-    renderer.AddActor2D(act)
+
+    ref = vtkCoordinate()
+    ref.SetCoordinateSystemToNormalizedViewport()
+    ref.SetValue(anchor_x, anchor_y)
+    pos = act.GetPositionCoordinate()
+    pos.SetCoordinateSystemToDisplay()
+    pos.SetReferenceCoordinate(ref)
+    pos.SetValue(float(offset_x), float(offset_y))
+    setattr(act, "_ref_coord", ref)
+
+    renderer.AddViewProp(act)
+    return act
+
+
+def _criar_ator_bussola(
+    renderer: Any,
+    anchor_x: float,
+    anchor_y: float,
+    offset_x: int,
+    offset_y: int,
+    h_align: str,
+    v_align: str,
+) -> Any:
+    act = vtkTextActor()
+    act.SetInput("?")
+    tp = act.GetTextProperty()
+    tp.SetFontFamilyToArial()
+    tp.SetFontSize(13)
+    tp.BoldOn()
+    tp.SetColor(1.0, 0.85, 0.25)
+    tp.SetShadow(True)
+    if h_align == "left":
+        tp.SetJustificationToLeft()
+    elif h_align == "right":
+        tp.SetJustificationToRight()
+    else:
+        tp.SetJustificationToCentered()
+    if v_align == "top":
+        tp.SetVerticalJustificationToTop()
+    elif v_align == "bottom":
+        tp.SetVerticalJustificationToBottom()
+    else:
+        tp.SetVerticalJustificationToCentered()
+
+    ref = vtkCoordinate()
+    ref.SetCoordinateSystemToNormalizedViewport()
+    ref.SetValue(anchor_x, anchor_y)
+    pos = act.GetPositionCoordinate()
+    pos.SetCoordinateSystemToDisplay()
+    pos.SetReferenceCoordinate(ref)
+    pos.SetValue(float(offset_x), float(offset_y))
+    setattr(act, "_ref_coord", ref)
+
+    renderer.AddViewProp(act)
     return act
 
 
@@ -114,6 +173,7 @@ class Navegador2D(QObject):
 
         # Estado clínico para HUD dos 4 cantos
         self._escala_inicial_por_visao: Dict[str, float] = {}
+        self._largura_px_por_visao: Dict[str, int] = {}
         self._contexto_serie: Dict[str, Any] = {}
         self._contexto_por_visao: Dict[str, Dict[str, Any]] = {}
         self._cursor_val_por_visao: Dict[str, Optional[float]] = {}
@@ -127,45 +187,30 @@ class Navegador2D(QObject):
         return self._volumes_por_visao.get(visao, self.volume_ativo)
 
     def _instalar_hud_4_cantos(self, nome_plano: str, renderer: Any) -> None:
-        # Canto Superior-Esquerdo (Metadados do paciente)
+        # Canto Superior-Esquerdo (Metadados do paciente no principal / série enxuta nos secundários)
         self.meta_actors[nome_plano] = _criar_ator_hud_canto(
-            renderer, 0.015, 0.985, align_right=False, align_top=True, cor=(0.76, 0.80, 0.86), font_size=11
+            renderer, 0.0, 1.0, +12, -10, align_right=False, align_top=True, cor=(0.76, 0.80, 0.86), font_size=11
         )
-        # Canto Superior-Direito (Modalidade, Série, Espessura / Slab MIP)
+        # Canto Superior-Direito (Modalidade, Série, Espessura / Slab — abaixo dos micro-botões de hover)
         self.top_right_actors[nome_plano] = _criar_ator_hud_canto(
-            renderer, 0.985, 0.985, align_right=True, align_top=True, cor=(0.68, 0.85, 0.98), font_size=11
+            renderer, 1.0, 1.0, -12, -38, align_right=True, align_top=True, cor=(0.68, 0.85, 0.98), font_size=11
         )
         # Canto Inferior-Esquerdo (Im X/N, Loc mm, W/L, valor HU/SI sob o cursor)
         self.bottom_left_actors[nome_plano] = _criar_ator_hud_canto(
-            renderer, 0.015, 0.015, align_right=False, align_top=False, cor=(0.86, 0.88, 0.92), font_size=11
+            renderer, 0.0, 0.0, +12, +10, align_right=False, align_top=False, cor=(0.86, 0.88, 0.92), font_size=11
         )
         # Canto Inferior-Direito (SYNC 🔗, modo esquerdo e Zoom)
         self.bottom_right_actors[nome_plano] = _criar_ator_hud_canto(
-            renderer, 0.985, 0.015, align_right=True, align_top=False, cor=(0.56, 0.86, 1.0), font_size=11
+            renderer, 1.0, 0.0, -12, +10, align_right=True, align_top=False, cor=(0.56, 0.86, 1.0), font_size=11
         )
 
-        # Bússola anatômica RAS (meio das 4 bordas)
-        bussola: Dict[str, Any] = {}
-        posicoes_bussola = {
-            "topo": (0.50, 0.955),
-            "base": (0.50, 0.015),
-            "esq": (0.012, 0.50),
-            "dir": (0.975, 0.50),
+        # Bússola anatômica RAS ancorada com margens exatas em pixels
+        self.bussola_actors[nome_plano] = {
+            "topo": _criar_ator_bussola(renderer, 0.5, 1.0, 0, -10, "center", "top"),
+            "base": _criar_ator_bussola(renderer, 0.5, 0.0, 0, +10, "center", "bottom"),
+            "esq": _criar_ator_bussola(renderer, 0.0, 0.5, +10, 0, "left", "center"),
+            "dir": _criar_ator_bussola(renderer, 1.0, 0.5, -10, 0, "right", "center"),
         }
-        for lado, pos in posicoes_bussola.items():
-            act = vtkTextActor()
-            act.SetInput("?")
-            tp = act.GetTextProperty()
-            tp.SetFontFamilyToArial()
-            tp.SetFontSize(13)
-            tp.BoldOn()
-            tp.SetColor(1.0, 0.85, 0.25)
-            tp.SetJustificationToCentered()
-            act.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
-            act.GetPositionCoordinate().SetValue(*pos)
-            renderer.AddActor2D(act)
-            bussola[lado] = act
-        self.bussola_actors[nome_plano] = bussola
 
         self._aplicar_visibilidade_atores_visao(nome_plano, self._overlays_visiveis)
 
@@ -451,6 +496,49 @@ class Navegador2D(QObject):
 
     # --- Gerenciamento do HUD clínico nos 4 cantos ---
 
+    def _eh_viewport_mpr_secundario(self, visao: str) -> bool:
+        """
+        Em modos MPR da mesma série (Axial + Coronal/Sagital), apenas o viewport
+        principal (`Axial`) exibe demografia completa; os secundários exibem bloco
+        enxuto (plano/série/espessura) evitando repetição e colisão com a bússola.
+        """
+        return visao in ("Coronal", "Sagital") and "Axial" in self.renderers_2d
+
+    def _obter_max_chars_topo_esquerdo(self, visao: str) -> int:
+        largura = int(self._largura_px_por_visao.get(visao, 0) or 0)
+        if largura <= 0:
+            rnd = self.renderers_2d.get(visao)
+            rw = rnd.GetRenderWindow() if rnd is not None else None
+            if rw is not None:
+                try:
+                    sz = rw.GetSize()
+                    if sz and sz[0] > 0:
+                        largura = int(sz[0])
+                except Exception:
+                    pass
+        return calcular_max_chars_hud(largura)
+
+    def _atualizar_topo_esquerdo_viewport(self, visao: str) -> None:
+        meta_act = self.meta_actors.get(visao)
+        if meta_act is None:
+            return
+        prop = self._contexto_por_visao.get(visao, self._contexto_serie)
+        if not prop:
+            return
+        max_chars = self._obter_max_chars_topo_esquerdo(visao)
+        if self._eh_viewport_mpr_secundario(visao):
+            texto = formatar_texto_hud_secundario(prop, plano=visao, max_chars=max_chars)
+        else:
+            texto = formatar_texto_hud(prop, max_chars=max_chars)
+        meta_act.SetInput(texto)
+
+    def atualizar_largura_viewport(self, visao: str, largura_px: int) -> None:
+        """Atualiza o limite de elide (<= 38% da largura) do canto superior esquerdo ao redimensionar."""
+        larg = max(0, int(largura_px))
+        if larg > 0 and self._largura_px_por_visao.get(visao) != larg:
+            self._largura_px_por_visao[visao] = larg
+            self._atualizar_topo_esquerdo_viewport(visao)
+
     def definir_contexto_serie(self, prop_dicom: Dict[str, Any], visao: Optional[str] = None) -> None:
         copia = dict(prop_dicom or {})
         if visao is None:
@@ -460,8 +548,7 @@ class Navegador2D(QObject):
             self.atualizar_todos_overlays()
         else:
             self._contexto_por_visao[visao] = copia
-            if visao in self.meta_actors:
-                self.meta_actors[visao].SetInput(formatar_texto_hud(copia))
+            self._atualizar_topo_esquerdo_viewport(visao)
             self.atualizar_overlays_viewport(visao)
 
     def atualizar_projecao_overlay(self, modo: str, espessura_mm: float) -> None:
@@ -520,6 +607,8 @@ class Navegador2D(QObject):
         if cursor_valor is not None:
             self._cursor_val_por_visao[visao] = cursor_valor
         val_cursor = self._cursor_val_por_visao.get(visao)
+
+        self._atualizar_topo_esquerdo_viewport(visao)
 
         prop = self._contexto_por_visao.get(visao, self._contexto_serie)
         tr_act = self.top_right_actors.get(visao)
@@ -624,8 +713,15 @@ class Navegador2D(QObject):
             self.atualizar_janelamento(visao, ww, wl)
 
     def atualizar_metadados_hud(self, texto: str) -> None:
-        for actor in self.meta_actors.values():
-            actor.SetInput(texto)
+        from exibicao.formatador_hud import elidir_linha_hud
+
+        for visao, actor in self.meta_actors.items():
+            if self._contexto_por_visao.get(visao) or self._contexto_serie:
+                self._atualizar_topo_esquerdo_viewport(visao)
+            else:
+                max_c = self._obter_max_chars_topo_esquerdo(visao)
+                linhas = [elidir_linha_hud(l, max_c) for l in str(texto or "").splitlines()]
+                actor.SetInput("\n".join(linhas))
 
     def rotacionar_plano(self, visao_base: str, visao_alvo: str, p1: Any, p2: Any) -> None:
         import numpy as np

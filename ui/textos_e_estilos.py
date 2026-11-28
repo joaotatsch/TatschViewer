@@ -5,6 +5,10 @@ e re-exportação da fonte única `PRESETS_CLINICOS`.
 """
 from __future__ import annotations
 
+import ctypes
+import sys
+from typing import Any
+
 from ui.config_presets import ALIASES_PRESETS, ATALHOS_PRESETS, PRESETS_CLINICOS, obter_preset_clinico
 
 __all__ = [
@@ -12,6 +16,7 @@ __all__ = [
     "ATALHOS_PRESETS",
     "ALIASES_PRESETS",
     "obter_preset_clinico",
+    "aplicar_barra_titulo_escura_windows",
     "QSS_TEMA_CLINICO",
     "QSS_DIALOGO_CLINICO",
     "QSS_PILULA_CONTEXTUAL",
@@ -19,6 +24,35 @@ __all__ = [
     "HTML_DICAS_NAVEGACAO",
     "HTML_ATALHOS_CLINICOS",
 ]
+
+
+def aplicar_barra_titulo_escura_windows(widget: Any) -> bool:
+    """
+    Aplica `DWMWA_USE_IMMERSIVE_DARK_MODE` via `dwmapi` no Windows 10/11 para
+    alinhar a barra de título nativa ao tema clínico escuro (fallback seguro em outros SOs).
+    """
+    if sys.platform != "win32" or widget is None:
+        return False
+    try:
+        hwnd = int(widget.winId())
+        if hwnd <= 0:
+            return False
+        dwmapi = ctypes.windll.dwmapi
+        valor = ctypes.c_int(1)
+        # Atributo 20 = Windows 10 20H1+ / Windows 11; 19 = Windows 10 1903–1909
+        for attr in (20, 19):
+            hr = dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(hwnd),
+                ctypes.c_uint(attr),
+                ctypes.byref(valor),
+                ctypes.sizeof(valor),
+            )
+            if hr == 0:
+                return True
+    except Exception:
+        return False
+    return False
+
 
 QSS_TEMA_CLINICO = """
 QMainWindow {
@@ -29,20 +63,25 @@ QMainWindow {
 QToolBar {
     background-color: #14181f;
     border-bottom: 1px solid #252c38;
-    spacing: 6px;
+    spacing: 4px;
     padding: 4px 8px;
 }
 QToolBar::separator {
     background-color: #2b3342;
     width: 1px;
-    margin: 4px 6px;
+    margin: 5px 5px;
 }
 QStatusBar {
-    background-color: #14181f;
+    background-color: #11151c;
     color: #9aa4b2;
     border-top: 1px solid #252c38;
     font-family: 'Segoe UI', Arial, sans-serif;
     font-size: 11px;
+    min-height: 26px;
+    max-height: 26px;
+}
+QStatusBar::item {
+    border: none;
 }
 QDockWidget {
     color: #d8dee9;
@@ -51,7 +90,7 @@ QDockWidget {
 }
 QDockWidget::title {
     background-color: #14181f;
-    padding: 7px 10px;
+    padding: 6px 10px;
     border-bottom: 1px solid #252c38;
 }
 QToolBar QToolButton, QToolBar QPushButton {
@@ -59,19 +98,19 @@ QToolBar QToolButton, QToolBar QPushButton {
     color: #dbe2ec;
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 5px 8px;
+    padding: 4px 7px;
     font-size: 12px;
     font-weight: 600;
-    min-height: 32px;
+    min-height: 30px;
 }
 QToolBar QToolButton:hover, QToolBar QPushButton:hover {
     background-color: #222936;
-    border: 1px solid #354155;
+    border: 1px solid #3c4b64;
     color: #ffffff;
 }
 QToolBar QToolButton:checked, QToolBar QPushButton:checked {
-    background-color: #007acc;
-    border: 1px solid #24a0ed;
+    background-color: #0066aa;
+    border: 1px solid #00a8ff;
     color: #ffffff;
 }
 QToolBar QToolButton::menu-indicator {
@@ -117,8 +156,8 @@ QPushButton:hover {
     border-color: #4a5a75;
 }
 QPushButton:checked {
-    background-color: #007acc;
-    border-color: #24a0ed;
+    background-color: #0066aa;
+    border-color: #00a8ff;
     color: #ffffff;
 }
 QSpinBox, QComboBox {
@@ -137,6 +176,25 @@ QMessageBox, QDialog, QProgressDialog {
 QMessageBox QLabel, QDialog QLabel, QProgressDialog QLabel {
     color: #e4e8ef;
 }
+QTabWidget::pane {
+    border: 1px solid #2b3342;
+    background-color: #14181f;
+    border-radius: 4px;
+}
+QTabBar::tab {
+    background-color: #1a202b;
+    color: #9aa6b8;
+    border: 1px solid #2b3342;
+    padding: 6px 14px;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+    font-weight: 600;
+}
+QTabBar::tab:selected {
+    background-color: #232d3d;
+    color: #ffffff;
+    border-bottom-color: #00a8ff;
+}
 QCheckBox {
     color: #d8dee9;
     spacing: 6px;
@@ -148,7 +206,7 @@ QTreeWidget {
     outline: 0;
 }
 QTreeWidget::item {
-    padding: 2px;
+    padding: 1px;
     border-radius: 6px;
 }
 QTreeWidget::item:hover {
@@ -157,6 +215,54 @@ QTreeWidget::item:hover {
 QTreeWidget::item:selected {
     background-color: #1b2f47;
     border: 1px solid #00a8ff;
+}
+QScrollBar:vertical {
+    background: #11151b;
+    width: 10px;
+    margin: 0px;
+    border: none;
+}
+QScrollBar::handle:vertical {
+    background: #364052;
+    min-height: 28px;
+    border-radius: 5px;
+    margin: 2px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #51617a;
+}
+QScrollBar::handle:vertical:pressed {
+    background: #00a8ff;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: none;
+}
+QScrollBar:horizontal {
+    background: #11151b;
+    height: 10px;
+    margin: 0px;
+    border: none;
+}
+QScrollBar::handle:horizontal {
+    background: #364052;
+    min-width: 28px;
+    border-radius: 5px;
+    margin: 2px;
+}
+QScrollBar::handle:horizontal:hover {
+    background: #51617a;
+}
+QScrollBar::handle:horizontal:pressed {
+    background: #00a8ff;
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+    width: 0px;
+}
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+    background: none;
 }
 """
 
