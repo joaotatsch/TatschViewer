@@ -1,0 +1,157 @@
+# -*- coding: utf-8 -*-
+"""
+Filtro de eventos PyQt6 dedicado à visualização 3D (`FiltroEventosDicom3D`).
+Intercepta Shift + Clique Esquerdo para janelamento 3D e delega ferramentas 3D (Bisturi).
+"""
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING, Any, Callable, List, Optional, Tuple
+
+from PyQt6.QtCore import QEvent, QObject, Qt
+from vtkmodules.vtkCommonCore import vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray
+from vtkmodules.vtkRenderingCore import vtkPointPicker
+
+from core.protocols import CoordenadorNavegacaoProtocol
+from navegacao.disseccao_3d import criar_overlay_bisturi_2d
+
+if TYPE_CHECKING:
+    from .navegacao_3d import Navegador3D
+
+logger = logging.getLogger(__name__)
+
+
+class FiltroEventosDicom3D(QObject):
+    """
+    Filtro de eventos PyQt6 para a visualização 3D.
+    Intercepta Shift + Clique Esquerdo para ajustar o janelamento 3D,
+    deixando rotação nativa (Left), Pan (Middle) e Zoom (Right) fluírem.
+    """
+
+    def __init__(
+        self,
+        navegador_3d: Navegador3D,
+        interactor: Any,
+        janelamento_callback: Optional[Callable[[float, float], None]] = None,
+        parent: Optional[QObject] = None,
+        coordenador: Optional[CoordenadorNavegacaoProtocol] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.ativo = True
+        self.coordenador: Any = coordenador if coordenador is not None else parent
+        self.navegador_3d = navegador_3d
+        self.interactor = interactor
+        self.janelamento_callback = janelamento_callback
+
+        self.picker = vtkPointPicker()
+        self.picker.PickFromListOn()
+        self.ultimo_pos_x: float = 0.0
+        self.ultimo_pos_y: float = 0.0
+        self.arrastando_janelamento = False
+        self.arrastando_bisturi = False
+
+        self._ferramenta_ativa = "Normal"
+        from .ferramentas import FerramentaBisturi
+        from .ferramentas_base import FerramentaBase
+
+        self.ferramentas: dict[str, Any] = {
+            "Normal": FerramentaBase(),
+            "Bisturi": FerramentaBisturi(),
+        }
+        self.ferramenta_atual: Any = self.ferramentas["Normal"]
+
+        self.bisturi_pontos: List[Tuple[float, float]] = []
+        (
+            self.bisturi_poly,
+            self._bisturi_mapper2d,
+            self._bisturi_coord,
+            self.bisturi_actor,
+        ) = criar_overlay_bisturi_2d()
+
+    def limpar_bisturi_tela(self, render: bool = True) -> None:
+        """Limpa os pontos/polígono 2D do Bisturi e remove o vtkActor2D do renderer 3D."""
+        self.arrastando_bisturi = False
+        self.bisturi_pontos.clear()
+        self.bisturi_poly.SetPoints(vtkPoints())
+        self.bisturi_poly.SetLines(vtkCellArray())
+        self.bisturi_poly.Modified()
+        if self.interactor is None:
+            return
+        rw = self.interactor.GetRenderWindow()
+        if rw is None:
+            return
+        renderer = rw.GetRenderers().GetFirstRenderer()
+        if renderer and renderer.HasViewProp(self.bisturi_actor):
+            renderer.RemoveActor(self.bisturi_actor)
+        if render:
+            rw.Render()
+
+    def eventFilter(self, obj: Optional[QObject], event: Optional[QEvent]) -> bool:
+        ev: Any = event
+        if not getattr(self, "ativo", True):
+            return True
+        if not hasattr(self, "interactor") or self.interactor is None:
+            return super().eventFilter(obj, event)
+        try:
+            if obj == self.interactor:
+                if ev.type() == QEvent.Type.MouseButtonPress:
+                    if hasattr(self, "ferramenta_atual") and self.ferramenta_atual.on_mouse_press(event, self):
+                        return True
+                    if ev.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                        self.arrastando_janelamento = True
+                        self.ultimo_pos_x = float(ev.position().x())
+                        self.ultimo_pos_y = float(ev.position().y())
+                        return True
+                elif ev.type() == QEvent.Type.MouseButtonDblClick:
+                    return False
+                elif ev.type() == QEvent.Type.MouseMove:
+                    if hasattr(self, "ferramenta_atual") and self.ferramenta_atual.on_mouse_move(event, self):
+                        return True
+                    if self.arrastando_janelamento and ev.buttons() & Qt.MouseButton.LeftButton:
+                        dx = float(ev.position().x()) - self.ultimo_pos_x
+                        dy = float(ev.position().y()) - self.ultimo_pos_y
+                        self.ultimo_pos_x = float(ev.position().x())
+                        self.ultimo_pos_y = float(ev.position().y())
+                        ww_atual = self.navegador_3d.ww_3d
+                        wl_atual = self.navegador_3d.wl_3d
+                        sensibilidade = 2.0
+                        novo_ww = max(10.0, ww_atual + dx * sensibilidade)
+                        novo_wl = wl_atual - dy * sensibilidade
+                        coord_3d = self.coordenador or self.parent()
+                        sched = getattr(coord_3d, "render_scheduler", None)
+                        if sched is not None and self.interactor.GetRenderWindow():
+                            self.navegador_3d.atualizar_transfer_functions(novo_ww, novo_wl, render=False)
+                            sched.request_render(self.interactor.GetRenderWindow())
+                        else:
+                            self.navegador_3d.atualizar_transfer_functions(novo_ww, novo_wl)
+                        if self.janelamento_callback:
+                            self.janelamento_callback(novo_ww, novo_wl)
+                        return True
+                elif ev.type() == QEvent.Type.MouseButtonRelease:
+                    if hasattr(self, "ferramenta_atual") and self.ferramenta_atual.on_mouse_release(event, self):
+                        return True
+                    if getattr(self, "arrastando_janelamento", False):
+                        self.arrastando_janelamento = False
+                        return True
+                    if getattr(self, "arrastando_bisturi", False):
+                        self.arrastando_bisturi = False
+                        return True
+        except Exception:
+            logger.exception("Erro no filtro de eventos 3D")
+            return False
+        return super().eventFilter(obj, event)
+
+    @property
+    def ferramenta_ativa(self) -> str:
+        return getattr(self, "_ferramenta_ativa", "Normal")
+
+    @ferramenta_ativa.setter
+    def ferramenta_ativa(self, value: str) -> None:
+        self._ferramenta_ativa = value
+        if hasattr(self, "ferramentas") and value in self.ferramentas:
+            if hasattr(self, "ferramenta_atual") and hasattr(self.ferramenta_atual, "on_exit"):
+                self.ferramenta_atual.on_exit(self)
+            self.ferramenta_atual = self.ferramentas[value]
+            if hasattr(self.ferramenta_atual, "on_enter"):
+                self.ferramenta_atual.on_enter(self)

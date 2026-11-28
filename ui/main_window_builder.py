@@ -123,12 +123,12 @@ class UIBuilder:
 
         barra.sinal_projecao_alterada.connect(gf.on_projecao_changed)
         barra.sinal_espessura_alterada.connect(lambda _v: gf.on_projecao_changed())
-        barra.sinal_cubo_toggled.connect(gf.on_box_adjust_toggled)
-        barra.sinal_cubo_aplicar.connect(gf.on_box_apply_clicked)
-        barra.sinal_cubo_reset.connect(gf.on_box_reset_clicked)
-        barra.sinal_bisturi_toggled.connect(gf.on_bisturi_toggled)
-        barra.sinal_bisturi_cortar.connect(gf.on_bisturi_aplicar_clicked)
-        barra.sinal_bisturi_reset.connect(gf.on_bisturi_reset_clicked)
+        barra.sinal_cubo_toggled.connect(gf.disseccao.on_box_adjust_toggled)
+        barra.sinal_cubo_aplicar.connect(gf.disseccao.on_box_apply_clicked)
+        barra.sinal_cubo_reset.connect(gf.disseccao.on_box_reset_clicked)
+        barra.sinal_bisturi_toggled.connect(gf.disseccao.on_bisturi_toggled)
+        barra.sinal_bisturi_cortar.connect(gf.disseccao.on_bisturi_aplicar_clicked)
+        barra.sinal_bisturi_reset.connect(gf.disseccao.on_bisturi_reset_clicked)
         barra.sinal_cancelar_modo.connect(gf.cancelar_ferramenta_ativa)
 
     @staticmethod

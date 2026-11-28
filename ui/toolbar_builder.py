@@ -184,12 +184,16 @@ def construir_toolbar(main_window: Any) -> None:
         checkable=True,
     )
     main_window.btn_crosshair.setObjectName("btn_crosshair")
-    main_window.btn_crosshair.toggled.connect(main_window.gerenciador_ferramentas.on_crosshair_toggled)
+    main_window.btn_crosshair.toggled.connect(
+        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Crosshair", checked)
+    )
 
     main_window.btn_reslice = novo_botao_acao(
         top_bar.left_container, tr("btn_reslice_curto"), obter_icone_toolbar("reslice"), tr("btn_reslice"), checkable=True
     )
-    main_window.btn_reslice.toggled.connect(main_window.gerenciador_ferramentas.on_reslice_toggled)
+    main_window.btn_reslice.toggled.connect(
+        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Reslice", checked)
+    )
 
     main_window.btn_medir = novo_botao_menu(
         top_bar.left_container, tr("btn_medir"), obter_icone_toolbar("ruler"), f"{tr('btn_regua')} (L) / {tr('btn_elipse')} (E)"
@@ -199,11 +203,15 @@ def construir_toolbar(main_window: Any) -> None:
 
     main_window.action_regua = QAction(obter_icone_toolbar("ruler"), f"{tr('btn_regua')}  (L)", main_window)
     main_window.action_regua.setCheckable(True)
-    main_window.action_regua.toggled.connect(main_window.gerenciador_ferramentas.on_regua_toggled)
+    main_window.action_regua.toggled.connect(
+        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Regua", checked)
+    )
 
     main_window.action_elipse = QAction(obter_icone_toolbar("ellipse"), f"{tr('btn_elipse')}  (E)", main_window)
     main_window.action_elipse.setCheckable(True)
-    main_window.action_elipse.toggled.connect(main_window.gerenciador_ferramentas.on_elipse_toggled)
+    main_window.action_elipse.toggled.connect(
+        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Elipse", checked)
+    )
 
     main_window.action_limpar_medidas = QAction(tr("menu_limpar_medidas"), main_window)
     main_window.action_limpar_medidas.triggered.connect(main_window.gerenciador_ferramentas.limpar_todas_medidas)
@@ -230,7 +238,7 @@ def construir_toolbar(main_window: Any) -> None:
     main_window.action_subtracao_lenta.triggered.connect(main_window.gerenciador_processamento.iniciar_subtracao_lenta)
 
     main_window.action_disseccao_3d = QAction(obter_icone_toolbar("vascular"), tr("menu_disseccao_3d"), main_window)
-    main_window.action_disseccao_3d.triggered.connect(main_window.gerenciador_ferramentas.abrir_disseccao_3d)
+    main_window.action_disseccao_3d.triggered.connect(main_window.gerenciador_ferramentas.disseccao.abrir_disseccao_3d)
 
     main_window.menu_subtracao.addAction(main_window.action_subtracao_rapida)
     main_window.menu_subtracao.addAction(main_window.action_subtracao_lenta)
@@ -240,11 +248,15 @@ def construir_toolbar(main_window: Any) -> None:
 
     main_window.action_caixa_recorte = QAction(tr("disseccao_caixa"), main_window)
     main_window.action_caixa_recorte.setCheckable(True)
-    main_window.action_caixa_recorte.triggered.connect(main_window.gerenciador_ferramentas.on_box_adjust_toggled)
+    main_window.action_caixa_recorte.triggered.connect(
+        main_window.gerenciador_ferramentas.disseccao.on_box_adjust_toggled
+    )
 
     main_window.action_bisturi_desenhar = QAction(tr("bisturi_desenhar"), main_window)
     main_window.action_bisturi_desenhar.setCheckable(True)
-    main_window.action_bisturi_desenhar.triggered.connect(main_window.gerenciador_ferramentas.on_bisturi_toggled)
+    main_window.action_bisturi_desenhar.triggered.connect(
+        main_window.gerenciador_ferramentas.disseccao.on_bisturi_toggled
+    )
 
     # Container Direito FIXO: Anonimizar + Overflow `⋮`
     main_window.action_anonimizar = QAction(obter_icone_toolbar("anonymize"), tr("btn_anonimizar"), main_window)

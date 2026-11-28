@@ -6,15 +6,33 @@ Isola criação de `vtkBoxWidget2` e execução de corte `OperadorBisturi` na ca
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Tuple
 
 from vtkmodules.vtkCommonCore import vtkCommand
-from vtkmodules.vtkCommonDataModel import vtkImageData
+from vtkmodules.vtkCommonDataModel import vtkImageData, vtkPolyData
 from vtkmodules.vtkInteractionWidgets import vtkBoxWidget2, vtkWidgetEvent
+from vtkmodules.vtkRenderingCore import vtkActor2D, vtkCoordinate, vtkPolyDataMapper2D
 
 from core.task_runner import TaskContext, TaskRunner
 
 logger = logging.getLogger(__name__)
+
+
+def criar_overlay_bisturi_2d() -> Tuple[vtkPolyData, vtkPolyDataMapper2D, vtkCoordinate, vtkActor2D]:
+    """Cria o pipeline 2D em coordenadas de display para o contorno interativo do Bisturi 3D."""
+    poly = vtkPolyData()
+    mapper2d = vtkPolyDataMapper2D()
+    mapper2d.SetInputData(poly)
+
+    coord = vtkCoordinate()
+    coord.SetCoordinateSystemToDisplay()
+    mapper2d.SetTransformCoordinate(coord)
+
+    actor = vtkActor2D()
+    actor.SetMapper(mapper2d)
+    actor.GetProperty().SetColor(1.0, 1.0, 0.0)
+    actor.GetProperty().SetLineWidth(2.0)
+    return poly, mapper2d, coord, actor
 
 
 def sincronizar_crop_widgets_2d(

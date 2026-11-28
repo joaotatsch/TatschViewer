@@ -1,0 +1,419 @@
+# -*- coding: utf-8 -*-
+"""
+Decodificação 1-pass de pixels DICOM para buffer pré-alocado `np.empty((Z, Y, X), int16)`,
+extração de geometria/propriedades pydicom e fallback comprimido via SimpleITK/GDCM.
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import logging
+import os
+import threading
+from collections import Counter
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+
+def converter_fatia_para_int16(
+    arr: np.ndarray,
+    is_mr: bool,
+    scale_mr_float: bool = False,
+    shift_mr_u16: bool = False,
+) -> np.ndarray:
+    """Converte fatia 2D escalar para int16 com np.clip seguro contra overflow."""
+    if not is_mr:
+        if arr.dtype == np.int16:
+            return arr
+        out: np.ndarray = np.clip(arr, -32768, 32767).astype(np.int16, copy=False)
+        return out
+
+    if np.issubdtype(arr.dtype, np.floating):
+        work = arr * 1000.0 if scale_mr_float else arr
+        out = np.clip(work, -32768, 32767).astype(np.int16)
+        return out
+    if arr.dtype == np.uint16:
+        if shift_mr_u16:
+            out = (arr.astype(np.int32) >> 1).astype(np.int16)
+            return out
+        out = np.clip(arr, 0, 32767).astype(np.int16)
+        return out
+    if arr.dtype == np.int16:
+        return arr
+    out = np.clip(arr, -32768, 32767).astype(np.int16)
+    return out
+
+
+def extrair_geometria_pydicom(ds: Any) -> Tuple[List[float], List[float], Tuple[float, ...]]:
+    """Extrai spacing, origin LPS e direction 3x3 de um Dataset pydicom (2D, 3D ou Enhanced)."""
+    spacing = [1.0, 1.0, 1.0]
+    origin = [0.0, 0.0, 0.0]
+    direction: Tuple[float, ...] = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+
+    ps = getattr(ds, "PixelSpacing", None)
+    st = getattr(ds, "SpacingBetweenSlices", None) or getattr(ds, "SliceThickness", None)
+    ipp = getattr(ds, "ImagePositionPatient", None)
+    iop = getattr(ds, "ImageOrientationPatient", None)
+
+    shared_seq = getattr(ds, "SharedFunctionalGroupsSequence", None)
+    if shared_seq and len(shared_seq) > 0:
+        fg = shared_seq[0]
+        pm = getattr(fg, "PixelMeasuresSequence", None)
+        if pm and len(pm) > 0:
+            ps = getattr(pm[0], "PixelSpacing", ps)
+            st = getattr(pm[0], "SpacingBetweenSlices", None) or getattr(pm[0], "SliceThickness", st)
+        po = getattr(fg, "PlaneOrientationSequence", None)
+        if po and len(po) > 0:
+            iop = getattr(po[0], "ImageOrientationPatient", iop)
+
+    per_frame = getattr(ds, "PerFrameFunctionalGroupsSequence", None)
+    ipps_frames: List[np.ndarray] = []
+    if per_frame and len(per_frame) > 0:
+        for fg in per_frame:
+            pp = getattr(fg, "PlanePositionSequence", None)
+            if pp and len(pp) > 0:
+                pos = getattr(pp[0], "ImagePositionPatient", None)
+                if pos is not None and len(pos) >= 3:
+                    ipps_frames.append(np.array([float(pos[0]), float(pos[1]), float(pos[2])], dtype=float))
+        if ipps_frames:
+            ipp = ipps_frames[0]
+
+    if ps is not None and len(ps) >= 2:
+        spacing[0] = float(ps[1]) if float(ps[1]) > 0 else 1.0
+        spacing[1] = float(ps[0]) if float(ps[0]) > 0 else 1.0
+    if st is not None:
+        try:
+            st_f = float(st)
+            if st_f > 0:
+                spacing[2] = st_f
+        except (TypeError, ValueError):
+            pass
+    if ipp is not None and len(ipp) >= 3:
+        origin = [float(ipp[0]), float(ipp[1]), float(ipp[2])]
+    if iop is not None and len(iop) == 6:
+        rx, ry, rz, cx, cy, cz = [float(v) for v in iop]
+        r_vec = np.array([rx, ry, rz], dtype=float)
+        c_vec = np.array([cx, cy, cz], dtype=float)
+        n_vec = np.cross(r_vec, c_vec)
+        norm_n = float(np.linalg.norm(n_vec))
+        if norm_n > 1e-6:
+            n_vec = n_vec / norm_n
+            direction = (
+                float(r_vec[0]), float(c_vec[0]), float(n_vec[0]),
+                float(r_vec[1]), float(c_vec[1]), float(n_vec[1]),
+                float(r_vec[2]), float(c_vec[2]), float(n_vec[2]),
+            )
+            if len(ipps_frames) >= 2:
+                projs = sorted(float(np.dot(p, n_vec)) for p in ipps_frames)
+                deltas = [d for d in np.diff(projs) if abs(d) > 1e-4]
+                if deltas:
+                    spacing[2] = float(np.median(deltas))
+
+    return spacing, origin, direction
+
+
+def extrair_propriedades_pydicom(ds: Any) -> Dict[str, Any]:
+    props: Dict[str, Any] = {
+        "Nome": "Desconhecido",
+        "Inst": "",
+        "Data": "",
+        "Hora": "",
+        "SeriesInstanceUID": "",
+        "FrameOfReferenceUID": "",
+    }
+    if getattr(ds, "PatientName", None):
+        props["Nome"] = str(ds.PatientName).replace("^", " ").strip()
+    if getattr(ds, "InstitutionName", None):
+        props["Inst"] = str(ds.InstitutionName).strip()
+    if getattr(ds, "StudyDate", None):
+        props["Data"] = str(ds.StudyDate).strip()
+    if getattr(ds, "StudyTime", None):
+        props["Hora"] = str(ds.StudyTime).strip()
+    if getattr(ds, "SeriesInstanceUID", None):
+        props["SeriesInstanceUID"] = str(ds.SeriesInstanceUID).strip()
+    if getattr(ds, "FrameOfReferenceUID", None):
+        props["FrameOfReferenceUID"] = str(ds.FrameOfReferenceUID).strip()
+    if getattr(ds, "Modality", None):
+        props["Modality"] = str(ds.Modality).strip().upper()
+    if getattr(ds, "SeriesDescription", None):
+        props["Description"] = str(ds.SeriesDescription).strip()
+    return props
+
+
+def decodificar_fatia_sitk_fallback(caminho: str) -> Optional[np.ndarray]:
+    """Fallback transparente via SimpleITK/GDCM para sintaxes comprimidas (JPEG/JPEG2000/RLE)."""
+    try:
+        import SimpleITK as sitk
+
+        r = sitk.ImageFileReader()
+        r.SetFileName(caminho)
+        array: np.ndarray = np.asarray(sitk.GetArrayFromImage(r.Execute()))
+        if array.ndim in (3, 4) and array.shape[0] == 1:
+            out_sl: np.ndarray = array[0]
+            return out_sl
+        return array
+    except Exception as exc:
+        logger.warning("Fallback SimpleITK falhou em '%s': %s", os.path.basename(caminho), exc)
+        return None
+
+
+def decodificar_fatia_1pass(caminho: str) -> Tuple[Optional[np.ndarray], bool]:
+    """Decodifica 1 fatia DICOM em passagem única via pydicom com fallback SimpleITK/GDCM."""
+    import pydicom
+
+    try:
+        ds = pydicom.dcmread(caminho, force=True)
+        tsuid = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
+        is_compressed = bool(getattr(tsuid, "is_compressed", False))
+
+        try:
+            raw = np.asarray(ds.pixel_array)
+            used_fallback = False
+        except Exception as exc_dec:
+            if is_compressed:
+                logger.debug(
+                    "TransferSyntax comprimida (%s) em '%s'; usando fallback SimpleITK/GDCM: %s",
+                    tsuid,
+                    os.path.basename(caminho),
+                    exc_dec,
+                )
+            return decodificar_fatia_sitk_fallback(caminho), True
+
+        if raw.ndim == 3 and raw.shape[0] == 1:
+            raw = raw[0]
+
+        if raw.ndim == 2:
+            slope_raw = getattr(ds, "RescaleSlope", None)
+            intercept_raw = getattr(ds, "RescaleIntercept", None)
+            slope = float(slope_raw) if slope_raw not in (None, "") else 1.0
+            intercept = float(intercept_raw) if intercept_raw not in (None, "") else 0.0
+            if slope != 1.0 or intercept != 0.0:
+                raw = raw.astype(np.float32) * slope + intercept
+
+        return raw, used_fallback
+    except Exception:
+        return decodificar_fatia_sitk_fallback(caminho), True
+
+
+def carregar_arquivo_unico_ou_multiframe(
+    caminho: str,
+) -> Tuple[np.ndarray, List[float], Tuple[float, ...], Tuple[float, ...], bool]:
+    """Carrega DICOM único (Enhanced/Multi-frame ou single-slice 2D) com fallback comprimido."""
+    import pydicom
+
+    ds_hdr = pydicom.dcmread(caminho, stop_before_pixels=True, force=True)
+    num_frames = 1
+    try:
+        nf_raw = getattr(ds_hdr, "NumberOfFrames", 1)
+        if nf_raw not in (None, ""):
+            num_frames = max(1, int(str(nf_raw).strip()))
+    except (TypeError, ValueError):
+        num_frames = 1
+
+    tsuid = getattr(getattr(ds_hdr, "file_meta", None), "TransferSyntaxUID", None)
+    is_compressed = bool(getattr(tsuid, "is_compressed", False))
+
+    if not is_compressed:
+        try:
+            ds = pydicom.dcmread(caminho, force=True)
+            arr = _normalizar_multiframe_array(np.asarray(ds.pixel_array), num_frames, dtype_rgb=np.float32)
+            if arr.ndim == 3 and (num_frames == 1 or arr.shape[0] == num_frames):
+                slope = float(getattr(ds, "RescaleSlope", 1.0) or 1.0)
+                intercept = float(getattr(ds, "RescaleIntercept", 0.0) or 0.0)
+                if slope != 1.0 or intercept != 0.0:
+                    arr = arr.astype(np.float32) * slope + intercept
+                sp, orig, dir_lps = extrair_geometria_pydicom(ds)
+                return arr, sp, tuple(orig), dir_lps, False
+        except Exception as exc:
+            logger.debug("Fallback SimpleITK acionado para arquivo único/multi-frame: %s", exc)
+
+    try:
+        import SimpleITK as sitk
+
+        img_sitk = sitk.ReadImage(caminho)
+        arr = _normalizar_multiframe_array(sitk.GetArrayFromImage(img_sitk), num_frames, dtype_rgb=np.int16)
+        if arr.ndim == 3 and (num_frames == 1 or arr.shape[0] == num_frames):
+            spacing = list(img_sitk.GetSpacing())
+            origin = tuple(float(v) for v in img_sitk.GetOrigin())
+            direction = tuple(float(v) for v in img_sitk.GetDirection())
+            if len(spacing) < 3:
+                spacing.extend([1.0] * (3 - len(spacing)))
+            if len(origin) < 3:
+                origin = origin + (0.0,) * (3 - len(origin))
+            if len(direction) == 4:
+                direction = (direction[0], direction[1], 0.0, direction[2], direction[3], 0.0, 0.0, 0.0, 1.0)
+            return arr, spacing, origin, direction, True
+    except Exception as exc:
+        logger.warning("SimpleITK falhou em arquivo único/multi-frame (%s); usando pydicom.", exc)
+
+    ds = pydicom.dcmread(caminho, force=True)
+    arr = _normalizar_multiframe_array(np.asarray(ds.pixel_array), num_frames, dtype_rgb=np.float32)
+    slope = float(getattr(ds, "RescaleSlope", 1.0) or 1.0)
+    intercept = float(getattr(ds, "RescaleIntercept", 0.0) or 0.0)
+    if slope != 1.0 or intercept != 0.0:
+        arr = arr.astype(np.float32) * slope + intercept
+    sp, orig, dir_lps = extrair_geometria_pydicom(ds)
+    return arr, sp, tuple(orig), dir_lps, True
+
+
+def _normalizar_multiframe_array(arr: np.ndarray, num_frames: int, dtype_rgb: Any) -> np.ndarray:
+    if arr.ndim == 2:
+        return arr[np.newaxis, :, :]
+    if arr.ndim == 4 and arr.shape[-1] in (3, 4):
+        out4: np.ndarray = (0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]).astype(dtype_rgb)
+        return out4
+    if arr.ndim == 3 and arr.shape[-1] in (3, 4) and num_frames == 1:
+        gray: np.ndarray = (0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]).astype(dtype_rgb)
+        return gray[np.newaxis, :, :]
+    return arr
+
+
+def isolar_subgrupo_volumetrico(
+    resultados_fatias: List[Tuple[str, Optional[np.ndarray]]]
+) -> Tuple[List[str], List[np.ndarray]]:
+    """Isola subgrupo volumétrico 2D majoritário em séries heterogêneas com RGB/dimensões mistas."""
+    validas_2d: List[Tuple[str, np.ndarray]] = []
+    fallback_rgb: List[Tuple[str, np.ndarray]] = []
+    ignoradas_erro = 0
+
+    for caminho, arr in resultados_fatias:
+        if arr is None or arr.size == 0:
+            ignoradas_erro += 1
+            continue
+        if arr.ndim == 2:
+            validas_2d.append((caminho, arr))
+        elif arr.ndim == 3 and arr.shape[-1] in (3, 4):
+            fallback_rgb.append((caminho, arr))
+        else:
+            ignoradas_erro += 1
+
+    if validas_2d:
+        shape_principal, qtd_principal = Counter(arr.shape for _, arr in validas_2d).most_common(1)[0]
+        filtradas = [(c, a) for c, a in validas_2d if a.shape == shape_principal]
+        descartadas = (len(validas_2d) - qtd_principal) + len(fallback_rgb) + ignoradas_erro
+        if descartadas > 0:
+            logger.warning(
+                "Série heterogênea detectada: isolado subgrupo volumétrico principal shape=%s (%d fatias); "
+                "%d fatia(s) incompatível(is)/RGB ignorada(s).",
+                shape_principal,
+                qtd_principal,
+                descartadas,
+            )
+        return [c for c, _ in filtradas], [a for _, a in filtradas]
+
+    if fallback_rgb:
+        shape_rgb, _ = Counter(arr.shape for _, arr in fallback_rgb).most_common(1)[0]
+        filtradas_rgb = [
+            (c, (0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]).astype(np.int16))
+            for c, a in fallback_rgb
+            if a.shape == shape_rgb
+        ]
+        logger.warning("Série composta apenas por imagens RGB (%s); convertida para escala de cinza.", shape_rgb)
+        return [c for c, _ in filtradas_rgb], [a for _, a in filtradas_rgb]
+
+    raise ValueError("Nenhuma fatia DICOM válida pôde ser decodificada para a série solicitada.")
+
+
+def decodificar_pilha_1pass(
+    arquivos_limpos: List[str],
+    ds_ref: Any,
+    is_mr: bool,
+    z_pos_por_arquivo: Dict[str, float],
+) -> Tuple[np.ndarray, List[float], Tuple[float, ...], Tuple[float, ...], List[str], bool]:
+    """Lê todas as fatias em 1 passagem escrevendo direto em `np.empty((Z, Y, X), int16)`."""
+    import pydicom
+
+    used_compressed = False
+    fatia0, fb0 = decodificar_fatia_1pass(arquivos_limpos[0])
+    if fb0:
+        used_compressed = True
+
+    spacing_ref, origin_ref, direction = extrair_geometria_pydicom(ds_ref)
+    spacing = list(spacing_ref)
+    origin = tuple(origin_ref)
+
+    if fatia0 is not None and fatia0.ndim == 2 and fatia0.size > 0:
+        rows0, cols0 = int(fatia0.shape[0]), int(fatia0.shape[1])
+        scale_mr_float = bool(is_mr and np.issubdtype(fatia0.dtype, np.floating) and float(fatia0.max()) <= 10.0)
+        shift_mr_u16 = bool(is_mr and fatia0.dtype == np.uint16 and int(fatia0.max()) > 32767)
+
+        n_slices = len(arquivos_limpos)
+        volume_pre = np.empty((n_slices, rows0, cols0), dtype=np.int16)
+        volume_pre[0] = converter_fatia_para_int16(
+            fatia0, is_mr=is_mr, scale_mr_float=scale_mr_float, shift_mr_u16=shift_mr_u16
+        )
+        valid_mask = np.zeros(n_slices, dtype=bool)
+        valid_mask[0] = True
+        mismatches: List[Tuple[int, str, Optional[np.ndarray]]] = []
+        fb_lock = threading.Lock()
+
+        def _preencher_fatia(idx_arq: Tuple[int, str]) -> None:
+            nonlocal used_compressed
+            idx, arq = idx_arq
+            arr_sl, used_fb = decodificar_fatia_1pass(arq)
+            if used_fb:
+                with fb_lock:
+                    used_compressed = True
+            if arr_sl is not None and arr_sl.ndim == 2 and arr_sl.shape == (rows0, cols0):
+                volume_pre[idx] = converter_fatia_para_int16(
+                    arr_sl, is_mr=is_mr, scale_mr_float=scale_mr_float, shift_mr_u16=shift_mr_u16
+                )
+                valid_mask[idx] = True
+            else:
+                with fb_lock:
+                    mismatches.append((idx, arq, arr_sl))
+
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            list(executor.map(_preencher_fatia, enumerate(arquivos_limpos[1:], start=1)))
+
+        if not mismatches:
+            np_array = volume_pre
+        else:
+            n_valid = int(np.sum(valid_mask))
+            if n_valid >= len(mismatches):
+                logger.warning(
+                    "Série heterogênea detectada (1-pass): mantidas %d fatias (%dx%d); %d fatia(s) incompatível(is)/RGB ignorada(s).",
+                    n_valid,
+                    rows0,
+                    cols0,
+                    len(mismatches),
+                )
+                arquivos_limpos = [a for i, a in enumerate(arquivos_limpos) if valid_mask[i]]
+                np_array = np.ascontiguousarray(volume_pre[valid_mask])
+            else:
+                resultados_all: List[Tuple[str, Optional[np.ndarray]]] = [
+                    (arquivos_limpos[i], volume_pre[i]) for i in range(n_slices) if valid_mask[i]
+                ] + [(arq, arr) for _i, arq, arr in mismatches]
+                arquivos_limpos, fatias_iso = isolar_subgrupo_volumetrico(resultados_all)
+                np_array = np.ascontiguousarray(converter_fatia_para_int16(np.stack(fatias_iso, axis=0), is_mr=is_mr))
+                ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
+                sp_n, orig_n, direction = extrair_geometria_pydicom(ds_ref)
+                spacing, origin = list(sp_n), tuple(orig_n)
+    else:
+        def _ler_fallback(arq: str) -> Tuple[str, Optional[np.ndarray]]:
+            nonlocal used_compressed
+            arr_sl, used_fb = decodificar_fatia_1pass(arq)
+            if used_fb:
+                used_compressed = True
+            return arq, arr_sl
+
+        with concurrent.futures.ThreadPoolExecutor() as executor:
+            resultados_fb = list(executor.map(_ler_fallback, arquivos_limpos))
+        arquivos_limpos, fatias_fb = isolar_subgrupo_volumetrico(resultados_fb)
+        np_array = np.ascontiguousarray(converter_fatia_para_int16(np.stack(fatias_fb, axis=0), is_mr=is_mr))
+        ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
+        sp_n, orig_n, direction = extrair_geometria_pydicom(ds_ref)
+        spacing, origin = list(sp_n), tuple(orig_n)
+
+    projecoes = [z_pos_por_arquivo[a] for a in arquivos_limpos if a in z_pos_por_arquivo]
+    if len(projecoes) > 1:
+        projecoes.sort()
+        deltas_validos = [float(d) for d in np.diff(projecoes) if abs(float(d)) > 1e-4]
+        if deltas_validos:
+            z_sp = float(np.median(deltas_validos))
+            if z_sp > 0.0:
+                spacing[2] = z_sp
+
+    return np_array, spacing, origin, direction, arquivos_limpos, used_compressed
