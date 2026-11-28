@@ -185,6 +185,9 @@ class GerenciadorLayouts:
 
         if primeiro_visivel is not None:
             self.definir_quadrante_ativo(primeiro_visivel)
+        ga = getattr(self.main_window, "gerenciador_atlas", None)
+        if ga is not None and getattr(ga, "ativo", False):
+            ga.on_volume_alterado()
 
     def alterar_layout_modo(self, tipo_layout: str) -> None:
         """

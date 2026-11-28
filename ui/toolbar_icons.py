@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 _ICON_CACHE: Dict[str, QIcon] = {}
+_SVG_RENDERER_CACHE: Dict[str, Any] = {}
 
 
 def _resolver_caminho_icone(nome_arquivo: str) -> Optional[str]:
@@ -374,6 +375,37 @@ _DRAWERS: Dict[str, Callable[[QPainter, QColor, QColor], None]] = {
     "mouse_right": _draw_mouse_right,
     "atlas": _draw_atlas,
 }
+
+
+def obter_svg_renderer_toolbar(nome: str) -> Optional[Any]:
+    """Retorna um `QSvgRenderer` cacheado e vivo para renderização vetorial nítida em qualquer DPI."""
+    from PyQt6 import sip
+
+    cached = _SVG_RENDERER_CACHE.get(nome)
+    if cached is not None:
+        try:
+            if not sip.isdeleted(cached):
+                return cached
+        except Exception:
+            pass
+        _SVG_RENDERER_CACHE.pop(nome, None)
+    svg_name = _SVG_FILES.get(nome)
+    if svg_name is None:
+        return None
+    caminho = _resolver_caminho_icone(svg_name)
+    if not caminho:
+        return None
+    try:
+        from PyQt6.QtCore import QCoreApplication
+        from PyQt6.QtSvg import QSvgRenderer
+
+        renderer = QSvgRenderer(caminho, QCoreApplication.instance())
+        if renderer.isValid():
+            _SVG_RENDERER_CACHE[nome] = renderer
+            return renderer
+    except Exception:
+        return None
+    return None
 
 
 def obter_icone_toolbar(nome: str) -> QIcon:

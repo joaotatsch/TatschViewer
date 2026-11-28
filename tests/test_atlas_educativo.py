@@ -209,7 +209,7 @@ def test_atlas_registro_intracraniano_angio_tc_pescoco_e_offsets() -> None:
 
 
 def test_atlas_overlay_vtk_2d_lut_e_desinstalacao() -> None:
-    """Valida compartilhamento de vtkPlane no MPR 2D, LUT RGBA com destaque e remoção limpa."""
+    """Valida composição sem Z-fighting via vtkImageStack, LUT RGBA e restauração limpa do ator base."""
     eng = AtlasEngine()
     mask = eng.obter_mascara_camada(LAYER_NEURO_PENFIELD)
     arr = np.full((32, 48, 48), 35, dtype=np.int16)
@@ -223,9 +223,14 @@ def test_atlas_overlay_vtk_2d_lut_e_desinstalacao() -> None:
     overlay.instalar_em_navegador_2d(nav)
 
     assert set(overlay._atores_2d.keys()) == {"Axial", "Coronal", "Sagital"}
+    assert set(overlay._stacks_2d.keys()) == {"Axial", "Coronal", "Sagital"}
     for visao, mapper in overlay._mappers_2d.items():
         assert mapper.GetSlicePlane() is nav.planos[visao]
-        assert rnds[visao].HasViewProp(overlay._atores_2d[visao]) == 1
+        stack = overlay._stacks_2d[visao]
+        assert rnds[visao].HasViewProp(stack) == 1
+        assert stack.HasImage(nav.atores[visao]) != 0
+        assert stack.HasImage(overlay._atores_2d[visao]) != 0
+        assert overlay._atores_2d[visao].GetForceTranslucent() == 1
 
     assert overlay._lut.GetTableValue(0)[3] == pytest.approx(0.0)
     assert overlay._lut.GetTableValue(2)[3] == pytest.approx(0.45, abs=1e-3)
@@ -235,8 +240,69 @@ def test_atlas_overlay_vtk_2d_lut_e_desinstalacao() -> None:
 
     overlay.desinstalar()
     assert overlay._atores_2d == {}
-    for rnd in rnds.values():
-        assert rnd.GetViewProps().GetNumberOfItems() >= 1  # mantém ator principal, remove overlay
+    assert overlay._stacks_2d == {}
+    for visao, rnd in rnds.items():
+        assert rnd.HasViewProp(nav.atores[visao]) == 1  # ator base restaurado no renderer
+
+
+def test_atlas_alinhamento_lps_ras_assimetrico_e_rejeicao_mesa_tc() -> None:
+    """
+    Valida alinhamento geométrico real LPS->RAS (`DirectionMatrix = diag(-1,-1,+1)`):
+    - Crânio deslocado assimetricamente em X (+18 mm) e Y (+26 mm) no espaço RAS do paciente,
+      com mesa/suporte de TC posterior (`180 HU`) e estrutura facial inferior.
+    - O registro deve centrar o Atlas exatamente no crânio real (sem espelhar A<->P nem L<->R)
+      e posicionar ASPECTS M2 dentro do parênquima encefálico do paciente.
+    """
+    nz, ny, nx = 96, 128, 128
+    sp_x, sp_y, sp_z = 2.0, 2.0, 2.0
+    origin_lps = (-128.0, -128.0, -84.0)
+    geom = VolumeGeometry.create((sp_x, sp_y, sp_z), origin_lps, (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+
+    # Coordenadas RAS reais correspondentes a cada voxel (iz, iy, ix) via to_vtk_origin_ras + diag(-1,-1,+1)
+    ox_r, oy_r, oz_r = geom.to_vtk_origin_ras()  # (+128, +128, -84)
+    wx = (ox_r - np.arange(nx, dtype=np.float64) * sp_x)[None, None, :]
+    wy = (oy_r - np.arange(ny, dtype=np.float64) * sp_y)[None, :, None]
+    wz = (oz_r + np.arange(nz, dtype=np.float64) * sp_z)[:, None, None]
+
+    vol = np.full((nz, ny, nx), -1000, dtype=np.int16)
+    # Crânio deslocado assimetricamente: centro RAS = (+18, +26, +12) mm
+    cx_real, cy_real, cz_real = 18.0, 26.0, 12.0
+    skull_r = ((wx - cx_real) / 70.0) ** 2 + ((wy - cy_real) / 88.0) ** 2 + ((wz - cz_real) / 68.0) ** 2
+    vol[(skull_r >= 0.80) & (skull_r <= 1.0)] = 950  # calota óssea
+    vol[skull_r < 0.80] = 35                         # parênquima cerebral
+    # Mesa/suporte de TC posterior (< 380 HU) que NÃO pode puxar o registro para trás
+    mesa = (wy < -75.0) & (wy > -95.0) & (np.abs(wx) < 100.0) & (wz > -1000.0)
+    vol[mesa] = 180
+
+    vtk_vol = numpy_to_vtk_image(vol, geom)
+    dm = vtk_vol.GetDirectionMatrix()
+    dir_t = tuple(float(dm.GetElement(r, c)) for r in range(3) for c in range(3))
+    b = vtk_vol.GetBounds()
+    o = vtk_vol.GetOrigin()
+    s = vtk_vol.GetSpacing()
+
+    eng = AtlasEngine()
+    reg = eng.registrar_volume(
+        vol,
+        (float(b[0]), float(b[1]), float(b[2]), float(b[3]), float(b[4]), float(b[5])),
+        modality="CT",
+        origin_ras=(float(o[0]), float(o[1]), float(o[2])),
+        spacing=(float(s[0]), float(s[1]), float(s[2])),
+        direction_vtk=dir_t,
+    )
+    px0, px1, py0, py1, pz0, pz1 = reg.patient_bounds_ras
+    assert abs(((px0 + px1) * 0.5) - cx_real) < 6.0
+    assert abs(((py0 + py1) * 0.5) - cy_real) < 6.0
+    assert py0 > -70.0  # mesa posterior em Y=-85 mm foi rejeitada
+    assert pz1 == pytest.approx(cz_real + 68.0 - 6.0, abs=8.0)
+
+    # ASPECTS M2 (label 6) deve cair estritamente dentro do parênquima craniano do paciente
+    m2_world = eng.obter_centro_mundo_estrutura(LAYER_ASPECTS, 6, hemisphere_sign=-1.0)
+    assert m2_world is not None
+    r_m2 = ((m2_world[0] - cx_real) / 70.0) ** 2 + ((m2_world[1] - cy_real) / 88.0) ** 2 + ((m2_world[2] - cz_real) / 68.0) ** 2
+    assert r_m2 < 1.0, f"ASPECTS M2 caiu fora do crânio (r2={r_m2:.2f}, pos={m2_world})"
+    hit = eng.consultar_ponto_mundo(m2_world, layer_id=LAYER_ASPECTS)
+    assert hit is not None and hit.structure.code == "M2"
 
 
 def test_atlas_lazy_loading_sidebar_direita_cliques_e_zero_warnings_qss(qapp: QApplication) -> None:

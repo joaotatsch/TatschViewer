@@ -63,6 +63,18 @@ def configurar_renderizacao_2d_modalidade(
         mapper.SetInterpolator(interp)
 
 
+def _wl_inicial_de_volume_ou_ctx(vtk_image: Any, ctx: Dict[str, Any]) -> Tuple[float, float]:
+    for src in (ctx, getattr(getattr(vtk_image, "_volume_bundle", None), "metadata", None)):
+        if isinstance(src, dict) and "WindowWidth" in src and "WindowCenter" in src:
+            try:
+                ww, wl = float(src["WindowWidth"]), float(src["WindowCenter"])
+                if ww > 0.0:
+                    return ww, wl
+            except (TypeError, ValueError):
+                pass
+    return 2000.0, 400.0
+
+
 def _modalidade_de_volume_ou_ctx(vtk_image: Any, ctx: Dict[str, Any]) -> str:
     mod = str(ctx.get("Modality", "") or "").strip().upper()
     if mod:
@@ -221,9 +233,10 @@ class Navegador2D(QObject):
 
         ator = vtkImageSlice()
         ator.SetMapper(mapper)
-        ator.GetProperty().SetColorWindow(2000)
-        ator.GetProperty().SetColorLevel(400)
         ctx = self.hud._contexto_por_visao.get(nome_plano, self.hud._contexto_serie)
+        ww_ini, wl_ini = _wl_inicial_de_volume_ou_ctx(vtk_image, ctx)
+        ator.GetProperty().SetColorWindow(ww_ini)
+        ator.GetProperty().SetColorLevel(wl_ini)
         mod_inicial = _modalidade_de_volume_ou_ctx(vtk_image, ctx)
         configurar_renderizacao_2d_modalidade(mapper, ator, vtk_image, modalidade=mod_inicial)
         self._render_cfg_por_visao[nome_plano] = (id(vtk_image), mod_inicial)
@@ -235,7 +248,7 @@ class Navegador2D(QObject):
         indicador = IndicadorJanelamento2D(renderer)
         indicador.text_actor.SetVisibility(False)
         self.indicadores[nome_plano] = indicador
-        indicador.atualizar_valores(2000, 400)
+        indicador.atualizar_valores(ww_ini, wl_ini)
         self.hud.instalar_hud_4_cantos(nome_plano, renderer)
         renderer.ResetCameraClippingRange()
 
@@ -373,8 +386,11 @@ class Navegador2D(QObject):
     def atualizar_janelamento(self, visao: str, ww: float, wl: float) -> None:
         if visao in self.atores:
             ator = self.atores[visao]
-            ator.GetProperty().SetColorWindow(ww)
-            ator.GetProperty().SetColorLevel(wl)
+            prop = ator.GetProperty()
+            prop.SetColorWindow(float(ww))
+            prop.SetColorLevel(float(wl))
+            prop.Modified()
+            ator.Modified()
             if visao in self.indicadores:
                 self.indicadores[visao].atualizar_valores(ww, wl)
             self.hud.atualizar_overlays_viewport(visao)

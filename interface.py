@@ -78,17 +78,32 @@ def _atualizar_dialogo_progresso(
     if total <= 0:
         dlg = getattr(window, "progresso_dialog", None)
         if dlg is not None:
+            window.progresso_dialog = None
             try:
                 dlg.canceled.disconnect()
             except Exception:
                 pass
-            dlg.close()
-            window.progresso_dialog = None
+            try:
+                dlg.blockSignals(True)
+                dlg.reset()  # interrompe o forceTimer interno de 4s do QProgressDialog no Qt6
+                dlg.hide()
+                dlg.close()
+                dlg.setParent(None)
+                dlg.deleteLater()
+            except RuntimeError:
+                pass
+            try:
+                window.activateWindow()
+            except Exception:
+                pass
         return
 
     if getattr(window, "progresso_dialog", None) is None:
+        if atual >= total:
+            return
         dlg = QProgressDialog(mensagem, "Cancelar", 0, max(1, total), window)
         dlg.setWindowTitle(titulo)
+        dlg.setMinimumDuration(0)
         dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.setAutoClose(False)
         dlg.setAutoReset(False)
@@ -99,7 +114,7 @@ def _atualizar_dialogo_progresso(
     dlg = window.progresso_dialog
     if dlg is not None:
         dlg.setMaximum(max(1, total))
-        dlg.setValue(atual)
+        dlg.setValue(min(atual, max(1, total)))
 
 
 class MainWindow(QMainWindow):
@@ -189,6 +204,9 @@ class MainWindow(QMainWindow):
         self.list_series: Any = None
         self._ultima_mensagem_status: str = ""
         self._hw_probe_agendado: bool = False
+        self._hw_probe_timer: Optional[QTimer] = None
+        self._cursor_espera_ativo: bool = False
+        self._fechando: bool = False
 
         cleanup_orphan_session_caches()
         atexit.register(self.gerenciador_cd.limpar_diretorios_temporarios)
@@ -214,6 +232,12 @@ class MainWindow(QMainWindow):
         self.on_status_mensagem(tr("msg_idioma_aplicado"))
 
     def closeEvent(self, event: Any) -> None:
+        self._fechando = True
+        if self._hw_probe_timer is not None:
+            self._hw_probe_timer.stop()
+        tmr_def = getattr(self, "_deferred_render_timer", None)
+        if tmr_def is not None:
+            tmr_def.stop()
         if hasattr(self, "render_scheduler") and self.render_scheduler is not None:
             self.render_scheduler.cancel_all()
         coord = getattr(self, "coordenador_navegacao", None)
@@ -235,7 +259,13 @@ class MainWindow(QMainWindow):
             top_bar.atualizar_densidade(self.width())
         if not self._hw_probe_agendado:
             self._hw_probe_agendado = True
-            QTimer.singleShot(120, lambda: None if self.isHidden() else _sondar_hardware_ativo(self))
+            tmr = QTimer(self)
+            tmr.setSingleShot(True)
+            tmr.timeout.connect(
+                lambda: None if (self._fechando or self.isHidden()) else _sondar_hardware_ativo(self)
+            )
+            self._hw_probe_timer = tmr
+            tmr.start(120)
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
@@ -247,9 +277,11 @@ class MainWindow(QMainWindow):
         self._ultima_mensagem_status = str(msg or "")
 
     def on_cursor_espera(self, espera: bool) -> None:
-        if espera:
+        if espera and not self._cursor_espera_ativo:
+            self._cursor_espera_ativo = True
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        else:
+        elif not espera and self._cursor_espera_ativo:
+            self._cursor_espera_ativo = False
             QApplication.restoreOverrideCursor()
 
     def mostrar_atalhos_clinicos(self, aba_inicial: int = 0) -> None:

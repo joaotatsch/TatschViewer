@@ -231,7 +231,7 @@ class AtlasEducationalSidebar(QWidget):
         self.lista_estruturas.itemClicked.connect(self._on_lista_item_clicked)
         root.addWidget(self.lista_estruturas, stretch=2)
 
-        lbl_ref = QLabel("Ref. educativa MNI152 (Harvard-Oxford / AAL / Tatu). Registro aproximado por caixa craniana.", self)
+        lbl_ref = QLabel("Atlas educativo de referência (MNI152). Registro afim aproximado à caixa craniana — uso exclusivo didático.", self)
         lbl_ref.setWordWrap(True)
         lbl_ref.setStyleSheet("color: #607089; font-size: 9px;")
         root.addWidget(lbl_ref)

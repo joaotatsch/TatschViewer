@@ -1,27 +1,28 @@
 # -*- coding: utf-8 -*-
 """
 Botões de ferramenta estilo RadiAnt (`MultiButtonToolButton`) com atribuição direta
-por clique Esquerdo, Meio ou Direito na barra principal e micro-badges visuais
-(`E`/`L` azul `#00a8ff`, `M` verde `#10b981`, `D`/`R` âmbar `#f59e0b`).
+por clique Esquerdo, Meio ou Direito na barra principal e selos SVG de silhueta de mouse
+com o botão ativo pintado (`mouse_left` azul `#00a8ff`, `mouse_middle` verde `#10b981`,
+`mouse_right` âmbar `#f59e0b`).
 """
 from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QFont, QMouseEvent, QPainter, QPaintEvent, QPen, QPolygonF
+from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPaintEvent, QPen, QPolygonF
 from PyQt6.QtWidgets import QStyle, QStyleOptionToolButton, QToolButton, QWidget
 
 from core.navigation_bindings import TOOL_NAME_TO_ACTION, MouseNavigationConfig
 from core.viewer_store import ViewerStore
 from traducoes import tr
-from ui.mouse_quick_popover import MouseQuickPopover, is_en
-from ui.toolbar_icons import obter_icone_toolbar
+from ui.mouse_quick_popover import MouseQuickPopover
+from ui.toolbar_icons import obter_icone_toolbar, obter_svg_renderer_toolbar
 
-_BADGE_COLORS: Dict[str, Tuple[str, str]] = {
-    "left": ("#00a8ff", "#07131e"),
-    "middle": ("#10b981", "#051912"),
-    "right": ("#f59e0b", "#1c1204"),
+_MOUSE_SVG_KEYS: Dict[str, str] = {
+    "left": "mouse_left",
+    "middle": "mouse_middle",
+    "right": "mouse_right",
 }
 
 _BUTTON_TO_FIELD: Dict[Qt.MouseButton, str] = {
@@ -39,15 +40,6 @@ _MODE_TO_ACTION: Dict[str, str] = {
 _ACTION_TO_MODE: Dict[str, str] = {v: k for k, v in _MODE_TO_ACTION.items()}
 
 
-def _badge_letter(button_id: str) -> str:
-    en = is_en()
-    if button_id == "left":
-        return "L" if en else "E"
-    if button_id == "right":
-        return "R" if en else "D"
-    return "M"
-
-
 def _button_label_human(button_id: str) -> str:
     if button_id == "left":
         return str(tr("mouse_btn_esq_nome"))
@@ -59,9 +51,9 @@ def _button_label_human(button_id: str) -> str:
 class MultiButtonToolButton(QToolButton):
     """
     Botão clínico da toolbar com atribuição direta ao mouse:
-    - Clique Esquerdo -> `left_drag` (badge azul `E`/`L`)
-    - Clique do Meio -> `middle_drag` (badge verde `M`)
-    - Clique Direito -> `right_drag` (badge âmbar `D`/`R`, suprimindo menu de contexto)
+    - Clique Esquerdo -> `left_drag` (SVG `mouse_left` com botão esquerdo azul `#00a8ff`)
+    - Clique do Meio -> `middle_drag` (SVG `mouse_middle` com scroll verde `#10b981`)
+    - Clique Direito -> `right_drag` (SVG `mouse_right` com botão direito âmbar `#f59e0b`)
     Quando `split_menu=True` (`Janela`), clicar na seta `▾` (`SC_ToolButtonMenu`) abre
     o menu de presets CT/RM enquanto clicar no corpo atribui `window_level` ao botão clicado.
     """
@@ -107,6 +99,10 @@ class MultiButtonToolButton(QToolButton):
     @property
     def bound_buttons(self) -> Tuple[str, ...]:
         return self._bound_buttons
+
+    @property
+    def bound_mouse_svg_keys(self) -> Tuple[str, ...]:
+        return tuple(_MOUSE_SVG_KEYS[b] for b in self._bound_buttons if b in _MOUSE_SVG_KEYS)
 
     def set_extra_tooltip_line(self, linha: str) -> None:
         self._extra_tooltip_line = str(linha or "").strip()
@@ -192,58 +188,59 @@ class MultiButtonToolButton(QToolButton):
     def paintEvent(self, event: Optional[QPaintEvent]) -> None:
         super().paintEvent(event)
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        right_limit = float(self.width()) - 2.0
-        if self._split_menu and self.menu() is not None:
-            opt = QStyleOptionToolButton()
-            self.initStyleOption(opt)
-            st = self.style()
-            if st is not None:
-                mrect = st.subControlRect(
-                    QStyle.ComplexControl.CC_ToolButton,
-                    opt,
-                    QStyle.SubControl.SC_ToolButtonMenu,
-                    self,
-                )
-                if mrect.isValid():
-                    right_limit = float(mrect.left()) - 2.0
-                    cx = float(mrect.center().x()) + 0.5
-                    cy = float(mrect.center().y()) + 0.5
-                    tri = QPolygonF(
-                        [
-                            QPointF(cx - 3.2, cy - 1.6),
-                            QPointF(cx + 3.2, cy - 1.6),
-                            QPointF(cx, cy + 2.4),
-                        ]
+            right_limit = float(self.width()) - 2.0
+            if self._split_menu and self.menu() is not None:
+                opt = QStyleOptionToolButton()
+                self.initStyleOption(opt)
+                st = self.style()
+                if st is not None:
+                    mrect = st.subControlRect(
+                        QStyle.ComplexControl.CC_ToolButton,
+                        opt,
+                        QStyle.SubControl.SC_ToolButtonMenu,
+                        self,
                     )
-                    painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QBrush(QColor("#cbd5e1")))
-                    painter.drawPolygon(tri)
+                    if mrect.isValid():
+                        right_limit = float(mrect.left()) - 2.0
+                        cx = float(mrect.center().x()) + 0.5
+                        cy = float(mrect.center().y()) + 0.5
+                        tri = QPolygonF(
+                            [
+                                QPointF(cx - 3.2, cy - 1.6),
+                                QPointF(cx + 3.2, cy - 1.6),
+                                QPointF(cx, cy + 2.4),
+                            ]
+                        )
+                        painter.setPen(Qt.PenStyle.NoPen)
+                        painter.setBrush(QBrush(QColor("#cbd5e1")))
+                        painter.drawPolygon(tri)
 
-        if self._bound_buttons:
-            badge_w = 11.0
-            badge_h = 11.0
-            gap = 1.5
-            n = len(self._bound_buttons)
-            total_w = n * badge_w + max(0, n - 1) * gap
-            start_x = max(2.0, right_limit - total_w)
-            y = float(self.height()) - badge_h - 1.5
+            if self._bound_buttons:
+                badge_w = 13.0
+                badge_h = 15.0
+                gap = 1.0
+                n = len(self._bound_buttons)
+                total_w = n * badge_w + max(0, n - 1) * gap
+                start_x = max(1.0, right_limit - total_w)
+                y = float(self.height()) - badge_h - 1.0
 
-            font = QFont("Segoe UI", 7)
-            font.setBold(True)
-            painter.setFont(font)
-
-            for idx, b_id in enumerate(self._bound_buttons):
-                bg_hex, fg_hex = _BADGE_COLORS.get(b_id, ("#00a8ff", "#ffffff"))
-                rect = QRectF(start_x + idx * (badge_w + gap), y, badge_w, badge_h)
-                painter.setPen(QPen(QColor("#0d1117"), 0.8))
-                painter.setBrush(QBrush(QColor(bg_hex)))
-                painter.drawRoundedRect(rect, 3.0, 3.0)
-                painter.setPen(QColor(fg_hex))
-                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, _badge_letter(b_id))
-
-        painter.end()
+                for idx, b_id in enumerate(self._bound_buttons):
+                    svg_key = _MOUSE_SVG_KEYS.get(b_id, "mouse_left")
+                    rect = QRectF(start_x + idx * (badge_w + gap), y, badge_w, badge_h)
+                    painter.setPen(QPen(QColor("#243044"), 0.7))
+                    painter.setBrush(QBrush(QColor(11, 15, 23, 215)))
+                    painter.drawRoundedRect(rect, 3.5, 3.5)
+                    svg_rect = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+                    svg_renderer = obter_svg_renderer_toolbar(svg_key)
+                    if svg_renderer is not None:
+                        svg_renderer.render(painter, svg_rect)
+                    else:
+                        obter_icone_toolbar(svg_key).paint(painter, svg_rect.toRect(), Qt.AlignmentFlag.AlignCenter)
+        finally:
+            painter.end()
 
 
 class RadiAntMouseToolbarController(QObject):

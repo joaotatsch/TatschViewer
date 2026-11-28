@@ -328,14 +328,14 @@ def enriquecer_hud_e_aplicar_protocolo(
     modo_layout_alvo = protocolo.layout_mode if meta_enriquecida.get("virtual") else "3-up-1plus2"
 
     def _call_no_render(fn: Any, *args: Any) -> None:
-        try:
-            fn(*args, render=False)
-        except TypeError:
-            fn(*args)
+        try: fn(*args, render=False)
+        except TypeError: fn(*args)
 
+    primeira_exibicao = False
     if hasattr(main_window, "coordenador_exibicao") and hasattr(main_window.coordenador_exibicao, "widget_layout_ativo"):
+        primeira_exibicao = not hasattr(main_window, "centralWidget") or main_window.centralWidget() is not main_window.coordenador_exibicao
         main_window.coordenador_exibicao.show()
-        if not hasattr(main_window, "centralWidget") or main_window.centralWidget() is not main_window.coordenador_exibicao:
+        if primeira_exibicao:
             main_window.setCentralWidget(main_window.coordenador_exibicao)
         if not getattr(main_window, "_layout_explicitamente_escolhido", False):
             logger.info("Hanging Protocol selecionado: %s -> %s", protocolo.id, modo_layout_alvo)
@@ -344,31 +344,28 @@ def enriquecer_hud_e_aplicar_protocolo(
             else:
                 main_window.gerenciador_layouts.alterar_layout_modo(modo_layout_alvo)
             btn_sync = getattr(main_window, "btn_sync_scroll", None)
-            if btn_sync is not None:
-                if bool(btn_sync.isChecked()) != bool(protocolo.sync_scroll):
-                    btn_sync.setChecked(protocolo.sync_scroll)
-            else:
+            if btn_sync is not None and bool(btn_sync.isChecked()) != bool(protocolo.sync_scroll):
+                btn_sync.setChecked(protocolo.sync_scroll)
+            elif btn_sync is None:
                 _call_no_render(main_window.gerenciador_layouts.on_sync_scroll_toggled, protocolo.sync_scroll)
 
-    is_mr_ui = meta_enriquecida.get("Modality", "") == "MR"
-    ww_3d, wl_3d = 500.0, 150.0
+    is_mr_ui, ww_3d, wl_3d = meta_enriquecida.get("Modality", "") == "MR", 500.0, 150.0
     if meta_enriquecida.get("virtual") and protocolo.default_preset:
         _call_no_render(main_window.gerenciador_ferramentas.aplicar_preset_por_nome, protocolo.default_preset)
         from ui.config_presets import obter_preset_clinico
-
         p_cfg = obter_preset_clinico(protocolo.default_preset)
-        if p_cfg:
-            ww_3d, wl_3d = float(p_cfg["ww"]), float(p_cfg["wl"])
+        if p_cfg: ww_3d, wl_3d = float(p_cfg["ww"]), float(p_cfg["wl"])
     else:
         if "WindowWidth" not in meta_enriquecida or "WindowCenter" not in meta_enriquecida:
             dec_auto = inferir_janelamento_automatico(meta_enriquecida)
             if dec_auto is not None:
                 meta_enriquecida["WindowWidth"], meta_enriquecida["WindowCenter"] = dec_auto.window_width, dec_auto.window_level
-                if dec_auto.preset_key:
-                    meta_enriquecida["AutoWindowPreset"] = dec_auto.preset_key
+                if dec_auto.preset_key: meta_enriquecida["AutoWindowPreset"] = dec_auto.preset_key
         if "WindowWidth" in meta_enriquecida and "WindowCenter" in meta_enriquecida:
             ww_3d, wl_3d = float(meta_enriquecida["WindowWidth"]), float(meta_enriquecida["WindowCenter"])
             _call_no_render(main_window.gerenciador_ferramentas.aplicar_ww_wl, ww_3d, wl_3d)
+            from controladores.presets_e_camera import atualizar_tooltip_presets, formatar_wl_curto
+            atualizar_tooltip_presets(main_window, f"Auto W/L ({formatar_wl_curto(ww_3d, wl_3d)})")
         elif protocolo.default_preset and not is_mr_ui:
             _call_no_render(main_window.gerenciador_ferramentas.aplicar_preset_por_nome, protocolo.default_preset)
         elif not is_mr_ui:
@@ -381,10 +378,8 @@ def enriquecer_hud_e_aplicar_protocolo(
             if seq_mr == "TOF" and hasattr(coord_nav_atual, "definir_preset_3d"):
                 coord_nav_atual.definir_preset_3d("mr_tof")
             else:
-                if hasattr(coord_nav_atual, "definir_preset_3d"):
-                    coord_nav_atual.definir_preset_3d(None)
-                if hasattr(coord_nav_atual, "definir_transfer_3d"):
-                    coord_nav_atual.definir_transfer_3d(ww_3d, wl_3d, is_mr=True)
+                if hasattr(coord_nav_atual, "definir_preset_3d"): coord_nav_atual.definir_preset_3d(None)
+                if hasattr(coord_nav_atual, "definir_transfer_3d"): coord_nav_atual.definir_transfer_3d(ww_3d, wl_3d, is_mr=True)
         elif protocolo.preset_3d in ("angio", "dsa", "anatomico") and hasattr(coord_nav_atual, "definir_preset_3d"):
             coord_nav_atual.definir_preset_3d(protocolo.preset_3d)
         elif hasattr(coord_nav_atual, "definir_transfer_3d"):
@@ -394,57 +389,61 @@ def enriquecer_hud_e_aplicar_protocolo(
 
     profiler = get_load_profiler()
     if trace_id is not None:
-        profiler.record_series_stage(
-            trace_id, "vtk_pipeline_setup", (time.perf_counter() - t_hud_ini) * 1000.0,
-            f"HUD + layout {modo_layout_alvo} + presets", accumulate=True,
-        )
+        profiler.record_series_stage(trace_id, "vtk_pipeline_setup", (time.perf_counter() - t_hud_ini) * 1000.0, f"HUD + layout {modo_layout_alvo} + presets", accumulate=True)
 
     t_render, n_vp_render = time.perf_counter(), 0
     if hasattr(main_window.coordenador_exibicao.widget_layout_ativo, "visoes"):
-        primeiro_visivel, primeiro_rw_renderizado = None, None
-        for quadrante in main_window.coordenador_exibicao.widget_layout_ativo.visoes.values():
-            if quadrante.isHidden():
-                continue
-            if primeiro_visivel is None:
-                primeiro_visivel = quadrante
+        primeiro_visivel, primeiro_rw_renderizado, vtk_ref = None, None, getattr(main_window, "vtk_image_ativa", None)
+        for nome_v, quadrante in main_window.coordenador_exibicao.widget_layout_ativo.visoes.items():
+            if quadrante.isHidden(): continue
+            if primeiro_visivel is None: primeiro_visivel = quadrante
+            if vtk_ref is not None and hasattr(quadrante, "sincronizar_scrollbar") and coord_nav_atual is not None:
+                plano_q = getattr(coord_nav_atual.navegador_2d, "planos", {}).get(nome_v)
+                if plano_q is not None: quadrante.sincronizar_scrollbar(plano_q, vtk_ref)
             interactor = getattr(quadrante, "interactor", None)
             if interactor is not None and interactor.GetRenderWindow():
-                rw = interactor.GetRenderWindow()
-                rw.Render()
-                n_vp_render += 1
-                if primeiro_rw_renderizado is None:
-                    primeiro_rw_renderizado = rw
+                rw = interactor.GetRenderWindow(); rw.Render(); n_vp_render += 1
+                if primeiro_rw_renderizado is None: primeiro_rw_renderizado = rw
         if primeiro_rw_renderizado is not None and is_profile_pending(get_active_hardware_profile()):
             detect_hardware_profile(primeiro_rw_renderizado)
         if primeiro_visivel is not None and hasattr(main_window, "gerenciador_layouts"):
             main_window.gerenciador_layouts.definir_quadrante_ativo(primeiro_visivel)
 
     if trace_id is not None:
-        profiler.record_series_stage(
-            trace_id, "first_vtk_render", (time.perf_counter() - t_render) * 1000.0,
-            f"final render ({n_vp_render} vp visíveis)", accumulate=True,
-        )
+        profiler.record_series_stage(trace_id, "first_vtk_render", (time.perf_counter() - t_render) * 1000.0, f"final render ({n_vp_render} vp visíveis)", accumulate=True)
         profiler.finish_series_load(trace_id, log_summary=True, modality=str(meta_enriquecida.get("Modality", "") or ""))
 
     list_series_w = getattr(main_window, "list_series", None)
     if not is_foreground_load_active() and list_series_w is not None and hasattr(list_series_w, "iniciar_fila_thumbnails"):
         list_series_w.iniciar_fila_thumbnails(max_concurrent=2)
 
-    def _deferred_update_3d() -> None:
+    def _deferred_sync_and_render() -> None:
         try:
+            if not _qt_obj_vivo(main_window) or getattr(main_window, "_fechando", False):
+                return
+            if hasattr(main_window, "isVisible") and not main_window.isVisible():
+                return
             cn = getattr(main_window, "coordenador_navegacao", None)
-            if cn is not None and hasattr(cn, "navegador_3d") and cn.navegador_3d.volume_ator:
-                m3d = cn.navegador_3d.volume_ator.GetMapper()
-                if m3d:
-                    m3d.Update()
             lay = getattr(getattr(main_window, "coordenador_exibicao", None), "widget_layout_ativo", None)
             vis = getattr(lay, "visoes", {}) if lay is not None and _qt_obj_vivo(lay) else {}
+            if cn is not None and hasattr(cn, "navegador_2d") and primeira_exibicao:
+                for nome_v, q in vis.items():
+                    if nome_v == "3D" or not _qt_obj_vivo(q) or not q.isVisible(): continue
+                    if hasattr(cn.navegador_2d, "resetar_camera_visao"): cn.navegador_2d.resetar_camera_visao(nome_v)
+                    inter = getattr(q, "interactor", None)
+                    if inter is not None and _qt_obj_vivo(inter) and inter.GetRenderWindow(): inter.GetRenderWindow().Render()
+            if cn is not None and hasattr(cn, "navegador_3d") and cn.navegador_3d.volume_ator:
+                m3d = cn.navegador_3d.volume_ator.GetMapper()
+                if m3d: m3d.Update()
             q3d = vis.get("3D")
-            if q3d is not None and _qt_obj_vivo(q3d) and not q3d.isHidden():
+            if q3d is not None and _qt_obj_vivo(q3d) and q3d.isVisible():
                 i3d = getattr(q3d, "interactor", None)
-                if i3d is not None and _qt_obj_vivo(i3d) and i3d.GetRenderWindow():
-                    i3d.GetRenderWindow().Render()
+                if i3d is not None and _qt_obj_vivo(i3d) and i3d.GetRenderWindow(): i3d.GetRenderWindow().Render()
         except RuntimeError:
             pass
 
-    QTimer.singleShot(100, _deferred_update_3d)
+    tmr_def = QTimer(as_qobject(main_window))
+    tmr_def.setSingleShot(True)
+    tmr_def.timeout.connect(_deferred_sync_and_render)
+    setattr(main_window, "_deferred_render_timer", tmr_def)
+    tmr_def.start(0 if primeira_exibicao else 100)

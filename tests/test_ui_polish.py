@@ -540,8 +540,9 @@ def test_consistencia_hud_3up_contraste_leave_hu_e_enquadramento_10pct(qapp: QAp
         assert "Im " in (bl.GetInput() or "")
         assert "W:" in (bl.GetInput() or "")
         assert "Zoom:" in (br.GetInput() or "")
-        assert tuple(bl.GetPositionCoordinate().GetValue()[:2]) == (12.0, 10.0)
-        assert tuple(br.GetPositionCoordinate().GetValue()[:2]) == (-12.0, 10.0)
+        assert tuple(bl.GetPositionCoordinate().GetValue()[:2]) == (12.0, 18.0)
+        assert tuple(br.GetPositionCoordinate().GetValue()[:2]) == (-12.0, 18.0)
+        assert tuple(coord.navegador_2d.bussola_actors[plano]["base"].GetPositionCoordinate().GetValue()[:2]) == (0.0, 18.0)
 
         max_c = calcular_max_chars_hud(480)
         for linha in (tl.GetInput() or "").splitlines():

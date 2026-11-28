@@ -184,10 +184,23 @@ class TaskRunner(QObject):
         fn: Callable[[TaskContext], Any],
         name: str = "background_task",
         throttle_ms: int = 50,
+        *,
+        on_progress: Optional[Callable[[int, int, str], None]] = None,
+        on_finished: Optional[Callable[[Any], None]] = None,
+        on_error: Optional[Callable[[str], None]] = None,
+        on_cancelled: Optional[Callable[[], None]] = None,
     ) -> TaskHandle:
         task_id = uuid.uuid4().hex[:10]
         token = CancellationToken()
         signals = TaskSignals()
+        if on_progress is not None:
+            signals.progress.connect(on_progress)
+        if on_finished is not None:
+            signals.finished.connect(on_finished)
+        if on_error is not None:
+            signals.error.connect(on_error)
+        if on_cancelled is not None:
+            signals.cancelled.connect(on_cancelled)
         runnable = ManagedTask(
             task_id=task_id,
             name=name,

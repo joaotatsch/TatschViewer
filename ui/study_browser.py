@@ -327,8 +327,6 @@ class StudyBrowserWidget(QTreeWidget):
                 ctx.check_cancelled()
                 return thumb_fn(path, 64)
 
-            handle = self._task_runner.submit(_worker, name=f"thumb_{series_key[:8]}")
-
             def _concluir_slot(res: Any = None, skey: str = series_key, expected_gen: int = gen) -> None:
                 if expected_gen != self._thumb_generation:
                     return
@@ -354,9 +352,12 @@ class StudyBrowserWidget(QTreeWidget):
                         f"{self._thumb_total} series, max_concurrent={self._thumb_max_concurrent}",
                     )
 
-            handle.signals.finished.connect(_concluir_slot)
-            handle.signals.error.connect(lambda _msg, cb=_concluir_slot: cb(None))
-            handle.signals.cancelled.connect(lambda cb=_concluir_slot: cb(None))
+            def _erro_slot(_msg: str, cb: Callable[[Any], None] = _concluir_slot) -> None: cb(None)
+            def _cancel_slot(cb: Callable[[Any], None] = _concluir_slot) -> None: cb(None)
+            self._task_runner.submit(
+                _worker, name=f"thumb_{series_key[:8]}",
+                on_finished=_concluir_slot, on_error=_erro_slot, on_cancelled=_cancel_slot,
+            )
 
     def addItem(self, item_or_label: Any) -> None:
         """Suporte compatível para adição de séries virtuais (`[SUB]`) geradas em RAM."""

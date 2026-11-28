@@ -98,80 +98,130 @@ class AtlasHitResult:
     world_ras_mm: Tuple[float, float, float]
 
 
+def _voxel_indices_para_mundo_ras(
+    coords_zyx: np.ndarray,
+    sub_shape: Tuple[int, int, int],
+    strides_zyx: Tuple[int, int, int],
+    volume_bounds_ras: Tuple[float, float, float, float, float, float],
+    origin_ras: Optional[Tuple[float, float, float]] = None,
+    spacing: Optional[Tuple[float, float, float]] = None,
+    direction_vtk: Optional[Sequence[float]] = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Converte índices subamostrados `(iz, iy, ix)` de `np_array` para coordenadas físicas RAS (mm)
+    respeitando integralmente `origin_ras`, `spacing` e `DirectionMatrix` do VTK (`LPS -> RAS`).
+    """
+    sz, sy, sx = strides_zyx
+    if origin_ras is not None and spacing is not None and direction_vtk is not None and len(direction_vtk) == 9:
+        vx = (coords_zyx[:, 2].astype(np.float64) * float(sx)) * float(spacing[0])
+        vy = (coords_zyx[:, 1].astype(np.float64) * float(sy)) * float(spacing[1])
+        vz = (coords_zyx[:, 0].astype(np.float64) * float(sz)) * float(spacing[2])
+        d = np.asarray(direction_vtk, dtype=np.float64).reshape(3, 3)
+        ox, oy, oz = float(origin_ras[0]), float(origin_ras[1]), float(origin_ras[2])
+        wx = ox + d[0, 0] * vx + d[0, 1] * vy + d[0, 2] * vz
+        wy = oy + d[1, 0] * vx + d[1, 1] * vy + d[1, 2] * vz
+        wz = oz + d[2, 0] * vx + d[2, 1] * vy + d[2, 2] * vz
+        return wx, wy, wz
+
+    bx0, bx1, by0, by1, bz0, bz1 = volume_bounds_ras
+    nz_s, ny_s, nx_s = sub_shape
+    wx = bx0 + (coords_zyx[:, 2].astype(np.float64) / max(1.0, float(nx_s - 1))) * (bx1 - bx0)
+    wy = by0 + (coords_zyx[:, 1].astype(np.float64) / max(1.0, float(ny_s - 1))) * (by1 - by0)
+    wz = bz0 + (coords_zyx[:, 0].astype(np.float64) / max(1.0, float(nz_s - 1))) * (bz1 - bz0)
+    return wx, wy, wz
+
+
 def _estimar_bounds_intracraniano(
     np_array: Optional[np.ndarray],
     volume_bounds_ras: Tuple[float, float, float, float, float, float],
     modality: str = "CT",
+    *,
+    origin_ras: Optional[Tuple[float, float, float]] = None,
+    spacing: Optional[Tuple[float, float, float]] = None,
+    direction_vtk: Optional[Sequence[float]] = None,
 ) -> Tuple[float, float, float, float, float, float]:
     """
-    Estima a caixa craniana/encefálica real do paciente em coordenadas RAS (`< 15 ms`).
-    Se o exame incluir pescoço (ex.: Angio-TC crânio+pescoço com `span_z > 175 mm`),
-    alinha o topo ao vértex craniano (`145 mm` de altura encefálica).
+    Estima a caixa intracraniana real do paciente em coordenadas VTK RAS (`< 15 ms`):
+    - Usa `origin_ras + D_vtk @ (idx * spacing)` para respeitar `LPS -> RAS` e qualquer direção DICOM.
+    - Em TC, isola a calota craniana densa (`> 380 HU`, rejeitando mesa/suporte) e ajusta X/Y na
+      banda supratentorial (`[z_vertex - 95, z_vertex - 15] mm`), evitando distorção por nariz,
+      maxila, mandíbula ou ombros, com recuo para a tábua interna (~6 mm) e altura encefálica padrão (138 mm).
     """
     bx0, bx1, by0, by1, bz0, bz1 = (float(v) for v in volume_bounds_ras)
     if np_array is None or np_array.ndim != 3 or np_array.size == 0:
         return (bx0, bx1, by0, by1, bz0, bz1)
 
     nz, ny, nx = np_array.shape
-    sz = max(1, nz // 48)
-    sy = max(1, ny // 64)
-    sx = max(1, nx // 64)
+    sz = max(1, nz // 56)
+    sy = max(1, ny // 72)
+    sx = max(1, nx // 72)
     sub = np_array[::sz, ::sy, ::sx]
 
     mod = str(modality or "CT").strip().upper()
+    used_skull = False
     if mod == "CT":
-        # Tecido craniano/encefálico (evita ar < -200 e artefatos metálicos extremos)
-        fg = (sub > -150) & (sub < 1800)
-        # Se houver calota óssea (> 300 HU), refina o topo e largura pelo crânio real
-        skull = (sub > 250) & (sub < 2200)
-        mask = skull if int(np.count_nonzero(skull)) >= 64 else fg
+        skull = (sub > 380) & (sub < 2500)
+        if int(np.count_nonzero(skull)) >= 64:
+            mask = skull
+            used_skull = True
+        else:
+            brain_soft = (sub > 10) & (sub < 120)
+            mask = brain_soft if int(np.count_nonzero(brain_soft)) >= 64 else ((sub > -150) & (sub < 1800))
     else:
         sub_f = sub.astype(np.float32, copy=False)
         vmax = float(np.percentile(sub_f, 99.0))
         vmin = float(np.min(sub_f))
-        thresh = vmin + 0.12 * max(1e-6, vmax - vmin)
-        mask = sub_f > thresh
+        mask = sub_f > (vmin + 0.14 * max(1e-6, vmax - vmin))
 
     coords = np.argwhere(mask)
     if coords.shape[0] < 32:
         return (bx0, bx1, by0, by1, bz0, bz1)
 
-    # Recorta outliers (mesa de TC / ruído de borda) usando percentis 2–98%
-    z_lo, z_hi = np.percentile(coords[:, 0], [2.0, 98.5])
-    y_lo, y_hi = np.percentile(coords[:, 1], [3.0, 97.0])
-    x_lo, x_hi = np.percentile(coords[:, 2], [3.0, 97.0])
+    wx, wy, wz = _voxel_indices_para_mundo_ras(
+        coords,
+        (int(sub.shape[0]), int(sub.shape[1]), int(sub.shape[2])),
+        (sz, sy, sx),
+        (bx0, bx1, by0, by1, bz0, bz1),
+        origin_ras=origin_ras,
+        spacing=spacing,
+        direction_vtk=direction_vtk,
+    )
 
-    def _map(idx_f: float, n_sub: int, lo_mm: float, hi_mm: float) -> float:
-        frac = float(idx_f) / max(1.0, float(n_sub - 1))
-        return lo_mm + frac * (hi_mm - lo_mm)
+    z_low = float(np.percentile(wz, 1.5))
+    z_vertex = float(np.percentile(wz, 99.2))
+    span_z_raw = z_vertex - z_low
 
-    px0 = _map(x_lo, sub.shape[2], bx0, bx1)
-    px1 = _map(x_hi, sub.shape[2], bx0, bx1)
-    py0 = _map(y_lo, sub.shape[1], by0, by1)
-    py1 = _map(y_hi, sub.shape[1], by0, by1)
-    pz0 = _map(z_lo, sub.shape[0], bz0, bz1)
-    pz1 = _map(z_hi, sub.shape[0], bz0, bz1)
+    # Ancora o polo superior no vértex da tábua interna e limita a altura ao encéfalo MNI (~138 mm)
+    if used_skull:
+        pz1 = z_vertex - min(6.0, span_z_raw * 0.045)
+        if span_z_raw > 148.0:
+            pz0 = pz1 - 138.0
+        elif span_z_raw >= 105.0:
+            pz0 = max(z_low + 4.0, pz1 - 138.0)
+        else:
+            pz0 = z_low
+    else:
+        pz1 = z_vertex - min(5.0, span_z_raw * 0.035)
+        pz0 = (pz1 - 138.0) if span_z_raw > 152.0 else z_low
 
-    # Se for Angio-TC crânio+pescoço (altura > 175 mm), ancora no vértex craniano (145 mm)
-    if (pz1 - pz0) > 175.0:
-        pz0 = pz1 - 145.0
-        # Reestima X/Y apenas na fatia craniana superior para não incluir ombros
-        z_cut_idx = int(max(0, min(sub.shape[0] - 1, round(((pz0 - bz0) / max(1e-3, bz1 - bz0)) * (sub.shape[0] - 1)))))
-        coords_head = coords[coords[:, 0] >= z_cut_idx]
-        if coords_head.shape[0] >= 32:
-            y_lo, y_hi = np.percentile(coords_head[:, 1], [3.0, 97.0])
-            x_lo, x_hi = np.percentile(coords_head[:, 2], [3.0, 97.0])
-            px0 = _map(x_lo, sub.shape[2], bx0, bx1)
-            px1 = _map(x_hi, sub.shape[2], bx0, bx1)
-            py0 = _map(y_lo, sub.shape[1], by0, by1)
-            py1 = _map(y_hi, sub.shape[1], by0, by1)
+    # Ajusta X/Y preferencialmente na banda da calota supratentorial (acima de órbitas/maxila/ombros)
+    vault_mask = (wz >= (z_vertex - 95.0)) & (wz <= (z_vertex - 15.0))
+    if int(np.count_nonzero(vault_mask)) >= 48:
+        wx_fit, wy_fit = wx[vault_mask], wy[vault_mask]
+    else:
+        head_mask = wz >= pz0
+        wx_fit = wx[head_mask] if int(np.count_nonzero(head_mask)) >= 32 else wx
+        wy_fit = wy[head_mask] if int(np.count_nonzero(head_mask)) >= 32 else wy
 
-    # Margem interna sutil (~5%) quando usando calota óssea para encaixar o parênquima
-    if mod == "CT":
-        dx, dy, dz = (px1 - px0) * 0.05, (py1 - py0) * 0.05, (pz1 - pz0) * 0.04
-        px0, px1 = px0 + dx, px1 - dx
-        py0, py1 = py0 + dy, py1 - dy
-        pz1 = pz1 - dz
+    px0, px1 = (float(v) for v in np.percentile(wx_fit, [1.5, 98.5]))
+    py0, py1 = (float(v) for v in np.percentile(wy_fit, [1.5, 98.5]))
+
+    # Recuo anatômico da tábua externa/couro cabeludo para o contorno cortical interno
+    frac_inset = 0.045 if used_skull else 0.04
+    inset_x = min(6.5, (px1 - px0) * frac_inset)
+    inset_y = min(6.5, (py1 - py0) * frac_inset)
+    px0, px1 = px0 + inset_x, px1 - inset_x
+    py0, py1 = py0 + inset_y, py1 - inset_y
 
     if (px1 - px0) < 40.0 or (py1 - py0) < 40.0 or (pz1 - pz0) < 30.0:
         return (bx0, bx1, by0, by1, bz0, bz1)
@@ -209,8 +259,19 @@ class AtlasEngine:
         np_array: Optional[np.ndarray],
         volume_bounds_ras: Tuple[float, float, float, float, float, float],
         modality: str = "CT",
+        *,
+        origin_ras: Optional[Tuple[float, float, float]] = None,
+        spacing: Optional[Tuple[float, float, float]] = None,
+        direction_vtk: Optional[Sequence[float]] = None,
     ) -> AtlasRegistration:
-        bounds_brain = _estimar_bounds_intracraniano(np_array, volume_bounds_ras, modality=modality)
+        bounds_brain = _estimar_bounds_intracraniano(
+            np_array,
+            volume_bounds_ras,
+            modality=modality,
+            origin_ras=origin_ras,
+            spacing=spacing,
+            direction_vtk=direction_vtk,
+        )
         self._registration = AtlasRegistration(patient_bounds_ras=bounds_brain)
         return self._registration
 

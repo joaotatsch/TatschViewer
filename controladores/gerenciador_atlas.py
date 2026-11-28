@@ -73,8 +73,27 @@ class GerenciadorAtlas(QObject):
         if vtk_img is not None and hasattr(vtk_img, "GetBounds"):
             b = vtk_img.GetBounds()
             bounds_t = (float(b[0]), float(b[1]), float(b[2]), float(b[3]), float(b[4]), float(b[5]))
+            origin_t = None
+            spacing_t = None
+            dir_t = None
+            if hasattr(vtk_img, "GetOrigin") and hasattr(vtk_img, "GetSpacing"):
+                o = vtk_img.GetOrigin()
+                s = vtk_img.GetSpacing()
+                origin_t = (float(o[0]), float(o[1]), float(o[2]))
+                spacing_t = (float(s[0]), float(s[1]), float(s[2]))
+            if hasattr(vtk_img, "GetDirectionMatrix"):
+                dm = vtk_img.GetDirectionMatrix()
+                if dm is not None:
+                    dir_t = tuple(float(dm.GetElement(r, c)) for r in range(3) for c in range(3))
             mod = str(prop.get("Modality", "CT") or "CT")
-            eng.registrar_volume(np_view, bounds_t, modality=mod)
+            eng.registrar_volume(
+                np_view,
+                bounds_t,
+                modality=mod,
+                origin_ras=origin_t,
+                spacing=spacing_t,
+                direction_vtk=dir_t,
+            )
         self._atualizar_overlay_completo()
 
     def _atualizar_overlay_completo(self) -> None:

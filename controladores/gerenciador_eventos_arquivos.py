@@ -53,10 +53,8 @@ class GerenciadorEventosArquivos(QObject):
         self._fallback_runner: Optional[TaskRunner] = None
         self._fg_load_token: Optional[int] = None
         self.prefetch = GerenciadorPrefetchECache(
-            main_window=main_window,
-            store=self.store,
-            on_cursor_espera=self.sinal_cursor_espera.emit,
-            on_erro_carregamento=self.on_carregamento_erro,
+            main_window=main_window, store=self.store,
+            on_cursor_espera=self.sinal_cursor_espera.emit, on_erro_carregamento=self.on_carregamento_erro,
         )
 
     def _obter_task_runner(self) -> TaskRunner:
@@ -72,12 +70,18 @@ class GerenciadorEventosArquivos(QObject):
         msg_cancel: str, titulo_erro: str, prefixo_erro: str,
         progresso_signal: Optional[Any] = None, usar_cursor_espera: bool = False,
     ) -> None:
-        handle = self._obter_task_runner().submit(worker, name=nome)
-        self._active_task = handle
+        finalizado = [False]
 
         def _finalizar_ui() -> None:
+            if finalizado[0]:
+                return
+            finalizado[0] = True
             self._active_task = None
             (self.sinal_cursor_espera.emit(False) if usar_cursor_espera else self.sinal_fim_progresso.emit())
+
+        def _prog(atual: int, total: int, _m: str) -> None:
+            if not finalizado[0] and progresso_signal is not None:
+                progresso_signal.emit(atual, total)
 
         def _ok(res: Any) -> None:
             _finalizar_ui(); on_ok(res)
@@ -87,14 +91,12 @@ class GerenciadorEventosArquivos(QObject):
 
         def _err(msg: str) -> None:
             _finalizar_ui(); logger.error("%s: %s", prefixo_erro, msg)
-            self.sinal_status_mensagem.emit(f"{prefixo_erro}: {msg}")
-            self.sinal_erro.emit(titulo_erro, msg)
+            self.sinal_status_mensagem.emit(f"{prefixo_erro}: {msg}"); self.sinal_erro.emit(titulo_erro, msg)
 
-        if progresso_signal is not None:
-            handle.signals.progress.connect(lambda atual, total, _m: progresso_signal.emit(atual, total))
-        handle.signals.finished.connect(_ok)
-        handle.signals.cancelled.connect(_cancel)
-        handle.signals.error.connect(_err)
+        self._active_task = self._obter_task_runner().submit(
+            worker, name=nome, on_progress=_prog if progresso_signal is not None else None,
+            on_finished=_ok, on_cancelled=_cancel, on_error=_err,
+        )
 
     def cancelar_operacao_atual(self) -> None:
         self._cancelar_operacao = True
@@ -366,8 +368,7 @@ class GerenciadorEventosArquivos(QObject):
         dim = vtk_image.GetDimensions()
         self.sinal_status_mensagem.emit(f"Série carregada: {series_id} | Resolução: {dim[0]}x{dim[1]}x{dim[2]}")
         ga = getattr(self.main_window, "gerenciador_atlas", None)
-        if ga is not None and getattr(ga, "ativo", False):
-            ga.on_volume_alterado()
+        if ga is not None and getattr(ga, "ativo", False): ga.on_volume_alterado()
         self.prefetch.registrar_cache_serie(series_id, resultado_tupla, is_active=True)
         self.prefetch.agendar_cache_preditivo(series_id, delay_ms=1200)
 
@@ -442,7 +443,6 @@ class GerenciadorEventosArquivos(QObject):
 
         arquivos = list(dados.get("files") or [])
         if not arquivos:
-            self.sinal_cursor_espera.emit(False)
-            self.sinal_status_mensagem.emit("Erro: Lista de arquivos da série vazia.")
+            self.sinal_cursor_espera.emit(False); self.sinal_status_mensagem.emit("Erro: Lista de arquivos da série vazia.")
             return
         self._iniciar_thread_carregamento(arquivos, series_id, slice_index=dados.get("slice_index"))

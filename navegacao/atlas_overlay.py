@@ -27,7 +27,7 @@ from vtkmodules.vtkRenderingCore import (
     vtkVolume,
     vtkVolumeProperty,
 )
-from vtkmodules.vtkRenderingImage import vtkImageResliceMapper
+from vtkmodules.vtkRenderingImage import vtkImageResliceMapper, vtkImageStack
 from vtkmodules.vtkRenderingVolumeOpenGL2 import vtkSmartVolumeMapper
 
 from core.atlas_catalog import color_lut_for_layer
@@ -81,6 +81,8 @@ class AtlasOverlayRenderer:
         self._mappers_2d: Dict[str, Any] = {}
         self._atores_2d: Dict[str, Any] = {}
         self._renderers_2d: Dict[str, Any] = {}
+        self._stacks_2d: Dict[str, Any] = {}
+        self._base_atores_2d: Dict[str, Any] = {}
         self._volume_3d: Any = None
         self._renderer_3d: Any = None
         self._opacity: float = 0.42
@@ -162,6 +164,7 @@ class AtlasOverlayRenderer:
         self.remover_2d()
         if self._vtk_mask is None or navegador_2d is None:
             return
+        atores_base = getattr(navegador_2d, "atores", {}) or {}
         for visao, renderer in getattr(navegador_2d, "renderers_2d", {}).items():
             plane = getattr(navegador_2d, "planos", {}).get(visao)
             if renderer is None or plane is None:
@@ -169,6 +172,8 @@ class AtlasOverlayRenderer:
             mapper = vtkImageResliceMapper()
             mapper.SetInputData(self._vtk_mask)
             mapper.SetSlicePlane(plane)
+            if hasattr(mapper, "BorderOn"):
+                mapper.BorderOn()
             if hasattr(mapper, "BackgroundOff"):
                 mapper.BackgroundOff()
             ator = vtkImageSlice()
@@ -179,7 +184,25 @@ class AtlasOverlayRenderer:
             prop.SetInterpolationTypeToNearest()
             prop.SetLayerNumber(1)
             ator.SetPickable(False)
-            renderer.AddViewProp(ator)
+            ator.ForceTranslucentOn()
+
+            base_ator = atores_base.get(visao)
+            if base_ator is not None and renderer.HasViewProp(base_ator):
+                base_ator.GetProperty().SetLayerNumber(0)
+                stack = vtkImageStack()
+                stack.AddImage(base_ator)
+                stack.AddImage(ator)
+                stack.SetActiveLayer(0)
+                renderer.RemoveViewProp(base_ator)
+                renderer.AddViewProp(stack)
+                self._stacks_2d[visao] = stack
+                self._base_atores_2d[visao] = base_ator
+            else:
+                renderer.AddViewProp(ator)
+            try:
+                renderer.ResetCameraClippingRange()
+            except Exception:
+                pass
             self._mappers_2d[visao] = mapper
             self._atores_2d[visao] = ator
             self._renderers_2d[visao] = renderer
@@ -241,7 +264,20 @@ class AtlasOverlayRenderer:
     def remover_2d(self) -> None:
         for visao, ator in list(self._atores_2d.items()):
             rnd = self._renderers_2d.get(visao)
-            if rnd is not None:
+            stack = self._stacks_2d.get(visao)
+            base_ator = self._base_atores_2d.get(visao)
+            if stack is not None:
+                try:
+                    stack.RemoveImage(ator)
+                    if base_ator is not None:
+                        stack.RemoveImage(base_ator)
+                    if rnd is not None:
+                        rnd.RemoveViewProp(stack)
+                        if base_ator is not None and not rnd.HasViewProp(base_ator):
+                            rnd.AddViewProp(base_ator)
+                except Exception:
+                    pass
+            elif rnd is not None:
                 try:
                     rnd.RemoveViewProp(ator)
                 except Exception:
@@ -249,6 +285,8 @@ class AtlasOverlayRenderer:
         self._mappers_2d.clear()
         self._atores_2d.clear()
         self._renderers_2d.clear()
+        self._stacks_2d.clear()
+        self._base_atores_2d.clear()
 
     def remover_3d(self) -> None:
         if self._volume_3d is not None and self._renderer_3d is not None:

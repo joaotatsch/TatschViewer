@@ -27,11 +27,11 @@ MNI_SHAPE_ZYX: Tuple[int, int, int] = (91, 109, 91)
 MNI_ORIGIN_RAS: Tuple[float, float, float] = (-90.0, -126.0, -72.0)
 MNI_SPACING_MM: Tuple[float, float, float] = (2.0, 2.0, 2.0)
 
-# Caixa encefálica canônica MNI152 (mm RAS) usada para registro afim automático no paciente
+# Caixa encefálica canônica MNI152 (mm RAS) alinhada ao envelope exato das máscaras (136×172×138 mm)
 MNI_BRAIN_BOUNDS_RAS: Tuple[float, float, float, float, float, float] = (
-    -70.0, 70.0,    # X: L -> R (140 mm)
-    -102.0, 70.0,   # Y: P -> A (172 mm)
-    -58.0, 78.0,    # Z: I -> S (136 mm)
+    -68.0, 68.0,    # X: L -> R (136 mm)
+    -100.0, 72.0,   # Y: P -> A (172 mm)
+    -60.0, 78.0,    # Z: I -> S (138 mm)
 )
 
 _ATLAS_REL_PATH: Tuple[str, ...] = ("assets", "atlas", "mni152_atlas_v1.npz")
