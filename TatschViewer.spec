@@ -108,6 +108,7 @@ HIDDEN_IMPORTS = [
     'ajuda',
     'anonimizador',
     'core',
+    'core.auto_windowing',
     'core.gpu_probe',
     'core.hanging_protocols',
     'core.io_gate',

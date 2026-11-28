@@ -44,7 +44,7 @@ PRESET_MR_PERCENTIS: Dict[str, Tuple[float, float]] = {
 
 
 class MriSequenceClassifier:
-    """Classifica a sequência de RM a partir da descrição e metadados técnicos DICOM."""
+    """Classifica a sequência de RM combinando descrição, `ImageType` e tags físicas (`TR`/`TE`/`TI`)."""
 
     @staticmethod
     def classificar(descricao: str, metadata: Optional[Dict[str, Any]] = None) -> str:
@@ -56,28 +56,49 @@ class MriSequenceClassifier:
             str(meta.get("ProtocolName", "") or ""),
         ]
         desc = " ".join(partes).lower()
+        img_type = str(meta.get("ImageType", "") or "").lower()
+        has_contrast = bool(str(meta.get("ContrastBolusAgent", "") or "").strip()) or any(
+            tok in desc for tok in ("+c", "pos", "pós", "post", "gd", "gadol", "contr", "_ce", "ce_", " ce")
+        )
 
-        if "adc" in desc or "apparent diffusion" in desc:
+        if "adc" in desc or "apparent diffusion" in desc or "adc" in img_type:
             return "ADC"
-        if any(tok in desc for tok in ("tof", "mra", "angio", "time of flight", "time-of-flight", "cemra", "ce-mra")):
+        if any(tok in desc for tok in ("tof", "mra", "angio", "time of flight", "time-of-flight", "cemra", "ce-mra")) or "tof" in img_type:
             return "TOF"
         if any(tok in desc for tok in ("swi", "swan", "t2*", "t2star", "t2_star", "suscept", "hemo", "venobold")):
             return "SWI"
         if (
             any(tok in desc for tok in ("dwi", "difus", "diff", "b1000", "b800", "b500", "b0", "trace"))
+            or "diffusion" in img_type or "dwi" in img_type
             or meta.get("DiffusionBValue") is not None
         ):
             return "DWI"
         if any(tok in desc for tok in ("flair", "tirm", "dark_fluid", "darkfluid", "stir")):
             return "FLAIR"
         if any(tok in desc for tok in ("t1", "mprage", "bravo", "fspgr", "spgr", "vibe", "flash")):
-            if any(tok in desc for tok in ("+c", "pos", "pós", "post", "gd", "gadol", "contr", "_ce", "ce_", " ce")):
-                return "T1+C"
-            return "T1"
+            return "T1+C" if has_contrast else "T1"
         if any(tok in desc for tok in ("t2", "tse", "fse", "ffe", "haste", "fiesta", "ciss", "space", "propeller", "blade", "pd")):
             return "T2"
-        if any(tok in desc for tok in ("pha", "phase", "fase")):
+        if any(tok in desc for tok in ("pha", "phase", "fase")) or "phase" in img_type:
             return "PHASE"
+
+        # Classificação física por ScanningSequence / TR / TE / TI quando descrição é genérica
+        scan_seq = str(meta.get("ScanningSequence", "") or "").upper()
+        tr = _parse_primeiro_float(meta.get("RepetitionTime"))
+        te = _parse_primeiro_float(meta.get("EchoTime"))
+        ti = _parse_primeiro_float(meta.get("InversionTime"))
+        if ("IR" in scan_seq or (ti is not None and ti > 0.0)):
+            if ti is not None and ti >= 1500.0 and ((tr is None or tr >= 4000.0) or (te is not None and te >= 60.0)):
+                return "FLAIR"
+            if ti is not None and 200.0 <= ti <= 1300.0 and (te is None or te <= 30.0):
+                return "T1+C" if has_contrast else "T1"
+        if "GR" in scan_seq and te is not None and te >= 15.0 and (tr is None or tr >= 20.0):
+            return "SWI"
+        if tr is not None and te is not None:
+            if tr >= 2000.0 and te >= 60.0:
+                return "T2"
+            if tr <= 1000.0 and te <= 30.0:
+                return "T1+C" if has_contrast else "T1"
         return "GENERIC"
 
 

@@ -16,6 +16,7 @@ from PyQt6.QtCore import QObject, Qt, QThread, QTimer
 
 from carregamento import CoordenadorCarregamento
 from carregamento.threads_carregamento import ThreadCarregamento
+from core.auto_windowing import inferir_janelamento_automatico
 from core.io_gate import is_foreground_load_active
 from core.load_profiler import get_load_profiler
 from core.memory_cache import MemoryBudgetCache
@@ -225,6 +226,10 @@ class GerenciadorPrefetchECache:
             nav2d_dyn.meta_actors[nome_visao].SetInput(formatar_texto_hud(prop_dicom))
             if hasattr(nav2d_dyn, "definir_contexto_serie"):
                 nav2d_dyn.definir_contexto_serie(prop_dicom, visao=nome_visao)
+            if "WindowWidth" not in prop_dicom or "WindowCenter" not in prop_dicom:
+                dec_q = inferir_janelamento_automatico(prop_dicom)
+                if dec_q is not None:
+                    prop_dicom["WindowWidth"], prop_dicom["WindowCenter"] = dec_q.window_width, dec_q.window_level
             if "WindowWidth" in prop_dicom and "WindowCenter" in prop_dicom:
                 try:
                     nav2d_dyn.atualizar_janelamento(nome_visao, float(prop_dicom["WindowWidth"]), float(prop_dicom["WindowCenter"]))
@@ -347,18 +352,27 @@ def enriquecer_hud_e_aplicar_protocolo(
 
     is_mr_ui = meta_enriquecida.get("Modality", "") == "MR"
     ww_3d, wl_3d = 500.0, 150.0
-    if protocolo.default_preset and not is_mr_ui:
+    if meta_enriquecida.get("virtual") and protocolo.default_preset:
         _call_no_render(main_window.gerenciador_ferramentas.aplicar_preset_por_nome, protocolo.default_preset)
         from ui.config_presets import obter_preset_clinico
 
         p_cfg = obter_preset_clinico(protocolo.default_preset)
         if p_cfg:
             ww_3d, wl_3d = float(p_cfg["ww"]), float(p_cfg["wl"])
-    elif "WindowWidth" in meta_enriquecida and "WindowCenter" in meta_enriquecida:
-        ww_3d, wl_3d = float(meta_enriquecida["WindowWidth"]), float(meta_enriquecida["WindowCenter"])
-        _call_no_render(main_window.gerenciador_ferramentas.aplicar_ww_wl, ww_3d, wl_3d)
-    elif not is_mr_ui:
-        _call_no_render(main_window.gerenciador_ferramentas.aplicar_preset_por_nome, "angio_tc")
+    else:
+        if "WindowWidth" not in meta_enriquecida or "WindowCenter" not in meta_enriquecida:
+            dec_auto = inferir_janelamento_automatico(meta_enriquecida)
+            if dec_auto is not None:
+                meta_enriquecida["WindowWidth"], meta_enriquecida["WindowCenter"] = dec_auto.window_width, dec_auto.window_level
+                if dec_auto.preset_key:
+                    meta_enriquecida["AutoWindowPreset"] = dec_auto.preset_key
+        if "WindowWidth" in meta_enriquecida and "WindowCenter" in meta_enriquecida:
+            ww_3d, wl_3d = float(meta_enriquecida["WindowWidth"]), float(meta_enriquecida["WindowCenter"])
+            _call_no_render(main_window.gerenciador_ferramentas.aplicar_ww_wl, ww_3d, wl_3d)
+        elif protocolo.default_preset and not is_mr_ui:
+            _call_no_render(main_window.gerenciador_ferramentas.aplicar_preset_por_nome, protocolo.default_preset)
+        elif not is_mr_ui:
+            _call_no_render(main_window.gerenciador_ferramentas.aplicar_preset_por_nome, "angio_tc")
 
     coord_nav_atual = main_window.coordenador_navegacao
     if coord_nav_atual is not None:

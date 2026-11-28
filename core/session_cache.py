@@ -52,6 +52,8 @@ _ALLOWED_TECHNICAL_META_KEYS = frozenset(
         "WindowCenter",
         "WindowWidth",
         "WindowSource",
+        "AutoWindowSource",
+        "AutoWindowPreset",
         "SequenceType",
         "ScalarDtype",
         "DiffusionBValue",

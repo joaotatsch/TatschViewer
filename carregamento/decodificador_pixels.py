@@ -28,6 +28,7 @@ from carregamento.mr_dtype_rescale import (
     requer_promocao_dtype as _requer_promocao_dtype,
 )
 from carregamento.mr_series_split import extrair_b_value, extrair_echo_time, extrair_temporal_pos
+from core.auto_windowing import extrair_cabecalhos_windowing_dataset
 from core.io_gate import wait_while_foreground_busy
 
 logger = logging.getLogger(__name__)
@@ -114,13 +115,7 @@ def extrair_propriedades_pydicom(ds: Any) -> Dict[str, Any]:
             props[chave] = str(val).strip()
     if getattr(ds, "Modality", None):
         props["Modality"] = str(ds.Modality).strip().upper()
-    for tag_w in ("WindowWidth", "WindowCenter"):
-        w_val = getattr(ds, tag_w, None)
-        if w_val not in (None, ""):
-            try:
-                props[tag_w] = float(w_val[0] if hasattr(w_val, "__iter__") and not isinstance(w_val, str) else w_val)
-            except (TypeError, ValueError, IndexError):
-                pass
+    props.update(extrair_cabecalhos_windowing_dataset(ds))
     for fn, chave in ((extrair_b_value, "DiffusionBValue"), (extrair_echo_time, "EchoTime"), (extrair_temporal_pos, "TemporalPosition")):
         v = fn(ds)
         if v is not None:

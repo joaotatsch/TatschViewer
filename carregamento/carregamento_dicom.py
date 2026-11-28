@@ -31,10 +31,11 @@ from carregamento.decodificador_pixels import (
 )
 from carregamento.dedup_4d import (
     MriSequenceClassifier,  # noqa: F401 (re-export)
-    aplicar_auto_window_mr_serie,
+    aplicar_auto_window_mr_serie,  # noqa: F401 (re-export)
     classificar_magnitude as _classificar_magnitude,  # noqa: F401 (re-export)
     deduplicar_fatias_4d,
 )
+from core.auto_windowing import aplicar_auto_windowing_serie
 from core.load_profiler import get_load_profiler, transfer_syntax_label
 from core.utils_profiling import log_stage_timing, profiler_time
 from core.volume_bridge import VolumeBundle, VolumeGeometry
@@ -205,8 +206,20 @@ class CarregadorDicom:
 
         import pydicom
 
-        ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
+        ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True, defer_size="1 KB")
+        ds_rep = ds_ref
+        if len(arquivos_limpos) > 1:
+            arq_central = arquivos_limpos[len(arquivos_limpos) // 2]
+            try:
+                ds_rep = pydicom.dcmread(arq_central, stop_before_pixels=True, force=True, defer_size="1 KB")
+            except Exception:
+                ds_rep = ds_ref
         propriedades = extrair_propriedades_pydicom(ds_ref)
+        if ds_rep is not ds_ref:
+            props_rep = extrair_propriedades_pydicom(ds_rep)
+            for k_rep, v_rep in props_rep.items():
+                if v_rep not in (None, "", []):
+                    propriedades[k_rep] = v_rep
         is_mr = propriedades.get("Modality", "") == "MR"
         tsuid_raw = str(getattr(getattr(ds_ref, "file_meta", None), "TransferSyntaxUID", "") or "").strip()
         tsuid_label = transfer_syntax_label(tsuid_raw)
@@ -274,9 +287,9 @@ class CarregadorDicom:
         )
 
         t_win = time.perf_counter()
-        aplicar_auto_window_mr_serie(np_array, propriedades)
+        aplicar_auto_windowing_serie(np_array, propriedades)
         win_ms = (time.perf_counter() - t_win) * 1000.0
-        log_stage_timing("windowing", win_ms, f"modality={propriedades.get('Modality', '')}")
+        log_stage_timing("windowing", win_ms, f"modality={propriedades.get('Modality', '')}, src={propriedades.get('AutoWindowSource', '')}")
 
         t_vtk = time.perf_counter()
         geom = VolumeGeometry.create(spacing=spacing, origin_lps=origin, direction_lps=direction)
