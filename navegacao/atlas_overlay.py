@@ -88,6 +88,7 @@ class AtlasOverlayRenderer:
         self._opacity: float = 0.42
         self._layer_id: str = "neuro_penfield"
         self._selected_label: Optional[int] = None
+        self._base_origin_ras: Optional[Tuple[float, float, float]] = None
 
     def _atualizar_lut(self) -> None:
         cores = color_lut_for_layer(self._layer_id)
@@ -117,21 +118,54 @@ class AtlasOverlayRenderer:
             except Exception:
                 pass
 
-    def _construir_vtk_mask(self, mask_uint8: np.ndarray, reg: AtlasRegistration) -> vtkImageData:
+    def _construir_vtk_mask(
+        self,
+        mask_uint8: np.ndarray,
+        reg: AtlasRegistration,
+        *,
+        patient_geometry: Optional[Any] = None,
+        manual_offsets_ras: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> vtkImageData:
         arr = np.ascontiguousarray(mask_uint8, dtype=np.uint8)
         nz, ny, nx = arr.shape
         vtk_arr = numpy_support.numpy_to_vtk(arr.ravel(order="C"), deep=False, array_type=VTK_UNSIGNED_CHAR)
         img = vtkImageData()
         img.SetDimensions(nx, ny, nz)
-        origin, spacing = reg.overlay_origin_and_spacing_ras()
-        img.SetOrigin(*origin)
-        img.SetSpacing(*spacing)
+        if patient_geometry is not None and hasattr(patient_geometry, "to_vtk_origin_ras"):
+            base_ox, base_oy, base_oz = patient_geometry.to_vtk_origin_ras()
+            self._base_origin_ras = (float(base_ox), float(base_oy), float(base_oz))
+            img.SetOrigin(
+                base_ox + float(manual_offsets_ras[0]),
+                base_oy + float(manual_offsets_ras[1]),
+                base_oz + float(manual_offsets_ras[2]),
+            )
+            img.SetSpacing(*patient_geometry.spacing)
+            img.SetDirectionMatrix(patient_geometry.to_vtk_direction_matrix())
+        else:
+            origin, spacing = reg.overlay_origin_and_spacing_ras()
+            self._base_origin_ras = (float(origin[0]), float(origin[1]), float(origin[2]))
+            img.SetOrigin(*origin)
+            img.SetSpacing(*spacing)
         img.GetPointData().SetScalars(vtk_arr)
         img.ComputeBounds()
         setattr(img, "_np_ref", arr)
         self._np_keepalive = arr
         self._vtk_mask = img
         return img
+
+    def atualizar_deslocamento_manual(self, offset_rl_mm: float, offset_ap_mm: float, offset_si_mm: float) -> bool:
+        """Desloca o volume de máscara já projetado sem reamostrar (`< 1 ms`)."""
+        if self._vtk_mask is None or self._base_origin_ras is None:
+            return False
+        bx, by, bz = self._base_origin_ras
+        self._vtk_mask.SetOrigin(bx + float(offset_rl_mm), by + float(offset_ap_mm), bz + float(offset_si_mm))
+        self._vtk_mask.ComputeBounds()
+        self._vtk_mask.Modified()
+        for mapper in self._mappers_2d.values():
+            mapper.Modified()
+        if self._volume_3d is not None and self._volume_3d.GetMapper() is not None:
+            self._volume_3d.GetMapper().Modified()
+        return True
 
     def atualizar_dados(
         self,
@@ -141,12 +175,19 @@ class AtlasOverlayRenderer:
         *,
         opacity: Optional[float] = None,
         selected_label: Optional[int] = None,
+        patient_geometry: Optional[Any] = None,
+        manual_offsets_ras: Tuple[float, float, float] = (0.0, 0.0, 0.0),
     ) -> None:
         self._layer_id = layer_id
         if opacity is not None:
             self._opacity = max(0.0, min(0.90, float(opacity)))
         self._selected_label = selected_label
-        img = self._construir_vtk_mask(mask_uint8, reg)
+        img = self._construir_vtk_mask(
+            mask_uint8,
+            reg,
+            patient_geometry=patient_geometry,
+            manual_offsets_ras=manual_offsets_ras,
+        )
         self._atualizar_lut()
         for mapper in self._mappers_2d.values():
             mapper.SetInputData(img)

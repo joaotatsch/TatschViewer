@@ -1,0 +1,337 @@
+# -*- coding: utf-8 -*-
+"""
+Testes automatizados da Fase A do Registro Anatômico do Atlas Educativo
+(`processamento_imagem/registro_atlas.py`, `core/atlas_engine.py`, `ui/atlas_sidebar.py`,
+`controladores/gerenciador_atlas.py`).
+"""
+from __future__ import annotations
+
+import ast
+import time
+from pathlib import Path
+from typing import Any, List, Tuple
+
+import numpy as np
+import pytest
+from PyQt6.QtWidgets import QApplication
+from vtkmodules.vtkRenderingCore import vtkRenderer
+
+from core.atlas_catalog import (
+    LAYER_ARTERIAL,
+    LAYER_ASPECTS,
+    LAYER_NEURO_PENFIELD,
+    list_layer_structures,
+)
+from core.atlas_engine import AtlasEngine
+from core.atlas_mni_builder import carregar_mascaras_mni152, gerar_template_intracraniano_mni152
+from core.task_runner import CancellationToken, TaskCancelledError, TaskRunner
+from core.volume_bridge import VolumeBundle, VolumeGeometry
+from navegacao.navegacao_2d import Navegador2D
+from processamento_imagem.registro_atlas import (
+    AtlasRegistrationCache,
+    mni_array_para_sitk,
+    registrar_atlas_rigido_afim,
+)
+from ui.atlas_sidebar import (
+    ALIGNMENT_MODE_ANATOMICAL,
+    ALIGNMENT_MODE_FAST,
+    AtlasEducationalSidebar,
+)
+
+
+@pytest.fixture(scope="module")
+def qapp() -> QApplication:
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    assert isinstance(app, QApplication)
+    return app
+
+
+def _dice(a: np.ndarray, b: np.ndarray) -> float:
+    aa = np.asarray(a, dtype=bool)
+    bb = np.asarray(b, dtype=bool)
+    denom = int(np.count_nonzero(aa)) + int(np.count_nonzero(bb))
+    if denom == 0:
+        return 0.0
+    return float(2.0 * np.count_nonzero(aa & bb) / denom)
+
+
+def _gerar_volume_sintetico_deformado(
+    *,
+    rot_z_deg: float = 16.0,
+    rot_x_deg: float = 8.0,
+    scales: Tuple[float, float, float] = (0.90, 1.08, 0.94),
+    translation_lps: Tuple[float, float, float] = (-16.0, 14.0, -10.0),
+    modality: str = "CT",
+) -> Tuple[np.ndarray, VolumeGeometry, np.ndarray, np.ndarray]:
+    """
+    Gera um volume sintético CT ou MR rotacionado, transladado e escalado a partir do template MNI152,
+    retornando `(volume_np, geometry, gt_brain_bool, gt_aspects_uint8)`.
+    """
+    import SimpleITK as sitk
+
+    tpl = gerar_template_intracraniano_mni152()
+    masks = carregar_mascaras_mni152()
+    tpl_sitk = mni_array_para_sitk(tpl)
+    brain_sitk = mni_array_para_sitk((tpl > 0.05).astype(np.uint8))
+    aspects_sitk = mni_array_para_sitk(masks[LAYER_ASPECTS])
+
+    gt_tx = sitk.AffineTransform(3)
+    gt_tx.SetCenter((0.0, 14.0, 12.0))
+    rz = np.deg2rad(rot_z_deg)
+    rx = np.deg2rad(rot_x_deg)
+    mat_z = np.array([[np.cos(rz), -np.sin(rz), 0.0], [np.sin(rz), np.cos(rz), 0.0], [0.0, 0.0, 1.0]])
+    mat_x = np.array([[1.0, 0.0, 0.0], [0.0, np.cos(rx), -np.sin(rx)], [0.0, np.sin(rx), np.cos(rx)]])
+    mat = (mat_z @ mat_x @ np.diag(scales)).ravel().tolist()
+    gt_tx.SetMatrix(mat)
+    gt_tx.SetTranslation(translation_lps)
+
+    ref_size = (128, 128, 96)
+    ref_sp = (2.0, 2.0, 2.0)
+    ref_orig = (-128.0, -128.0, -84.0)
+    ref_dir = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+
+    pat_tpl = sitk.GetArrayFromImage(
+        sitk.Resample(tpl_sitk, ref_size, gt_tx, sitk.sitkLinear, ref_orig, ref_sp, ref_dir, 0.0, sitk.sitkFloat32)
+    )
+    gt_brain = (
+        sitk.GetArrayFromImage(
+            sitk.Resample(brain_sitk, ref_size, gt_tx, sitk.sitkNearestNeighbor, ref_orig, ref_sp, ref_dir, 0, sitk.sitkUInt8)
+        )
+        > 0
+    )
+    gt_aspects = sitk.GetArrayFromImage(
+        sitk.Resample(aspects_sitk, ref_size, gt_tx, sitk.sitkNearestNeighbor, ref_orig, ref_sp, ref_dir, 0, sitk.sitkUInt8)
+    )
+    geom = VolumeGeometry.create(ref_sp, ref_orig, ref_dir)
+
+    if modality.upper() == "CT":
+        vol = np.full(pat_tpl.shape, -1000, dtype=np.int16)
+        vol[gt_brain] = np.clip((pat_tpl[gt_brain] - 0.15) / 0.85 * 85.0, 4.0, 82.0).astype(np.int16)
+        # Adiciona mesa de tomógrafo posterior (160 HU) — deve ser rejeitada pelo isolamento intracraniano
+        vol[:, 114:122, 16:112] = 160
+        return vol, geom, gt_brain, gt_aspects
+
+    rng = np.random.default_rng(7)
+    vol_mr = rng.uniform(0.0, 120.0, size=pat_tpl.shape).astype(np.float32)
+    vol_mr[gt_brain] = 600.0 + pat_tpl[gt_brain] * 3400.0
+    return vol_mr, geom, gt_brain, gt_aspects
+
+
+def test_registro_atlas_importacao_simpleitk_estritamente_lazy() -> None:
+    """Garante zero import top-level de SimpleITK em `processamento_imagem/registro_atlas.py`."""
+    src = Path(__file__).resolve().parent.parent / "processamento_imagem" / "registro_atlas.py"
+    tree = ast.parse(src.read_text(encoding="utf-8"), filename=str(src))
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            assert all(alias.name != "SimpleITK" for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.module != "SimpleITK"
+
+
+def test_registro_ct_rotacionado_transladado_escalado_melhora_dice_e_preserva_rotulos() -> None:
+    """
+    Volume CT rotacionado (16°/8°), transladado e escalado com mesa posterior:
+    - Deve retornar `sitk.CompositeTransform` (Rígido + Afim pronto para Fase B B-Spline).
+    - Deve melhorar significativamente a sobreposição (Dice) em relação ao não registrado.
+    - Deve preservar exatamente os rótulos inteiros `uint8` (`sitkNearestNeighbor`) e rejeitar a mesa.
+    """
+    import SimpleITK as sitk
+
+    ct, geom, gt_brain, _gt_aspects = _gerar_volume_sintetico_deformado(modality="CT")
+    tpl = gerar_template_intracraniano_mni152()
+    masks = carregar_mascaras_mni152()
+    mni_brain = (tpl > 0.05).astype(np.uint8)
+
+    # Baseline sem registro (identidade em espaço LPS)
+    unreg_brain = (
+        sitk.GetArrayFromImage(
+            sitk.Resample(
+                mni_array_para_sitk(mni_brain),
+                (128, 128, 96),
+                sitk.Transform(),
+                sitk.sitkNearestNeighbor,
+                geom.origin_lps,
+                geom.spacing,
+                geom.direction_lps,
+                0,
+                sitk.sitkUInt8,
+            )
+        )
+        > 0
+    )
+    dice_before = _dice(unreg_brain, gt_brain)
+
+    progresso_eventos: List[int] = []
+    res = registrar_atlas_rigido_afim(
+        ct,
+        geom,
+        modality="CT",
+        progress_cb=lambda cur, _tot, _msg: progresso_eventos.append(cur),
+    )
+
+    assert isinstance(res.composite_transform, sitk.CompositeTransform)
+    assert res.composite_transform.GetNumberOfTransforms() >= 1
+    assert res.elapsed_ms > 0.0
+    assert progresso_eventos and progresso_eventos[-1] == 100
+
+    proj_brain = res.get_or_project_mask("_brain_eval", mni_brain) > 0
+    dice_after = _dice(proj_brain, gt_brain)
+    assert dice_after > dice_before + 0.15, f"Dice não melhorou o suficiente: {dice_before:.3f} -> {dice_after:.3f}"
+    assert dice_after >= 0.88, f"Dice final abaixo do esperado: {dice_after:.3f}"
+
+    # Mesa posterior (iy 114..122) não deve receber rótulos do Atlas
+    assert int(np.count_nonzero(proj_brain[:, 114:122, 16:112])) == 0
+
+    # Projeção NearestNeighbor das 3 camadas preserva IDs inteiros exatos no grid da série
+    for layer_id in (LAYER_NEURO_PENFIELD, LAYER_ASPECTS, LAYER_ARTERIAL):
+        proj = res.get_or_project_mask(layer_id, masks[layer_id])
+        assert proj.dtype == np.uint8
+        assert proj.shape == ct.shape
+        valid_ids = {0} | {s.label_id for s in list_layer_structures(layer_id)}
+        found_ids = set(np.unique(proj).tolist())
+        assert found_ids.issubset(valid_ids), f"IDs interpolados indevidamente em {layer_id}: {found_ids - valid_ids}"
+        assert len(found_ids) > 4
+
+    # Round-trip de consulta no AtlasEngine com offsets manuais AP/SI/RL
+    eng = AtlasEngine()
+    eng.definir_registro_anatomico(res)
+    centro_m2 = eng.obter_centro_mundo_estrutura(LAYER_ASPECTS, 6, hemisphere_sign=-1.0)
+    assert centro_m2 is not None
+    hit = eng.consultar_ponto_mundo(centro_m2, layer_id=LAYER_ASPECTS)
+    assert hit is not None and hit.structure.code == "M2"
+
+    eng.ajustar_offsets(offset_ap_mm=4.0, offset_si_mm=-3.0, offset_rl_mm=5.0)
+    centro_m2_shifted = eng.obter_centro_mundo_estrutura(LAYER_ASPECTS, 6, hemisphere_sign=-1.0)
+    assert centro_m2_shifted is not None
+    assert centro_m2_shifted[0] == pytest.approx(centro_m2[0] + 5.0, abs=1e-3)
+    assert centro_m2_shifted[1] == pytest.approx(centro_m2[1] + 4.0, abs=1e-3)
+    assert centro_m2_shifted[2] == pytest.approx(centro_m2[2] - 3.0, abs=1e-3)
+
+
+def test_registro_mr_foreground_melhora_sobreposicao() -> None:
+    """Valida normalização robusta + isolamento de foreground em MR e melhora de Dice."""
+    vol_mr, geom, gt_brain, _ = _gerar_volume_sintetico_deformado(
+        rot_z_deg=-12.0,
+        rot_x_deg=6.0,
+        scales=(1.05, 0.94, 1.04),
+        translation_lps=(12.0, -10.0, 8.0),
+        modality="MR",
+    )
+    mni_brain = (gerar_template_intracraniano_mni152() > 0.05).astype(np.uint8)
+    res = registrar_atlas_rigido_afim(vol_mr, geom, modality="MR")
+    proj_brain = res.get_or_project_mask("_brain_mr", mni_brain) > 0
+    dice_after = _dice(proj_brain, gt_brain)
+    assert dice_after >= 0.85, f"Dice MR abaixo do esperado: {dice_after:.3f}"
+
+
+def test_cancelamento_cooperativo_aborta_registro_no_callback() -> None:
+    """Cancelar o `CancellationToken` durante as iterações deve acionar `StopRegistration` e levantar `TaskCancelledError`."""
+    ct, geom, _, _ = _gerar_volume_sintetico_deformado(modality="CT")
+    token = CancellationToken()
+
+    def _cb(cur: int, _tot: int, _msg: str) -> None:
+        if cur >= 28:
+            token.cancel()
+
+    t0 = time.perf_counter()
+    with pytest.raises(TaskCancelledError):
+        registrar_atlas_rigido_afim(ct, geom, modality="CT", token=token, progress_cb=_cb)
+    assert (time.perf_counter() - t0) < 3.0
+
+
+def test_cache_sessao_sidebar_e_controlador_assincrono(qapp: QApplication) -> None:
+    """
+    Valida integração ponta a ponta:
+    - `AtlasRegistrationCache` LRU por `series_key`.
+    - Seletor de modo + progresso não-bloqueante + botão Cancelar + ajuste AP/SI/RL na sidebar.
+    - `GerenciadorAtlas` rodando registro fora da main thread via `TaskRunner` e trocando de camada instantaneamente via cache.
+    """
+    from controladores.gerenciador_atlas import GerenciadorAtlas
+
+    # 1. Cache LRU
+    cache = AtlasRegistrationCache(max_entries=2)
+    ct, geom, _, _ = _gerar_volume_sintetico_deformado(rot_z_deg=10.0, rot_x_deg=0.0, modality="CT")
+    bundle = VolumeBundle(series_key="serie_teste_atlas_01", series_uid="1.2.3.4", np_array=ct, geometry=geom, metadata={"Modality": "CT"})
+
+    # 2. Sidebar controles Phase A
+    sidebar = AtlasEducationalSidebar()
+    assert sidebar.combo_alinhamento.currentData() == ALIGNMENT_MODE_ANATOMICAL
+    assert sidebar.combo_alinhamento.count() == 2
+    assert sidebar.combo_alinhamento.itemData(1) == ALIGNMENT_MODE_FAST
+    assert hasattr(sidebar, "spin_rl") and hasattr(sidebar, "btn_cancelar_reg") and hasattr(sidebar, "progress_reg")
+
+    sidebar.atualizar_status_registro("Registrando...", em_andamento=True, progresso=45)
+    assert sidebar.progress_reg.isHidden() is False
+    assert sidebar.btn_cancelar_reg.isHidden() is False
+    assert sidebar.progress_reg.value() == 45
+    sidebar.atualizar_status_registro("Concluído", em_andamento=False, progresso=100)
+    assert sidebar.progress_reg.isHidden() is True
+    assert sidebar.btn_cancelar_reg.isHidden() is True
+
+    # 3. Controlador assíncrono com TaskRunner real
+    nav2d = Navegador2D()
+    rnds = {"Axial": vtkRenderer(), "Coronal": vtkRenderer(), "Sagital": vtkRenderer()}
+    nav2d.configurar_mpr(bundle.vtk_image, rnds)
+
+    class _FakeHost:
+        def __init__(self) -> None:
+            self.vtk_image_ativa = bundle.vtk_image
+            self._np_view_ref = bundle.np_array
+            self._prop_dicom_ref = {"Modality": "CT"}
+            self.atlas_sidebar = sidebar
+            self.dock_atlas = None
+            self.btn_atlas = None
+            self.task_runner = TaskRunner()
+            self.coordenador_navegacao = type("Nav", (), {"navegador_2d": nav2d, "navegador_3d": type("N3D", (), {"is_configurado": staticmethod(lambda: False)})()})()
+            self.coordenador_exibicao = None
+
+    host = _FakeHost()
+    ga = GerenciadorAtlas(host)  # type: ignore[arg-type]
+    try:
+        ga.alternar_modo_atlas(True)
+        deadline = time.perf_counter() + 20.0
+        while ga._engine.anatomical_registration is None and time.perf_counter() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+        reg_ref: Any = ga._engine.anatomical_registration
+        assert reg_ref is not None
+        assert ga._reg_cache.get("serie_teste_atlas_01") is reg_ref
+
+        # Alternância entre camadas reutiliza o cache de sessão instantaneamente (sem re-registrar)
+        t_switch = time.perf_counter()
+        ga.definir_camada(LAYER_ASPECTS)
+        ga.definir_camada(LAYER_ARTERIAL)
+        ga.definir_camada(LAYER_NEURO_PENFIELD)
+        assert (time.perf_counter() - t_switch) < 2.0
+        assert ga._engine.anatomical_registration is reg_ref
+        assert set(reg_ref.projected_masks.keys()) >= {LAYER_NEURO_PENFIELD, LAYER_ASPECTS, LAYER_ARTERIAL}
+
+        # Ajuste manual AP/SI/RL desloca o overlay instantaneamente
+        orig_antes = ga._overlay._vtk_mask.GetOrigin()
+        ga.ajustar_offsets(offset_ap_mm=6.0, offset_si_mm=-4.0, offset_rl_mm=8.0)
+        orig_depois = ga._overlay._vtk_mask.GetOrigin()
+        assert orig_depois[0] == pytest.approx(orig_antes[0] + 8.0, abs=1e-3)
+        assert orig_depois[1] == pytest.approx(orig_antes[1] + 6.0, abs=1e-3)
+        assert orig_depois[2] == pytest.approx(orig_antes[2] - 4.0, abs=1e-3)
+
+        # LRU cache eviction check
+        cache.put("k1", reg_ref)
+        cache.put("k2", reg_ref)
+        assert len(cache) == 2
+        cache.put("k3", reg_ref)
+        assert len(cache) == 2 and cache.get("k1") is None
+
+        # Alternar para modo rápido desativa o registro anatômico sem erro
+        ga.definir_modo_alinhamento(ALIGNMENT_MODE_FAST)
+        assert ga._engine.anatomical_registration is None
+        # Voltar para modo anatômico reutiliza o cache da sessão instantaneamente!
+        ga.definir_modo_alinhamento(ALIGNMENT_MODE_ANATOMICAL)
+        assert ga._engine.anatomical_registration is reg_ref
+    finally:
+        ga.alternar_modo_atlas(False)
+        host.task_runner.shutdown()
+        sidebar.close()
+        qapp.processEvents()

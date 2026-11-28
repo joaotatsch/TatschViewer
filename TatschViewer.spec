@@ -54,6 +54,7 @@ HIDDEN_IMPORTS = [
     'ui.toolbar_icons',
     'processamento_imagem',
     'processamento_imagem.precheck_dsa',
+    'processamento_imagem.registro_atlas',
     'processamento_imagem.windowing_mr',
     'processamento_imagem.threads_subtracao',
     'processamento_imagem.subtracao_ossea',

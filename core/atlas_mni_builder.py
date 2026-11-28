@@ -36,6 +36,7 @@ MNI_BRAIN_BOUNDS_RAS: Tuple[float, float, float, float, float, float] = (
 
 _ATLAS_REL_PATH: Tuple[str, ...] = ("assets", "atlas", "mni152_atlas_v1.npz")
 _ATLAS_CACHE: Optional[Dict[str, np.ndarray]] = None
+_MNI_TEMPLATE_CACHE: Optional[np.ndarray] = None
 
 
 def resolver_caminho_atlas_npz() -> Optional[str]:
@@ -288,7 +289,49 @@ def carregar_mascaras_mni152() -> Dict[str, np.ndarray]:
     return _ATLAS_CACHE
 
 
+def gerar_template_intracraniano_mni152() -> np.ndarray:
+    """
+    Constrói e cacheia sob demanda um template encefálico `float32` (`91×109×91`) no espaço
+    MNI152 2 mm com contraste de parênquima, córtex, núcleos da base, ventrículos, tronco
+    e cerebelo para registro por Informação Mútua (CT e MR).
+    """
+    global _MNI_TEMPLATE_CACHE
+    if _MNI_TEMPLATE_CACHE is not None:
+        return _MNI_TEMPLATE_CACHE
+
+    nz, ny, nx = MNI_SHAPE_ZYX
+    ox, oy, oz = MNI_ORIGIN_RAS
+    sx, sy, sz = MNI_SPACING_MM
+    z = (oz + np.arange(nz, dtype=np.float32) * sz)[:, None, None]
+    y = (oy + np.arange(ny, dtype=np.float32) * sy)[None, :, None]
+    x = (ox + np.arange(nx, dtype=np.float32) * sx)[None, None, :]
+    ax = np.abs(x)
+
+    supratentorial, cortex_shell, brainstem, cerebellum = _build_brain_envelopes(ax, y, z)
+    tpl = np.zeros(MNI_SHAPE_ZYX, dtype=np.float32)
+    tpl[supratentorial] = 0.56
+    tpl[cortex_shell] = 0.78
+    tpl[brainstem] = 0.62
+    tpl[cerebellum] = 0.70
+
+    deep = (
+        _ellipsoid(ax, y, z, 11.5, -18.0, 7.0, 8.5, 13.5, 9.0)
+        | _ellipsoid(ax, y, z, 24.0, 0.0, 2.0, 8.5, 15.0, 10.0)
+        | _ellipsoid(ax, y, z, 13.0, 13.0, 9.0, 6.0, 10.5, 10.0)
+    ) & supratentorial
+    tpl[deep] = 0.71
+
+    vent = _ellipsoid(ax, y, z, 10.5, -10.0, 14.0, 7.5, 25.0, 9.0) & (ax >= 2.0) & supratentorial
+    tpl[vent] = 0.18
+    falx = supratentorial & (ax <= 2.5) & (z >= 14.0) & (y >= -75.0) & (y <= 55.0)
+    tpl[falx] = np.minimum(tpl[falx], 0.34)
+
+    _MNI_TEMPLATE_CACHE = np.ascontiguousarray(tpl, dtype=np.float32)
+    return _MNI_TEMPLATE_CACHE
+
+
 def limpar_cache_atlas_mni() -> None:
-    """Libera o cache em memória das máscaras (útil para testes e economia de RAM)."""
-    global _ATLAS_CACHE
+    """Libera o cache em memória das máscaras e template (útil para testes e economia de RAM)."""
+    global _ATLAS_CACHE, _MNI_TEMPLATE_CACHE
     _ATLAS_CACHE = None
+    _MNI_TEMPLATE_CACHE = None

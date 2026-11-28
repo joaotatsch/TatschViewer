@@ -38,6 +38,7 @@ class AtlasRegistration:
     mni_bounds_ras: Tuple[float, float, float, float, float, float] = MNI_BRAIN_BOUNDS_RAS
     offset_ap_mm: float = 0.0
     offset_si_mm: float = 0.0
+    offset_rl_mm: float = 0.0
 
     def _scales(self) -> Tuple[float, float, float]:
         px0, px1, py0, py1, pz0, pz1 = self.patient_bounds_ras
@@ -52,7 +53,9 @@ class AtlasRegistration:
         wx, wy, wz = float(world_ras[0]), float(world_ras[1]), float(world_ras[2])
         px0, px1, py0, py1, pz0, pz1 = self.patient_bounds_ras
         mx0, mx1, my0, my1, mz0, mz1 = self.mni_bounds_ras
-        pcx, pcy, pcz = (px0 + px1) * 0.5, (py0 + py1) * 0.5 + self.offset_ap_mm, (pz0 + pz1) * 0.5 + self.offset_si_mm
+        pcx = (px0 + px1) * 0.5 + self.offset_rl_mm
+        pcy = (py0 + py1) * 0.5 + self.offset_ap_mm
+        pcz = (pz0 + pz1) * 0.5 + self.offset_si_mm
         mcx, mcy, mcz = (mx0 + mx1) * 0.5, (my0 + my1) * 0.5, (mz0 + mz1) * 0.5
         sx, sy, sz = self._scales()
         return (
@@ -65,7 +68,9 @@ class AtlasRegistration:
         mx, my, mz = float(mni_ras[0]), float(mni_ras[1]), float(mni_ras[2])
         px0, px1, py0, py1, pz0, pz1 = self.patient_bounds_ras
         mx0, mx1, my0, my1, mz0, mz1 = self.mni_bounds_ras
-        pcx, pcy, pcz = (px0 + px1) * 0.5, (py0 + py1) * 0.5 + self.offset_ap_mm, (pz0 + pz1) * 0.5 + self.offset_si_mm
+        pcx = (px0 + px1) * 0.5 + self.offset_rl_mm
+        pcy = (py0 + py1) * 0.5 + self.offset_ap_mm
+        pcz = (pz0 + pz1) * 0.5 + self.offset_si_mm
         mcx, mcy, mcz = (mx0 + mx1) * 0.5, (my0 + my1) * 0.5, (mz0 + mz1) * 0.5
         sx, sy, sz = self._scales()
         return (
@@ -81,12 +86,13 @@ class AtlasRegistration:
         sp = (MNI_SPACING_MM[0] * sx, MNI_SPACING_MM[1] * sy, MNI_SPACING_MM[2] * sz)
         return orig, sp
 
-    def with_offsets(self, *, offset_ap_mm: float, offset_si_mm: float) -> "AtlasRegistration":
+    def with_offsets(self, *, offset_ap_mm: float, offset_si_mm: float, offset_rl_mm: float = 0.0) -> "AtlasRegistration":
         return AtlasRegistration(
             patient_bounds_ras=self.patient_bounds_ras,
             mni_bounds_ras=self.mni_bounds_ras,
             offset_ap_mm=float(offset_ap_mm),
             offset_si_mm=float(offset_si_mm),
+            offset_rl_mm=float(offset_rl_mm),
         )
 
 
@@ -240,6 +246,8 @@ class AtlasEngine:
     def __init__(self) -> None:
         self._masks: Optional[Dict[str, np.ndarray]] = None
         self._registration: AtlasRegistration = AtlasRegistration(patient_bounds_ras=MNI_BRAIN_BOUNDS_RAS)
+        self._anatomical_reg: Optional[Any] = None
+        self._manual_offsets_ras: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     def _garantir_mascaras(self) -> Dict[str, np.ndarray]:
         if self._masks is None:
@@ -250,9 +258,29 @@ class AtlasEngine:
     def registration(self) -> AtlasRegistration:
         return self._registration
 
+    @property
+    def anatomical_registration(self) -> Optional[Any]:
+        return self._anatomical_reg
+
+    @property
+    def manual_offsets_ras(self) -> Tuple[float, float, float]:
+        return self._manual_offsets_ras
+
+    def definir_registro_anatomico(self, reg_result: Optional[Any]) -> None:
+        """Anexa ou limpa o resultado de registro anatômico SimpleITK (`CompositeTransform`)."""
+        self._anatomical_reg = reg_result
+
     def obter_mascara_camada(self, layer_id: str) -> np.ndarray:
         masks = self._garantir_mascaras()
         return masks.get(layer_id, masks[LAYER_NEURO_PENFIELD])
+
+    def obter_mascara_e_geometria_overlay(self, layer_id: str) -> Tuple[np.ndarray, Optional[Any], Tuple[float, float, float]]:
+        """Devolve `(mask_uint8, patient_geometry_ou_None, (rl, ap, si))` conforme o modo ativo."""
+        mni_mask = self.obter_mascara_camada(layer_id)
+        if self._anatomical_reg is not None and hasattr(self._anatomical_reg, "get_or_project_mask"):
+            proj = self._anatomical_reg.get_or_project_mask(layer_id, mni_mask)
+            return proj, self._anatomical_reg.patient_geometry, self._manual_offsets_ras
+        return mni_mask, None, (0.0, 0.0, 0.0)
 
     def registrar_volume(
         self,
@@ -272,11 +300,24 @@ class AtlasEngine:
             spacing=spacing,
             direction_vtk=direction_vtk,
         )
+        self._anatomical_reg = None
+        self._manual_offsets_ras = (0.0, 0.0, 0.0)
         self._registration = AtlasRegistration(patient_bounds_ras=bounds_brain)
         return self._registration
 
-    def ajustar_offsets(self, *, offset_ap_mm: float, offset_si_mm: float) -> AtlasRegistration:
-        self._registration = self._registration.with_offsets(offset_ap_mm=offset_ap_mm, offset_si_mm=offset_si_mm)
+    def ajustar_offsets(
+        self,
+        *,
+        offset_ap_mm: float,
+        offset_si_mm: float,
+        offset_rl_mm: float = 0.0,
+    ) -> AtlasRegistration:
+        self._manual_offsets_ras = (float(offset_rl_mm), float(offset_ap_mm), float(offset_si_mm))
+        self._registration = self._registration.with_offsets(
+            offset_ap_mm=offset_ap_mm,
+            offset_si_mm=offset_si_mm,
+            offset_rl_mm=offset_rl_mm,
+        )
         return self._registration
 
     def consultar_mni(
@@ -303,7 +344,18 @@ class AtlasEngine:
         info = get_structure_info(layer_id, label_id)
         if info is None:
             return None
-        w_pos = world_ras_mm if world_ras_mm is not None else self._registration.mni_to_world((mx, my, mz))
+        if world_ras_mm is not None:
+            w_pos = world_ras_mm
+        elif self._anatomical_reg is not None:
+            rl, ap, si = self._manual_offsets_ras
+            w_pos = (
+                self._anatomical_reg.transform_mni_ras_to_patient_ras(
+                    (mx, my, mz), offset_rl_mm=rl, offset_ap_mm=ap, offset_si_mm=si,
+                )
+                or self._registration.mni_to_world((mx, my, mz))
+            )
+        else:
+            w_pos = self._registration.mni_to_world((mx, my, mz))
         return AtlasHitResult(
             structure=info,
             hemisphere=_rotulo_hemisferio(mx, info.bilateral),
@@ -317,7 +369,13 @@ class AtlasEngine:
         layer_id: str = LAYER_NEURO_PENFIELD,
     ) -> Optional[AtlasHitResult]:
         w_t = (float(world_ras[0]), float(world_ras[1]), float(world_ras[2]))
-        mni_xyz = self._registration.world_to_mni(w_t)
+        if self._anatomical_reg is not None and hasattr(self._anatomical_reg, "transform_patient_ras_to_mni_ras"):
+            rl, ap, si = self._manual_offsets_ras
+            mni_xyz = self._anatomical_reg.transform_patient_ras_to_mni_ras(
+                w_t, offset_rl_mm=rl, offset_ap_mm=ap, offset_si_mm=si,
+            )
+        else:
+            mni_xyz = self._registration.world_to_mni(w_t)
         return self.consultar_mni(mni_xyz, layer_id=layer_id, world_ras_mm=w_t)
 
     def obter_centro_mundo_estrutura(
@@ -332,4 +390,11 @@ class AtlasEngine:
         cx, cy, cz = info.mni_centroid_mm
         if info.bilateral:
             cx = abs(cx) * (-1.0 if hemisphere_sign < 0 else 1.0)
+        if self._anatomical_reg is not None and hasattr(self._anatomical_reg, "transform_mni_ras_to_patient_ras"):
+            rl, ap, si = self._manual_offsets_ras
+            pos = self._anatomical_reg.transform_mni_ras_to_patient_ras(
+                (cx, cy, cz), offset_rl_mm=rl, offset_ap_mm=ap, offset_si_mm=si,
+            )
+            if pos is not None:
+                return (float(pos[0]), float(pos[1]), float(pos[2]))
         return self._registration.mni_to_world((cx, cy, cz))

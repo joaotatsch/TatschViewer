@@ -54,6 +54,7 @@ MYPY_TRACKED_FILES = (
     "anonimizador.py",
     "interface.py",
     "processamento_imagem/precheck_dsa.py",
+    "processamento_imagem/registro_atlas.py",
     "processamento_imagem/windowing_mr.py",
 )
 

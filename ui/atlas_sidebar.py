@@ -12,12 +12,14 @@ from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -36,6 +38,9 @@ from core.atlas_catalog import (
 from core.atlas_engine import AtlasHitResult
 from ui.textos_e_estilos import QSS_SCROLLBAR_VIEWPORT
 
+ALIGNMENT_MODE_ANATOMICAL = "anatomical"
+ALIGNMENT_MODE_FAST = "fast"
+
 
 def _icone_cor(rgb: tuple[int, int, int], tamanho: int = 12) -> QIcon:
     pix = QPixmap(tamanho, tamanho)
@@ -50,13 +55,15 @@ def _icone_cor(rgb: tuple[int, int, int], tamanho: int = 12) -> QIcon:
 
 
 class AtlasEducationalSidebar(QWidget):
-    """Painel direito educativo exibindo estrutura, Penfield, função principal e irrigação arterial."""
+    """Painel direito educativo com seletor de registro, progresso não-bloqueante e ajuste RL/AP/SI."""
 
     layer_changed = pyqtSignal(str)
     opacity_changed = pyqtSignal(float)
-    offsets_changed = pyqtSignal(float, float)
+    offsets_changed = pyqtSignal(float, float, float)  # ap, si, rl
     realign_requested = pyqtSignal()
     structure_clicked = pyqtSignal(str, int)
+    alignment_mode_changed = pyqtSignal(str)
+    cancel_registration_requested = pyqtSignal()
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -69,9 +76,8 @@ class AtlasEducationalSidebar(QWidget):
     def _construir_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
-        root.setSpacing(8)
+        root.setSpacing(7)
 
-        # 1. Seletor de camadas em 1 clique
         lbl_camada = QLabel("CAMADA DO ATLAS", self)
         lbl_camada.setStyleSheet("color: #7d8da6; font-size: 10px; font-weight: 700;")
         root.addWidget(lbl_camada)
@@ -97,12 +103,69 @@ class AtlasEducationalSidebar(QWidget):
             lay_tabs.addWidget(btn)
         root.addLayout(lay_tabs)
 
-        # 2. Transparência + Ajuste Fino AP/SI
+        # Controles de Alinhamento, Transparência e Ajuste Fino RL/AP/SI
         ctrl_box = QFrame(self)
         ctrl_box.setStyleSheet("QFrame { background: #131822; border: 1px solid #242d3b; border-radius: 6px; }")
         ctrl_lay = QVBoxLayout(ctrl_box)
         ctrl_lay.setContentsMargins(8, 6, 8, 6)
-        ctrl_lay.setSpacing(6)
+        ctrl_lay.setSpacing(5)
+
+        lbl_alin = QLabel("ALINHAMENTO ANATÔMICO", ctrl_box)
+        lbl_alin.setStyleSheet("color: #7d8da6; font-size: 9px; font-weight: 700; border: none;")
+        ctrl_lay.addWidget(lbl_alin)
+
+        self.combo_alinhamento = QComboBox(ctrl_box)
+        self.combo_alinhamento.addItem("Registro Anatômico (Rígido + Afim)", ALIGNMENT_MODE_ANATOMICAL)
+        self.combo_alinhamento.addItem("Aproximação Rápida (Instantâneo)", ALIGNMENT_MODE_FAST)
+        self.combo_alinhamento.setCurrentIndex(0)
+        self.combo_alinhamento.setToolTip(
+            "Registro Anatômico (recomendado): alinha rotação, inclinação e escala via SimpleITK.\n"
+            "Aproximação Rápida: encaixe instantâneo pela caixa craniana."
+        )
+        self.combo_alinhamento.setStyleSheet(
+            "QComboBox { background: #1a2230; color: #e4ebf5; border: 1px solid #303d52; "
+            "border-radius: 4px; padding: 3px 6px; font-size: 10px; font-weight: 600; }"
+        )
+        self.combo_alinhamento.currentIndexChanged.connect(self._on_modo_alinhamento_changed)
+        ctrl_lay.addWidget(self.combo_alinhamento)
+
+        self.reg_status_box = QFrame(ctrl_box)
+        self.reg_status_box.setStyleSheet("QFrame { background: transparent; border: none; }")
+        reg_lay = QVBoxLayout(self.reg_status_box)
+        reg_lay.setContentsMargins(0, 1, 0, 1)
+        reg_lay.setSpacing(3)
+
+        row_st = QHBoxLayout()
+        row_st.setSpacing(5)
+        self.lbl_reg_status = QLabel("Pronto para alinhar ao exame ativo", self.reg_status_box)
+        self.lbl_reg_status.setWordWrap(True)
+        self.lbl_reg_status.setStyleSheet("color: #93c5fd; font-size: 10px; border: none;")
+        self.btn_cancelar_reg = QPushButton("Cancelar", self.reg_status_box)
+        self.btn_cancelar_reg.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cancelar_reg.setFixedHeight(20)
+        self.btn_cancelar_reg.setStyleSheet(
+            "QPushButton { background: #3b1c24; color: #fecaca; border: 1px solid #ef4444; "
+            "border-radius: 4px; padding: 1px 7px; font-size: 10px; font-weight: 600; }"
+            "QPushButton:hover { background: #5a2230; color: #ffffff; }"
+        )
+        self.btn_cancelar_reg.clicked.connect(self.cancel_registration_requested.emit)
+        self.btn_cancelar_reg.hide()
+        row_st.addWidget(self.lbl_reg_status, 1)
+        row_st.addWidget(self.btn_cancelar_reg)
+        reg_lay.addLayout(row_st)
+
+        self.progress_reg = QProgressBar(self.reg_status_box)
+        self.progress_reg.setRange(0, 100)
+        self.progress_reg.setValue(0)
+        self.progress_reg.setTextVisible(False)
+        self.progress_reg.setFixedHeight(6)
+        self.progress_reg.setStyleSheet(
+            "QProgressBar { background: #1c2432; border: 1px solid #2b374b; border-radius: 3px; }"
+            "QProgressBar::chunk { background: #00a8ff; border-radius: 2px; }"
+        )
+        self.progress_reg.hide()
+        reg_lay.addWidget(self.progress_reg)
+        ctrl_lay.addWidget(self.reg_status_box)
 
         row_op = QHBoxLayout()
         lbl_op_t = QLabel("Transparência:", ctrl_box)
@@ -121,25 +184,24 @@ class AtlasEducationalSidebar(QWidget):
         ctrl_lay.addWidget(self.slider_opacidade)
 
         row_nudge = QHBoxLayout()
-        row_nudge.setSpacing(4)
-        lbl_aj = QLabel("Ajuste:", ctrl_box)
-        lbl_aj.setStyleSheet("color: #8f9db3; font-size: 10px; border: none;")
+        row_nudge.setSpacing(3)
         self.spin_ap = self._criar_spin_nudge("AP ", ctrl_box)
         self.spin_si = self._criar_spin_nudge("SI ", ctrl_box)
+        self.spin_rl = self._criar_spin_nudge("RL ", ctrl_box)
         self.btn_realinhar = QToolButton(ctrl_box)
         self.btn_realinhar.setText("↺")
-        self.btn_realinhar.setToolTip("Reajustar automaticamente à caixa craniana do exame")
-        self.btn_realinhar.setFixedSize(24, 22)
+        self.btn_realinhar.setToolTip("Recalcular alinhamento e zerar ajuste manual (AP/SI/RL)")
+        self.btn_realinhar.setFixedSize(22, 22)
         self.btn_realinhar.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_realinhar.clicked.connect(self._on_realign_clicked)
-        row_nudge.addWidget(lbl_aj)
         row_nudge.addWidget(self.spin_ap, 1)
         row_nudge.addWidget(self.spin_si, 1)
+        row_nudge.addWidget(self.spin_rl, 1)
         row_nudge.addWidget(self.btn_realinhar)
         ctrl_lay.addLayout(row_nudge)
         root.addWidget(ctrl_box)
 
-        # 3. Card Educativo (scrollável)
+        # Card Educativo (scrollável)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -150,8 +212,8 @@ class AtlasEducationalSidebar(QWidget):
         card_wrap = QFrame(scroll)
         card_wrap.setStyleSheet("QFrame { background: #141a24; border: 1px solid #263143; border-radius: 7px; }")
         card_lay = QVBoxLayout(card_wrap)
-        card_lay.setContentsMargins(10, 10, 10, 10)
-        card_lay.setSpacing(7)
+        card_lay.setContentsMargins(10, 9, 10, 9)
+        card_lay.setSpacing(6)
 
         hdr_row = QHBoxLayout()
         hdr_row.setSpacing(7)
@@ -207,18 +269,16 @@ class AtlasEducationalSidebar(QWidget):
         self.lbl_mni_coord.setStyleSheet("color: #6b7a90; font-size: 10px; border: none;")
         card_lay.addWidget(self.lbl_mni_coord)
         card_lay.addStretch(1)
-
         scroll.setWidget(card_wrap)
         root.addWidget(scroll, stretch=3)
 
-        # 4. Índice clicável de estruturas da camada atual
         lbl_idx = QLabel("ESTRUTURAS DA CAMADA (CLIQUE PARA FOCAR)", self)
         lbl_idx.setStyleSheet("color: #7d8da6; font-size: 10px; font-weight: 700;")
         root.addWidget(lbl_idx)
 
         self.lista_estruturas = QListWidget(self)
         self.lista_estruturas.setIconSize(QSize(12, 12))
-        self.lista_estruturas.setMaximumHeight(175)
+        self.lista_estruturas.setMaximumHeight(165)
         vbar_l = self.lista_estruturas.verticalScrollBar()
         if vbar_l is not None:
             vbar_l.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
@@ -231,7 +291,7 @@ class AtlasEducationalSidebar(QWidget):
         self.lista_estruturas.itemClicked.connect(self._on_lista_item_clicked)
         root.addWidget(self.lista_estruturas, stretch=2)
 
-        lbl_ref = QLabel("Atlas educativo de referência (MNI152). Registro afim aproximado à caixa craniana — uso exclusivo didático.", self)
+        lbl_ref = QLabel("Atlas de referência (MNI152) para fins educacionais — não substitui avaliação diagnóstica.", self)
         lbl_ref.setWordWrap(True)
         lbl_ref.setStyleSheet("color: #607089; font-size: 9px;")
         root.addWidget(lbl_ref)
@@ -244,7 +304,10 @@ class AtlasEducationalSidebar(QWidget):
         sp.setPrefix(prefixo)
         sp.setSuffix("mm")
         sp.setFixedHeight(22)
-        sp.valueChanged.connect(lambda _v: self.offsets_changed.emit(self.spin_ap.value(), self.spin_si.value()))
+        sp.setStyleSheet("QDoubleSpinBox { font-size: 10px; padding: 1px 2px; }")
+        sp.valueChanged.connect(
+            lambda _v: self.offsets_changed.emit(self.spin_ap.value(), self.spin_si.value(), self.spin_rl.value())
+        )
         return sp
 
     def _adicionar_secao_card(
@@ -263,10 +326,32 @@ class AtlasEducationalSidebar(QWidget):
         self.lbl_opacidade_val.setText(f"{valor}%")
         self.opacity_changed.emit(float(valor) / 100.0)
 
+    def _on_modo_alinhamento_changed(self, idx: int) -> None:
+        modo = str(self.combo_alinhamento.itemData(idx) or ALIGNMENT_MODE_ANATOMICAL)
+        self.alignment_mode_changed.emit(modo)
+
+    def definir_modo_alinhamento(self, modo: str, *, emitir: bool = False) -> None:
+        idx = self.combo_alinhamento.findData(modo)
+        if idx < 0:
+            return
+        if not emitir:
+            self.combo_alinhamento.blockSignals(True)
+        self.combo_alinhamento.setCurrentIndex(idx)
+        if not emitir:
+            self.combo_alinhamento.blockSignals(False)
+
+    def atualizar_status_registro(self, mensagem: str, *, em_andamento: bool = False, progresso: int = 0) -> None:
+        """Atualiza barra de progresso não-bloqueante, mensagem e visibilidade do botão Cancelar."""
+        self.lbl_reg_status.setText(mensagem)
+        self.progress_reg.setValue(max(0, min(100, int(progresso))))
+        self.progress_reg.setVisible(em_andamento)
+        self.btn_cancelar_reg.setVisible(em_andamento)
+
     def _on_realign_clicked(self) -> None:
-        self.spin_ap.blockSignals(True); self.spin_si.blockSignals(True)
-        self.spin_ap.setValue(0.0); self.spin_si.setValue(0.0)
-        self.spin_ap.blockSignals(False); self.spin_si.blockSignals(False)
+        for sp in (self.spin_ap, self.spin_si, self.spin_rl):
+            sp.blockSignals(True)
+            sp.setValue(0.0)
+            sp.blockSignals(False)
         self.realign_requested.emit()
 
     def _on_lista_item_clicked(self, item: QListWidgetItem) -> None:
@@ -294,8 +379,10 @@ class AtlasEducationalSidebar(QWidget):
         r, g, b = info.color_rgb
         self.lbl_cor_swatch.setStyleSheet(f"background: rgb({r},{g},{b}); border-radius: 3px; border: 1px solid #0b0d11;")
         self.lbl_estrutura_nome.setText(info.name)
-        self.lbl_badge_codigo.setText(info.code); self.lbl_badge_codigo.show()
-        self.lbl_badge_hemisferio.setText(hemisphere); self.lbl_badge_hemisferio.show()
+        self.lbl_badge_codigo.setText(info.code)
+        self.lbl_badge_codigo.show()
+        self.lbl_badge_hemisferio.setText(hemisphere)
+        self.lbl_badge_hemisferio.show()
         self.lbl_subdivisao.setText(f"{get_layer_meta(info.layer_id).short_title} · {info.subdivision}")
         if info.penfield_zone:
             self.lbl_penfield.setText(f"🧠 {info.penfield_zone}")
@@ -307,7 +394,6 @@ class AtlasEducationalSidebar(QWidget):
         self.lbl_emergencia.setText(info.emergency_note)
         coords = mni_mm if mni_mm is not None else info.mni_centroid_mm
         self.lbl_mni_coord.setText(f"MNI152 aprox.: X={coords[0]:+.0f} · Y={coords[1]:+.0f} · Z={coords[2]:+.0f} mm")
-
         for i in range(self.lista_estruturas.count()):
             it = self.lista_estruturas.item(i)
             if it is not None and it.data(Qt.ItemDataRole.UserRole) == info.label_id:
@@ -326,5 +412,5 @@ class AtlasEducationalSidebar(QWidget):
         self.lbl_subdivisao.setText(mensagem_hint or "Clique sobre o parênquima encefálico no 2D/3D ou escolha uma estrutura na lista abaixo.")
         self.lbl_funcao.setText("—")
         self.lbl_arteria.setText("—")
-        self.lbl_emergencia.setText("Dica: use os botões acima para alternar entre Anatomia + Homúnculo de Penfield, ASPECTS e Territórios Arteriais.")
+        self.lbl_emergencia.setText("Dica: alterne entre Anatomia + Penfield, ASPECTS e Territórios Arteriais nos botões acima.")
         self.lbl_mni_coord.setText("")

@@ -162,6 +162,8 @@ class UIBuilder:
             sidebar.offsets_changed.connect(ga.ajustar_offsets)
             sidebar.realign_requested.connect(ga.realinhar_automaticamente)
             sidebar.structure_clicked.connect(ga.on_estrutura_selecionada_painel)
+            sidebar.alignment_mode_changed.connect(ga.definir_modo_alinhamento)
+            sidebar.cancel_registration_requested.connect(ga.cancelar_registro)
 
         dock.setWidget(sidebar)
         main_window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
