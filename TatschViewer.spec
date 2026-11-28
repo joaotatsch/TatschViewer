@@ -53,6 +53,7 @@ HIDDEN_IMPORTS = [
     'ui.toolbar_builder',
     'ui.toolbar_icons',
     'processamento_imagem',
+    'processamento_imagem.mascara_intracraniana',
     'processamento_imagem.precheck_dsa',
     'processamento_imagem.registro_atlas',
     'processamento_imagem.windowing_mr',

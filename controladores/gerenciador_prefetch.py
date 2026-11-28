@@ -78,18 +78,14 @@ class GerenciadorPrefetchECache:
         self._prefetch_timer.stop()
 
     def agendar_cache_preditivo(self, series_id_atual: str, delay_ms: int = 1200) -> None:
-        """Adia o prefetch preditivo para evitar disputa de disco/CPU durante troca ativa de séries."""
         self._prefetch_pending_id = series_id_atual
         self._prefetch_timer.start(max(100, int(delay_ms)))
 
     def _disparar_prefetch_agendado(self) -> None:
-        sid = self._prefetch_pending_id
-        self._prefetch_pending_id = None
-        if not sid:
-            return
+        sid, self._prefetch_pending_id = self._prefetch_pending_id, None
+        if not sid: return
         if is_foreground_load_active():
-            self.agendar_cache_preditivo(sid, delay_ms=600)
-            return
+            self.agendar_cache_preditivo(sid, delay_ms=600); return
         self.iniciar_cache_preditivo(sid)
 
     def sincronizar_buffers_vivos(self, active_series_id: str = "") -> None:
@@ -181,26 +177,21 @@ class GerenciadorPrefetchECache:
         self, quadrante: Any, series_id: str, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]], from_cache: bool,
     ) -> None:
         if not _quadrante_ativo_no_layout(self.main_window, quadrante):
-            logger.debug("Quadrante alvo fora do layout ativo; resultado de '%s' preservado em cache.", series_id)
-            if series_id and not from_cache:
-                self.registrar_cache_serie(series_id, resultado_tupla, is_active=False)
+            if series_id and not from_cache: self.registrar_cache_serie(series_id, resultado_tupla, is_active=False)
             return
         try:
             nome_visao = quadrante.label.text()
         except RuntimeError:
-            if series_id and not from_cache:
-                self.registrar_cache_serie(series_id, resultado_tupla, is_active=False)
+            if series_id and not from_cache: self.registrar_cache_serie(series_id, resultado_tupla, is_active=False)
             return
         vtk_image, sitk_image, np_view, prop_dicom = resultado_tupla
         if series_id:
             self.store.set_viewport_series(nome_visao, series_id)
-            if from_cache:
-                if isinstance(self.main_window.cache_series, MemoryBudgetCache):
-                    self.main_window.cache_series.pin(series_id, nome_visao)
-            else:
+            if from_cache and isinstance(self.main_window.cache_series, MemoryBudgetCache):
+                self.main_window.cache_series.pin(series_id, nome_visao)
+            elif not from_cache:
                 self.registrar_cache_serie(series_id, resultado_tupla, is_active=False, pin_owner=nome_visao)
-        if not hasattr(self.main_window, "buffers_vivos"):
-            self.main_window.buffers_vivos = {}
+        if not hasattr(self.main_window, "buffers_vivos"): self.main_window.buffers_vivos = {}
         if getattr(self.main_window, "coordenador_navegacao", None) is None:
             from navegacao import CoordenadorNavegacao
 
@@ -224,22 +215,17 @@ class GerenciadorPrefetchECache:
 
             nav2d_dyn = self.main_window.coordenador_navegacao.navegador_2d
             nav2d_dyn.meta_actors[nome_visao].SetInput(formatar_texto_hud(prop_dicom))
-            if hasattr(nav2d_dyn, "definir_contexto_serie"):
-                nav2d_dyn.definir_contexto_serie(prop_dicom, visao=nome_visao)
+            if hasattr(nav2d_dyn, "definir_contexto_serie"): nav2d_dyn.definir_contexto_serie(prop_dicom, visao=nome_visao)
             if "WindowWidth" not in prop_dicom or "WindowCenter" not in prop_dicom:
                 dec_q = inferir_janelamento_automatico(prop_dicom)
                 if dec_q is not None:
                     prop_dicom["WindowWidth"], prop_dicom["WindowCenter"] = dec_q.window_width, dec_q.window_level
             if "WindowWidth" in prop_dicom and "WindowCenter" in prop_dicom:
-                try:
-                    nav2d_dyn.atualizar_janelamento(nome_visao, float(prop_dicom["WindowWidth"]), float(prop_dicom["WindowCenter"]))
-                except (TypeError, ValueError):
-                    pass
-            if hasattr(nav2d_dyn, "atualizar_overlays_viewport"):
-                nav2d_dyn.atualizar_overlays_viewport(nome_visao)
+                try: nav2d_dyn.atualizar_janelamento(nome_visao, float(prop_dicom["WindowWidth"]), float(prop_dicom["WindowCenter"]))
+                except (TypeError, ValueError): pass
+            if hasattr(nav2d_dyn, "atualizar_overlays_viewport"): nav2d_dyn.atualizar_overlays_viewport(nome_visao)
             inter = getattr(quadrante, "interactor", None)
-            if inter is not None and _qt_obj_vivo(inter) and inter.GetRenderWindow():
-                inter.GetRenderWindow().Render()
+            if inter is not None and _qt_obj_vivo(inter) and inter.GetRenderWindow(): inter.GetRenderWindow().Render()
         except RuntimeError:
             logger.debug("Quadrante '%s' destruído durante montagem de '%s'.", nome_visao, series_id)
             return
@@ -306,19 +292,21 @@ def enriquecer_hud_e_aplicar_protocolo(
     if hasattr(nav2d, "definir_contexto_serie"):
         nav2d.definir_contexto_serie(meta_enriquecida)
 
+    primeira_exibicao = (
+        getattr(main_window, "label_boas_vindas", None) is not None
+        or not hasattr(main_window, "centralWidget")
+        or main_window.centralWidget() is not main_window.coordenador_exibicao
+    )
     try:
         if getattr(main_window, "label_boas_vindas", None) is not None:
-            main_window.label_boas_vindas.hide()
-            main_window.label_boas_vindas.deleteLater()
+            main_window.label_boas_vindas.hide(); main_window.label_boas_vindas.deleteLater()
             main_window.label_boas_vindas = None
     except RuntimeError:
         main_window.label_boas_vindas = None
 
     main_window.modo_projecao_atual = "Normal"
     if getattr(main_window, "spin_espessura", None) is not None:
-        main_window.spin_espessura.blockSignals(True)
-        main_window.spin_espessura.setValue(0)
-        main_window.spin_espessura.blockSignals(False)
+        main_window.spin_espessura.blockSignals(True); main_window.spin_espessura.setValue(0); main_window.spin_espessura.blockSignals(False)
     if hasattr(main_window.coordenador_navegacao, "operador_projecao"):
         main_window.coordenador_navegacao.operador_projecao.aplicar_projecao_global("Normal", 0.0)
     if hasattr(nav2d, "atualizar_projecao_overlay"):
@@ -331,11 +319,9 @@ def enriquecer_hud_e_aplicar_protocolo(
         try: fn(*args, render=False)
         except TypeError: fn(*args)
 
-    primeira_exibicao = False
     if hasattr(main_window, "coordenador_exibicao") and hasattr(main_window.coordenador_exibicao, "widget_layout_ativo"):
-        primeira_exibicao = not hasattr(main_window, "centralWidget") or main_window.centralWidget() is not main_window.coordenador_exibicao
         main_window.coordenador_exibicao.show()
-        if primeira_exibicao:
+        if not hasattr(main_window, "centralWidget") or main_window.centralWidget() is not main_window.coordenador_exibicao:
             main_window.setCentralWidget(main_window.coordenador_exibicao)
         if not getattr(main_window, "_layout_explicitamente_escolhido", False):
             logger.info("Hanging Protocol selecionado: %s -> %s", protocolo.id, modo_layout_alvo)
@@ -350,19 +336,27 @@ def enriquecer_hud_e_aplicar_protocolo(
                 _call_no_render(main_window.gerenciador_layouts.on_sync_scroll_toggled, protocolo.sync_scroll)
 
     is_mr_ui, ww_3d, wl_3d = meta_enriquecida.get("Modality", "") == "MR", 500.0, 150.0
+    ww_wl_final: Optional[Tuple[float, float]] = None
     if meta_enriquecida.get("virtual") and protocolo.default_preset:
         _call_no_render(main_window.gerenciador_ferramentas.aplicar_preset_por_nome, protocolo.default_preset)
         from ui.config_presets import obter_preset_clinico
         p_cfg = obter_preset_clinico(protocolo.default_preset)
-        if p_cfg: ww_3d, wl_3d = float(p_cfg["ww"]), float(p_cfg["wl"])
+        if p_cfg:
+            ww_3d, wl_3d = float(p_cfg["ww"]), float(p_cfg["wl"]); ww_wl_final = (ww_3d, wl_3d)
     else:
-        if "WindowWidth" not in meta_enriquecida or "WindowCenter" not in meta_enriquecida:
-            dec_auto = inferir_janelamento_automatico(meta_enriquecida)
+        precisa_reinferir = (
+            "WindowWidth" not in meta_enriquecida or "WindowCenter" not in meta_enriquecida
+            or meta_enriquecida.get("AutoWindowSource") in (None, "", "ct_fallback")
+        )
+        if precisa_reinferir:
+            dec_auto = inferir_janelamento_automatico(meta_enriquecida, np_array=getattr(main_window, "_np_view_ref", None))
             if dec_auto is not None:
                 meta_enriquecida["WindowWidth"], meta_enriquecida["WindowCenter"] = dec_auto.window_width, dec_auto.window_level
+                meta_enriquecida["AutoWindowSource"] = dec_auto.source
                 if dec_auto.preset_key: meta_enriquecida["AutoWindowPreset"] = dec_auto.preset_key
         if "WindowWidth" in meta_enriquecida and "WindowCenter" in meta_enriquecida:
             ww_3d, wl_3d = float(meta_enriquecida["WindowWidth"]), float(meta_enriquecida["WindowCenter"])
+            ww_wl_final = (ww_3d, wl_3d)
             _call_no_render(main_window.gerenciador_ferramentas.aplicar_ww_wl, ww_3d, wl_3d)
             from controladores.presets_e_camera import atualizar_tooltip_presets, formatar_wl_curto
             atualizar_tooltip_presets(main_window, f"Auto W/L ({formatar_wl_curto(ww_3d, wl_3d)})")
@@ -373,6 +367,8 @@ def enriquecer_hud_e_aplicar_protocolo(
 
     coord_nav_atual = main_window.coordenador_navegacao
     if coord_nav_atual is not None:
+        if ww_wl_final is not None and hasattr(coord_nav_atual, "navegador_2d"):
+            coord_nav_atual.navegador_2d.aplicar_preset(ww_wl_final[0], ww_wl_final[1])
         if is_mr_ui:
             seq_mr = str(meta_enriquecida.get("SequenceType", "") or "").upper()
             if seq_mr == "TOF" and hasattr(coord_nav_atual, "definir_preset_3d"):
@@ -427,6 +423,8 @@ def enriquecer_hud_e_aplicar_protocolo(
             lay = getattr(getattr(main_window, "coordenador_exibicao", None), "widget_layout_ativo", None)
             vis = getattr(lay, "visoes", {}) if lay is not None and _qt_obj_vivo(lay) else {}
             if cn is not None and hasattr(cn, "navegador_2d") and primeira_exibicao:
+                if ww_wl_final is not None and hasattr(cn.navegador_2d, "aplicar_preset"):
+                    cn.navegador_2d.aplicar_preset(ww_wl_final[0], ww_wl_final[1])
                 for nome_v, q in vis.items():
                     if nome_v == "3D" or not _qt_obj_vivo(q) or not q.isVisible(): continue
                     if hasattr(cn.navegador_2d, "resetar_camera_visao"): cn.navegador_2d.resetar_camera_visao(nome_v)

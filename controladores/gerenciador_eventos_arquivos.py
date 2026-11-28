@@ -321,33 +321,27 @@ class GerenciadorEventosArquivos(QObject):
 
         if getattr(self.main_window, "coordenador_navegacao", None) is not None:
             coord_nav = self.main_window.coordenador_navegacao
-            if hasattr(coord_nav, "volume_original_bisturi"):
-                delattr(coord_nav, "volume_original_bisturi")
-            if hasattr(coord_nav, "limpar_bisturi_todas_telas"):
-                coord_nav.limpar_bisturi_todas_telas(render=False)
-            else:
-                coord_nav.pontos_corte, coord_nav.renderer_corte = [], None
-            if hasattr(coord_nav, "atualizar_volume_referencia"):
-                coord_nav.atualizar_volume_referencia(vtk_image)
+            if hasattr(coord_nav, "volume_original_bisturi"): delattr(coord_nav, "volume_original_bisturi")
+            if hasattr(coord_nav, "limpar_bisturi_todas_telas"): coord_nav.limpar_bisturi_todas_telas(render=False)
+            else: coord_nav.pontos_corte, coord_nav.renderer_corte = [], None
+            if hasattr(coord_nav, "atualizar_volume_referencia"): coord_nav.atualizar_volume_referencia(vtk_image)
             if getattr(coord_nav, "coordenador_medidas", None):
-                for med in list(coord_nav.coordenador_medidas.medidas):
-                    coord_nav.coordenador_medidas.remover_medida(med)
+                for med in list(coord_nav.coordenador_medidas.medidas): coord_nav.coordenador_medidas.remover_medida(med)
             coord_nav.navegador_2d.update_volume_data(vtk_image)
             coord_nav.navegador_3d.update_volume_data(vtk_image)
-            if hasattr(coord_nav, "operador_projecao"):
-                coord_nav.operador_projecao.bounds = vtk_image.GetBounds()
+            if hasattr(coord_nav, "operador_projecao"): coord_nav.operador_projecao.bounds = vtk_image.GetBounds()
             if trace_id is not None:
-                profiler.record_series_stage(
-                    trace_id, "vtk_pipeline_setup", (time.perf_counter() - t_setup) * 1000.0,
-                    "update_volume_data + audit", accumulate=True,
-                )
+                profiler.record_series_stage(trace_id, "vtk_pipeline_setup", (time.perf_counter() - t_setup) * 1000.0, "update_volume_data + audit", accumulate=True)
         else:
             from navegacao import CoordenadorNavegacao
 
             if trace_id is not None:
-                profiler.record_series_stage(
-                    trace_id, "vtk_pipeline_setup", (time.perf_counter() - t_setup) * 1000.0, "audit", accumulate=True,
-                )
+                profiler.record_series_stage(trace_id, "vtk_pipeline_setup", (time.perf_counter() - t_setup) * 1000.0, "audit", accumulate=True)
+            ce = getattr(self.main_window, "coordenador_exibicao", None)
+            if ce is not None:
+                ce.show()
+                if hasattr(self.main_window, "centralWidget") and hasattr(self.main_window, "setCentralWidget") and self.main_window.centralWidget() is not ce:
+                    self.main_window.setCentralWidget(ce)
             self.main_window.coordenador_navegacao = CoordenadorNavegacao(as_qobject(self.main_window), viewer_host=self.main_window)
             self.main_window.coordenador_navegacao.inicializar_visualizacao(
                 vtk_image, self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,

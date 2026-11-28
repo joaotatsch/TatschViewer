@@ -222,7 +222,7 @@ QPushButton:checked {
     border-color: #00a8ff;
     color: #ffffff;
 }
-QSpinBox, QComboBox {
+QSpinBox, QDoubleSpinBox, QComboBox {
     background-color: #1c222d;
     color: #e4e8ef;
     border: 1px solid #343f52;

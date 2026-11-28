@@ -391,6 +391,8 @@ class Navegador2D(QObject):
             prop.SetColorLevel(float(wl))
             prop.Modified()
             ator.Modified()
+            if visao in self.mappers:
+                self.mappers[visao].Modified()
             if visao in self.indicadores:
                 self.indicadores[visao].atualizar_valores(ww, wl)
             self.hud.atualizar_overlays_viewport(visao)

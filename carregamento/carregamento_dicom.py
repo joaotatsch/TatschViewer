@@ -138,6 +138,12 @@ class CarregadorDicom:
                     diretorio_ou_arquivos[0], meta.get("propriedades", {})
                 )
                 props_hidratadas.setdefault("ScalarDtype", str(np_array.dtype))
+                if (
+                    "WindowWidth" not in props_hidratadas
+                    or "WindowCenter" not in props_hidratadas
+                    or not props_hidratadas.get("AutoWindowSource")
+                ):
+                    aplicar_auto_windowing_serie(np_array, props_hidratadas)
                 bundle_cache = VolumeBundle(
                     series_key=series_id or os.path.basename(prefixo),
                     series_uid=str(props_hidratadas.get("SeriesInstanceUID", "")),

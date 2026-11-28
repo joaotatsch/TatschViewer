@@ -24,8 +24,14 @@ from core.volume_bridge import VolumeGeometry
 
 logger = logging.getLogger(__name__)
 
+ALIGNMENT_MODE_ELASTIC = "elastic"
 ALIGNMENT_MODE_ANATOMICAL = "anatomical"
 ALIGNMENT_MODE_FAST = "fast"
+
+_MODO_TITULO: dict[str, str] = {
+    ALIGNMENT_MODE_ELASTIC: "Elástico B-Spline",
+    ALIGNMENT_MODE_ANATOMICAL: "Rígido + Afim",
+}
 
 
 def _renderizar_visiveis(main_window: Any) -> None:
@@ -146,7 +152,7 @@ class GerenciadorAtlas(QObject):
         if self._reg_cache is None:
             from processamento_imagem.registro_atlas import AtlasRegistrationCache
 
-            self._reg_cache = AtlasRegistrationCache(max_entries=3)
+            self._reg_cache = AtlasRegistrationCache(max_entries=4)
         return self._engine
 
     def _sincronizar_volume_ativo(self, *, force_recompute: bool = False) -> None:
@@ -173,24 +179,25 @@ class GerenciadorAtlas(QObject):
             self._atualizar_overlay_completo()
             return
 
-        if force_recompute and series_key:
-            self._reg_cache.invalidate(series_key)
+        cache_key = (series_key, self._alignment_mode) if series_key else ""
+        if force_recompute and cache_key:
+            self._reg_cache.invalidate(cache_key)
 
-        cached = self._reg_cache.get(series_key) if series_key else None
+        cached = self._reg_cache.get(cache_key) if cache_key else None
         if cached is not None:
             eng.definir_registro_anatomico(cached)
-            _atualizar_status_sidebar(
-                self.main_window,
-                f"Registro Anatômico (cache · {cached.elapsed_ms / 1000.0:.1f} s)",
-            )
+            modo_lbl = _MODO_TITULO.get(self._alignment_mode, "Rígido + Afim")
+            _atualizar_status_sidebar(self.main_window, f"Alinhado: {modo_lbl} (cache · {cached.elapsed_ms / 1000.0:.1f} s)")
             self._atualizar_overlay_completo()
             return
 
         # Exibe aproximação rápida enquanto o registro SimpleITK executa em background
         self._atualizar_overlay_completo()
-        self._iniciar_registro_anatomico(series_key, np_view, geom, modality)
+        self._iniciar_registro_anatomico(series_key, self._alignment_mode, np_view, geom, modality)
 
-    def _iniciar_registro_anatomico(self, series_key: str, np_view: Any, geom: VolumeGeometry, modality: str) -> None:
+    def _iniciar_registro_anatomico(
+        self, series_key: str, mode: str, np_view: Any, geom: VolumeGeometry, modality: str,
+    ) -> None:
         self._reg_generation += 1
         gen = self._reg_generation
         runner = getattr(self.main_window, "task_runner", None)
@@ -199,7 +206,9 @@ class GerenciadorAtlas(QObject):
                 self._local_runner = TaskRunner(self)
             runner = self._local_runner
 
-        _atualizar_status_sidebar(self.main_window, "Registrando anatomia (Rígido + Afim)...", em_andamento=True, progresso=5)
+        usar_elastico = mode == ALIGNMENT_MODE_ELASTIC
+        modo_lbl = _MODO_TITULO.get(mode, "Rígido + Afim")
+        _atualizar_status_sidebar(self.main_window, f"Registrando ({modo_lbl})...", em_andamento=True, progresso=5)
 
         def _worker(ctx: TaskContext) -> Any:
             from processamento_imagem.registro_atlas import registrar_atlas_rigido_afim
@@ -208,26 +217,25 @@ class GerenciadorAtlas(QObject):
                 ctx.report_progress(cur, tot, msg)
 
             return registrar_atlas_rigido_afim(
-                np_view, geom, modality=modality, token=ctx.token,
-                progress_cb=_report,
+                np_view, geom, modality=modality, include_bspline=usar_elastico, token=ctx.token, progress_cb=_report,
             )
 
         def _on_progress(cur: int, _tot: int, msg: str) -> None:
             if gen != self._reg_generation or not self._ativo:
                 return
-            _atualizar_status_sidebar(self.main_window, msg or "Registrando anatomia...", em_andamento=True, progresso=cur)
+            _atualizar_status_sidebar(self.main_window, msg or f"Registrando ({modo_lbl})...", em_andamento=True, progresso=cur)
 
         def _on_finished(res: Any) -> None:
             if gen != self._reg_generation:
                 return
             self._reg_handle = None
             if series_key and self._reg_cache is not None:
-                self._reg_cache.put(series_key, res)
-            if not self._ativo or self._alignment_mode != ALIGNMENT_MODE_ANATOMICAL or self._engine is None:
+                self._reg_cache.put((series_key, mode), res)
+            if not self._ativo or self._alignment_mode != mode or self._engine is None:
                 return
             self._engine.definir_registro_anatomico(res)
-            modo_txt = "Rígido + Afim" if getattr(res, "used_affine", True) else "Rígido"
-            _atualizar_status_sidebar(self.main_window, f"Alinhado: {modo_txt} ({res.elapsed_ms / 1000.0:.1f} s)")
+            etapas = "Elástico B-Spline" if getattr(res, "used_bspline", False) else ("Rígido + Afim" if getattr(res, "used_affine", True) else "Rígido")
+            _atualizar_status_sidebar(self.main_window, f"Alinhado: {etapas} ({res.elapsed_ms / 1000.0:.1f} s)")
             self._atualizar_overlay_completo()
 
         def _on_cancelled() -> None:
@@ -312,7 +320,10 @@ class GerenciadorAtlas(QObject):
                 self.main_window.store.set_status_message("Atlas Educativo desativado.")
 
     def definir_modo_alinhamento(self, modo: str) -> None:
-        novo = ALIGNMENT_MODE_FAST if modo == ALIGNMENT_MODE_FAST else ALIGNMENT_MODE_ANATOMICAL
+        if modo in (ALIGNMENT_MODE_ELASTIC, ALIGNMENT_MODE_FAST):
+            novo = modo
+        else:
+            novo = ALIGNMENT_MODE_ANATOMICAL
         if novo == self._alignment_mode:
             return
         self._alignment_mode = novo
@@ -373,36 +384,26 @@ class GerenciadorAtlas(QObject):
         self._atualizar_overlay_completo()
 
     def realinhar_automaticamente(self) -> None:
-        if not self._ativo:
-            return
-        self._sincronizar_volume_ativo(force_recompute=True)
+        if self._ativo:
+            self._sincronizar_volume_ativo(force_recompute=True)
 
     def on_clique_mundo(self, wx: float, wy: float, wz: float, visao: str = "Axial") -> bool:
-        if not self._ativo:
-            return False
+        if not self._ativo: return False
         eng = self._garantir_motor()
         hit = eng.consultar_ponto_mundo((wx, wy, wz), layer_id=self._layer_id)
-        sidebar = getattr(self.main_window, "atlas_sidebar", None)
-        dock = getattr(self.main_window, "dock_atlas", None)
-
+        sidebar, dock = getattr(self.main_window, "atlas_sidebar", None), getattr(self.main_window, "dock_atlas", None)
         if hit is None:
             self._selected_label = None
             if self._overlay is not None:
-                self._overlay.atualizar_aparencia(selected_label=None, atualizar_selecao=True)
-                _renderizar_visiveis(self.main_window)
+                self._overlay.atualizar_aparencia(selected_label=None, atualizar_selecao=True); _renderizar_visiveis(self.main_window)
             if sidebar is not None:
                 sidebar.limpar_selecao("Ponto clicado fora das regiões mapeadas nesta camada. Tente outra região ou ajuste AP/SI/RL.")
             return False
-
         self._selected_label = hit.structure.label_id
         if self._overlay is not None:
-            self._overlay.atualizar_aparencia(selected_label=self._selected_label, atualizar_selecao=True)
-            _renderizar_visiveis(self.main_window)
-        if dock is not None:
-            dock.show()
-            dock.raise_()
-        if sidebar is not None:
-            sidebar.exibir_hit(hit)
+            self._overlay.atualizar_aparencia(selected_label=self._selected_label, atualizar_selecao=True); _renderizar_visiveis(self.main_window)
+        if dock is not None: dock.show(); dock.raise_()
+        if sidebar is not None: sidebar.exibir_hit(hit)
         logger.debug("Atlas hit [%s/%s]: %s (%s) via %s", self._layer_id, hit.structure.code, hit.structure.name, hit.hemisphere, visao)
         return True
 

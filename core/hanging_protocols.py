@@ -78,6 +78,7 @@ DEFAULT_HANGING_PROTOCOLS: List[HangingProtocol] = [
         matcher=lambda _all, active: (
             _modalidade(active) == "CT"
             and _contem_alguma(_texto_clinico(active), ("CRANIO", "CRÂNIO", "HEAD", "BRAIN", "ENCEF", "CEREBR"))
+            and not _contem_alguma(_texto_clinico(active), ("OSSO", "BONE", "OSSEO", "ÓSSEO", "BONY"))
         ),
     ),
     HangingProtocol(

@@ -34,6 +34,7 @@ from processamento_imagem.registro_atlas import (
 )
 from ui.atlas_sidebar import (
     ALIGNMENT_MODE_ANATOMICAL,
+    ALIGNMENT_MODE_ELASTIC,
     ALIGNMENT_MODE_FAST,
     AtlasEducationalSidebar,
 )
@@ -120,14 +121,16 @@ def _gerar_volume_sintetico_deformado(
 
 
 def test_registro_atlas_importacao_simpleitk_estritamente_lazy() -> None:
-    """Garante zero import top-level de SimpleITK em `processamento_imagem/registro_atlas.py`."""
-    src = Path(__file__).resolve().parent.parent / "processamento_imagem" / "registro_atlas.py"
-    tree = ast.parse(src.read_text(encoding="utf-8"), filename=str(src))
-    for node in tree.body:
-        if isinstance(node, ast.Import):
-            assert all(alias.name != "SimpleITK" for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            assert node.module != "SimpleITK"
+    """Garante zero import top-level de SimpleITK em `registro_atlas.py` e `mascara_intracraniana.py`."""
+    pkg_dir = Path(__file__).resolve().parent.parent / "processamento_imagem"
+    for fname in ("registro_atlas.py", "mascara_intracraniana.py"):
+        src = pkg_dir / fname
+        tree = ast.parse(src.read_text(encoding="utf-8"), filename=str(src))
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                assert all(alias.name != "SimpleITK" for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                assert node.module != "SimpleITK"
 
 
 def test_registro_ct_rotacionado_transladado_escalado_melhora_dice_e_preserva_rotulos() -> None:
@@ -255,11 +258,16 @@ def test_cache_sessao_sidebar_e_controlador_assincrono(qapp: QApplication) -> No
     ct, geom, _, _ = _gerar_volume_sintetico_deformado(rot_z_deg=10.0, rot_x_deg=0.0, modality="CT")
     bundle = VolumeBundle(series_key="serie_teste_atlas_01", series_uid="1.2.3.4", np_array=ct, geometry=geom, metadata={"Modality": "CT"})
 
-    # 2. Sidebar controles Phase A
+    # 2. Sidebar controles Phase A + Phase B (3 modos + SpinBox escuro)
     sidebar = AtlasEducationalSidebar()
+    assert sidebar.combo_alinhamento.count() == 3
+    assert sidebar.combo_alinhamento.itemData(0) == ALIGNMENT_MODE_ELASTIC
+    assert sidebar.combo_alinhamento.itemData(1) == ALIGNMENT_MODE_ANATOMICAL
+    assert sidebar.combo_alinhamento.itemData(2) == ALIGNMENT_MODE_FAST
     assert sidebar.combo_alinhamento.currentData() == ALIGNMENT_MODE_ANATOMICAL
-    assert sidebar.combo_alinhamento.count() == 2
-    assert sidebar.combo_alinhamento.itemData(1) == ALIGNMENT_MODE_FAST
+    assert "background-color: #1a2230" in sidebar.spin_ap.styleSheet()
+    assert "background-color: #1a2230" in sidebar.spin_si.styleSheet()
+    assert "background-color: #1a2230" in sidebar.spin_rl.styleSheet()
     assert hasattr(sidebar, "spin_rl") and hasattr(sidebar, "btn_cancelar_reg") and hasattr(sidebar, "progress_reg")
 
     sidebar.atualizar_status_registro("Registrando...", em_andamento=True, progresso=45)
@@ -298,7 +306,7 @@ def test_cache_sessao_sidebar_e_controlador_assincrono(qapp: QApplication) -> No
 
         reg_ref: Any = ga._engine.anatomical_registration
         assert reg_ref is not None
-        assert ga._reg_cache.get("serie_teste_atlas_01") is reg_ref
+        assert ga._reg_cache.get(("serie_teste_atlas_01", ALIGNMENT_MODE_ANATOMICAL)) is reg_ref
 
         # Alternância entre camadas reutiliza o cache de sessão instantaneamente (sem re-registrar)
         t_switch = time.perf_counter()
@@ -317,12 +325,13 @@ def test_cache_sessao_sidebar_e_controlador_assincrono(qapp: QApplication) -> No
         assert orig_depois[1] == pytest.approx(orig_antes[1] + 6.0, abs=1e-3)
         assert orig_depois[2] == pytest.approx(orig_antes[2] - 4.0, abs=1e-3)
 
-        # LRU cache eviction check
-        cache.put("k1", reg_ref)
-        cache.put("k2", reg_ref)
+        # LRU cache eviction check + cache separado por (series_key, alignment_mode)
+        cache.put(("k1", ALIGNMENT_MODE_ANATOMICAL), reg_ref)
+        cache.put(("k1", ALIGNMENT_MODE_ELASTIC), reg_ref)
         assert len(cache) == 2
-        cache.put("k3", reg_ref)
-        assert len(cache) == 2 and cache.get("k1") is None
+        cache.put(("k2", ALIGNMENT_MODE_ANATOMICAL), reg_ref)
+        assert len(cache) == 2 and cache.get(("k1", ALIGNMENT_MODE_ANATOMICAL)) is None
+        assert cache.get(("k1", ALIGNMENT_MODE_ELASTIC)) is reg_ref
 
         # Alternar para modo rápido desativa o registro anatômico sem erro
         ga.definir_modo_alinhamento(ALIGNMENT_MODE_FAST)
@@ -335,3 +344,109 @@ def test_cache_sessao_sidebar_e_controlador_assincrono(qapp: QApplication) -> No
         host.task_runner.shutdown()
         sidebar.close()
         qapp.processEvents()
+
+
+def _gerar_ct_nao_linear_com_calota() -> Tuple[np.ndarray, VolumeGeometry, np.ndarray]:
+    """Gera CT com deformação elástica B-Spline, líquor ventricular (-2 HU), calota óssea (950 HU) e seios/ar (-1000 HU)."""
+    import SimpleITK as sitk
+
+    tpl = gerar_template_intracraniano_mni152()
+    tpl_sitk = mni_array_para_sitk(tpl)
+    brain_sitk = mni_array_para_sitk((tpl > 0.05).astype(np.uint8))
+
+    ref_size, ref_sp = (128, 128, 96), (2.0, 2.0, 2.0)
+    ref_orig, ref_dir = (-128.0, -128.0, -84.0), (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    ref_img = sitk.Image(ref_size, sitk.sitkFloat32)
+    ref_img.SetOrigin(ref_orig)
+    ref_img.SetSpacing(ref_sp)
+    ref_img.SetDirection(ref_dir)
+
+    aff = sitk.AffineTransform(3)
+    aff.SetCenter((0.0, 14.0, 12.0))
+    rz = np.deg2rad(10.0)
+    aff.SetMatrix([np.cos(rz), -np.sin(rz), 0.0, np.sin(rz), np.cos(rz), 0.0, 0.0, 0.0, 1.0])
+    aff.SetTranslation((-10.0, 8.0, -6.0))
+
+    bs_gt = sitk.BSplineTransformInitializer(ref_img, [4, 4, 4], 3)
+    params = np.zeros(len(bs_gt.GetParameters()), dtype=np.float64)
+    n_pts = len(params) // 3
+    idx = 0
+    for iz in range(7):
+        for iy in range(7):
+            for ix in range(7):
+                yn, zn, xn = (iy - 3.0) / 3.0, (iz - 3.0) / 3.0, (ix - 3.0) / 3.0
+                params[idx] = 14.0 * (yn * yn - 0.35) + 6.0 * (zn * xn)
+                params[n_pts + idx] = 12.0 * (xn * xn - 0.35)
+                params[2 * n_pts + idx] = 10.0 * (yn * xn)
+                idx += 1
+    bs_gt.SetParameters(params.tolist())
+    gt_comp = sitk.CompositeTransform(3)
+    gt_comp.AddTransform(aff)
+    gt_comp.AddTransform(bs_gt)
+
+    pat_tpl = sitk.GetArrayFromImage(sitk.Resample(tpl_sitk, ref_size, gt_comp, sitk.sitkLinear, ref_orig, ref_sp, ref_dir, 0.0, sitk.sitkFloat32))
+    gt_brain = sitk.GetArrayFromImage(sitk.Resample(brain_sitk, ref_size, gt_comp, sitk.sitkNearestNeighbor, ref_orig, ref_sp, ref_dir, 0, sitk.sitkUInt8)) > 0
+
+    brain_s = sitk.GetImageFromArray(gt_brain.astype(np.uint8))
+    brain_s.CopyInformation(ref_img)
+    skull_ring = (sitk.GetArrayFromImage(sitk.BinaryDilate(brain_s, (4, 4, 3))) > 0) & (~gt_brain)
+    ct = np.full(pat_tpl.shape, -1000, dtype=np.int16)
+    ct[skull_ring] = 950
+    ct[gt_brain] = np.clip((pat_tpl[gt_brain] - 0.15) / 0.85 * 82.0 - 2.0, -2.0, 82.0).astype(np.int16)
+    ct[:, 114:122, 16:112] = 160
+    return ct, VolumeGeometry.create(ref_sp, ref_orig, ref_dir), gt_brain
+
+
+def test_fase_b_bspline_elastico_limites_seguros_recorte_e_cancelamento() -> None:
+    """
+    Valida Fase B:
+    - Refinamento elástico B-Spline (`4×4×4`) acoplado ao `CompositeTransform` (`>= 3` transforms).
+    - Bounds de deslocamento respeitados (`<= max_bspline_disp_mm`).
+    - Dice alto (`>= 0.90`) em deformação não-linear e não inferior ao Rígido+Afim.
+    - Preservação exata de rótulos inteiros (`NearestNeighbor`) e **zero** vazamento em osso (`> 300 HU`) ou ar (`< -500 HU`).
+    - Fallback limpo de centroide (`linear_transform`) no `AtlasEngine` e cancelamento cooperativo na etapa B-Spline.
+    """
+    import SimpleITK as sitk
+
+    ct, geom, gt_brain = _gerar_ct_nao_linear_com_calota()
+    masks = carregar_mascaras_mni152()
+    mni_brain = (gerar_template_intracraniano_mni152() > 0.05).astype(np.uint8)
+
+    res_lin = registrar_atlas_rigido_afim(ct, geom, modality="CT", include_bspline=False)
+    dice_lin = _dice(res_lin.get_or_project_mask("_b", mni_brain) > 0, gt_brain)
+
+    res_el = registrar_atlas_rigido_afim(ct, geom, modality="CT", include_bspline=True, max_bspline_disp_mm=10.0)
+    assert res_el.used_bspline is True
+    assert isinstance(res_el.composite_transform, sitk.CompositeTransform)
+    assert res_el.composite_transform.GetNumberOfTransforms() >= 3
+
+    bs_sub = res_el.composite_transform.GetNthTransform(res_el.composite_transform.GetNumberOfTransforms() - 1)
+    assert float(np.max(np.abs(bs_sub.GetParameters()))) <= 10.0 + 1e-4
+
+    proj_el = res_el.get_or_project_mask("_b", mni_brain) > 0
+    dice_el = _dice(proj_el, gt_brain)
+    assert dice_el >= 0.90, f"Dice elástico abaixo do esperado: {dice_el:.4f}"
+    assert dice_el >= dice_lin - 0.005
+
+    # Recorte anatômico pós-registro: ZERO rótulo sobre osso (> 300 HU) ou ar (< -500 HU)
+    proj_aspects = res_el.get_or_project_mask(LAYER_ASPECTS, masks[LAYER_ASPECTS])
+    valid_ids = {0} | {s.label_id for s in list_layer_structures(LAYER_ASPECTS)}
+    assert set(np.unique(proj_aspects).tolist()).issubset(valid_ids)
+    assert int(np.count_nonzero((proj_aspects > 0) & (ct > 300))) == 0
+    assert int(np.count_nonzero((proj_aspects > 0) & (ct < -500))) == 0
+
+    # `AtlasEngine` resolve centroide mesmo com `BSplineTransform` não-invertível via fallback linear
+    eng = AtlasEngine()
+    eng.definir_registro_anatomico(res_el)
+    centro_m2 = eng.obter_centro_mundo_estrutura(LAYER_ASPECTS, 6, hemisphere_sign=-1.0)
+    assert centro_m2 is not None
+
+    # Cancelamento cooperativo durante o estágio B-Spline (>= 66%)
+    token = CancellationToken()
+
+    def _cancel_bspline(cur: int, _tot: int, _msg: str) -> None:
+        if cur >= 66:
+            token.cancel()
+
+    with pytest.raises(TaskCancelledError):
+        registrar_atlas_rigido_afim(ct, geom, modality="CT", include_bspline=True, token=token, progress_cb=_cancel_bspline)

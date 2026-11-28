@@ -270,3 +270,122 @@ def test_toolbar_icones_svg_mouse_pintado_substituem_selos_letras(qapp: QApplica
         win.close()
         win.deleteLater()
         qapp.processEvents()
+
+
+def test_primeira_carga_fria_cranio_osso_aplica_auto_windowing_sem_segundo_clique(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    """
+    Regressão da 1ª carga fria (`coordenador_navegacao is None`):
+    - Série `#4 Cranio OSSO` com `ConvolutionKernel='H70h'` e tags DICOM originais `80/40`
+      deve abrir imediatamente com `W: 2500 / L: 500` nos 3 viewports, `IndicadorJanelamento2D`,
+      HUD `bottom_left_actors` e `ViewerStore`, sem depender de `default_preset` genérico nem
+      de clicar novamente na série.
+    - Também valida recomputação/preservação de `auto_windowing` ao ler de `cache_raw`.
+    """
+    from interface import MainWindow
+
+    arquivos: List[str] = []
+    suid = "1.2.826.0.1.3680043.8.498.8801"
+    ser_uid = "1.2.826.0.1.3680043.8.498.8802"
+    for idx in range(8):
+        arq = tmp_path / f"osso_{idx:02d}.dcm"
+        fm = FileMetaDataset()
+        fm.MediaStorageSOPClassUID = pydicom.uid.CTImageStorage
+        fm.MediaStorageSOPInstanceUID = generate_uid()
+        fm.TransferSyntaxUID = ExplicitVRLittleEndian
+        ds = FileDataset(str(arq), {}, file_meta=fm, preamble=b"\x00" * 128)
+        ds.SOPClassUID = fm.MediaStorageSOPClassUID
+        ds.SOPInstanceUID = fm.MediaStorageSOPInstanceUID
+        ds.StudyInstanceUID = suid
+        ds.SeriesInstanceUID = ser_uid
+        ds.SeriesDescription = "Cranio OSSO"
+        ds.BodyPartExamined = "HEAD"
+        ds.ConvolutionKernel = "H70h"
+        ds.Modality = "CT"
+        ds.SeriesNumber = 4
+        ds.InstanceNumber = idx + 1
+        ds.PatientName = "PACIENTE^OSSO"
+        ds.Rows, ds.Columns = 64, 64
+        ds.SamplesPerPixel = 1
+        ds.PhotometricInterpretation = "MONOCHROME2"
+        ds.BitsAllocated = 16
+        ds.BitsStored = 12
+        ds.HighBit = 11
+        ds.PixelRepresentation = 0
+        ds.RescaleSlope = 1.0
+        ds.RescaleIntercept = -1024.0
+        ds.PixelSpacing = [1.0, 1.0]
+        ds.SliceThickness = 2.0
+        ds.ImageOrientationPatient = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+        ds.ImagePositionPatient = [-32.0, -32.0, float(idx * 2.0)]
+        ds.WindowWidth = 80
+        ds.WindowCenter = 40
+        ds.PixelData = np.full((64, 64), 1924, dtype=np.uint16).tobytes()
+        ds.save_as(str(arq), enforce_file_format=True)
+        arquivos.append(str(arq))
+
+    carregador = CarregadorDicom()
+    resultado = carregador.carregar_serie(arquivos, series_id="ct_osso_1st", ignorar_cache=True)
+    assert resultado[3]["WindowWidth"] == pytest.approx(2500.0)
+    assert resultado[3]["WindowCenter"] == pytest.approx(500.0)
+    assert resultado[3]["AutoWindowPreset"] == "osso"
+
+    prefixo = carregador._caminho_cache_raw(arquivos, "ct_osso_1st")
+    carregador.salvar_cache_raw(
+        resultado[2],
+        [1.0, 1.0, 2.0],
+        resultado[0].GetOrigin(),
+        (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+        resultado[3],
+        prefixo,
+    )
+    deadline_cache = time.perf_counter() + 3.0
+    while not (Path(prefixo + ".json").exists() and Path(prefixo + ".raw").exists()) and time.perf_counter() < deadline_cache:
+        time.sleep(0.02)
+    resultado_cache = carregador.carregar_serie(arquivos, series_id="ct_osso_1st", ignorar_cache=False)
+    assert resultado_cache[3]["WindowWidth"] == pytest.approx(2500.0)
+    assert resultado_cache[3]["WindowCenter"] == pytest.approx(500.0)
+
+    win: Any = MainWindow()
+    try:
+        win.resize(1366, 768)
+        win.show()
+        qapp.processEvents()
+        assert win.coordenador_navegacao is None
+
+        win.series_carregadas = [
+            {
+                "SeriesID": "ct_osso_1st",
+                "Files": arquivos,
+                "Directory": str(tmp_path),
+                "Description": "Cranio OSSO",
+                "Number": "4",
+                "Modality": "CT",
+                "NumFrames": len(arquivos),
+            }
+        ]
+        win.gerenciador_arquivos.on_carregamento_concluido(resultado, "ct_osso_1st")
+        for _ in range(10):
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        assert win.store.window_width == pytest.approx(2500.0)
+        assert win.store.window_level == pytest.approx(500.0)
+        assert win.coordenador_navegacao is not None
+        nav2d = win.coordenador_navegacao.navegador_2d
+        for plano in ("Axial", "Coronal", "Sagital"):
+            prop = nav2d.atores[plano].GetProperty()
+            assert float(prop.GetColorWindow()) == pytest.approx(2500.0)
+            assert float(prop.GetColorLevel()) == pytest.approx(500.0)
+            assert "W: 2500" in str(nav2d.indicadores[plano].text_actor.GetInput() or "")
+            assert "W: 2500  L: 500" in str(nav2d.bottom_left_actors[plano].GetInput() or "")
+    finally:
+        for q in win.coordenador_exibicao.widget_layout_ativo.visoes.values():
+            try:
+                q.interactor.Finalize()
+            except Exception:
+                pass
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()

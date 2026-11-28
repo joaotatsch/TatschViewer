@@ -38,8 +38,18 @@ from core.atlas_catalog import (
 from core.atlas_engine import AtlasHitResult
 from ui.textos_e_estilos import QSS_SCROLLBAR_VIEWPORT
 
+ALIGNMENT_MODE_ELASTIC = "elastic"
 ALIGNMENT_MODE_ANATOMICAL = "anatomical"
 ALIGNMENT_MODE_FAST = "fast"
+
+_QSS_SPIN_ATLAS = (
+    "QDoubleSpinBox { background-color: #1a2230; color: #e4ebf5; border: 1px solid #303d52; "
+    "border-radius: 4px; padding: 1px 14px 1px 4px; font-size: 10px; font-weight: 600; }"
+    "QDoubleSpinBox:focus { border-color: #00a8ff; }"
+    "QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { "
+    "background-color: #232d3f; border-left: 1px solid #303d52; width: 13px; }"
+    "QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover { background-color: #2f3d56; }"
+)
 
 
 def _icone_cor(rgb: tuple[int, int, int], tamanho: int = 12) -> QIcon:
@@ -115,11 +125,13 @@ class AtlasEducationalSidebar(QWidget):
         ctrl_lay.addWidget(lbl_alin)
 
         self.combo_alinhamento = QComboBox(ctrl_box)
+        self.combo_alinhamento.addItem("Alta Precisão (Elástico B-Spline)", ALIGNMENT_MODE_ELASTIC)
         self.combo_alinhamento.addItem("Registro Anatômico (Rígido + Afim)", ALIGNMENT_MODE_ANATOMICAL)
         self.combo_alinhamento.addItem("Aproximação Rápida (Instantâneo)", ALIGNMENT_MODE_FAST)
-        self.combo_alinhamento.setCurrentIndex(0)
+        self.combo_alinhamento.setCurrentIndex(1)
         self.combo_alinhamento.setToolTip(
-            "Registro Anatômico (recomendado): alinha rotação, inclinação e escala via SimpleITK.\n"
+            "Alta Precisão (Elástico B-Spline): refina sulcos/ventrículos e recorta sobre a cavidade intracraniana.\n"
+            "Registro Anatômico (Rígido + Afim): alinha rotação, inclinação e escala rapidamente (~1,5–3 s).\n"
             "Aproximação Rápida: encaixe instantâneo pela caixa craniana."
         )
         self.combo_alinhamento.setStyleSheet(
@@ -304,7 +316,7 @@ class AtlasEducationalSidebar(QWidget):
         sp.setPrefix(prefixo)
         sp.setSuffix("mm")
         sp.setFixedHeight(22)
-        sp.setStyleSheet("QDoubleSpinBox { font-size: 10px; padding: 1px 2px; }")
+        sp.setStyleSheet(_QSS_SPIN_ATLAS)
         sp.valueChanged.connect(
             lambda _v: self.offsets_changed.emit(self.spin_ap.value(), self.spin_si.value(), self.spin_rl.value())
         )
