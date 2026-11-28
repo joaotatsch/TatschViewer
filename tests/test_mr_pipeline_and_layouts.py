@@ -599,3 +599,55 @@ def test_renderizacao_2d_3d_tof_e_hud_decimal_mr(qapp: QApplication) -> None:
     hud_adc = formatar_hud_inferior_esquerdo(5, 24, 2.0, 2.15, 1.25, cursor_valor=0.845, modalidade="MR", scalar_dtype="float32", sequence_type="ADC")
     assert "0.845 mm²/s" in hud_adc
     assert "W: 2.150" in hud_adc
+
+
+def test_montar_volume_no_quadrante_ignora_quadrante_deletado_ou_layout_trocado(qapp: QApplication) -> None:
+    """Regressão: callback assíncrono não deve falhar com RuntimeError se o layout mudou e deletou o QLabel."""
+    from controladores.gerenciador_prefetch import GerenciadorPrefetchECache
+    from exibicao.multiplas_telas import LayoutDinamico
+
+    layout_antigo = LayoutDinamico()
+    layout_antigo.configurar_grade(1, 2)
+    q_stale = layout_antigo.visoes["TELA 2"]
+
+    layout_novo = LayoutDinamico()
+    layout_novo.configurar_grade(1, 2)
+
+    store = ViewerStore()
+    fake_win = MagicMock()
+    fake_win.store = store
+    fake_win.cache_series = {}
+    fake_win.buffers_vivos = {}
+    fake_win.coordenador_exibicao.widget_layout_ativo = layout_novo
+    fake_win.coordenador_navegacao = MagicMock()
+
+    prefetch = GerenciadorPrefetchECache(
+        main_window=fake_win,
+        store=store,
+        on_cursor_espera=lambda _b: None,
+        on_erro_carregamento=lambda _m: None,
+    )
+
+    arr = np.full((4, 8, 8), 120, dtype=np.int16)
+    vol = numpy_to_vtk_image(arr, VolumeGeometry.create((1.0, 1.0, 1.0), (0, 0, 0), (1, 0, 0, 0, 1, 0, 0, 0, 1)))
+    res_tupla = (vol, MagicMock(), arr, {"Modality": "MR", "WindowWidth": 400.0, "WindowCenter": 200.0})
+
+    # 1. Quadrante ainda vivo, porém pertencente ao layout substituído
+    prefetch._montar_volume_no_quadrante(q_stale, "ser_obsoleta_1", res_tupla, from_cache=False)
+    fake_win.coordenador_navegacao.inicializar_tela_dinamica.assert_not_called()
+    assert "ser_obsoleta_1" in fake_win.cache_series
+
+    # 2. Quadrante efetivamente destruído em C++ (QLabel deletado via deleteLater + processEvents)
+    for q in layout_antigo.todas_telas:
+        q.interactor.Finalize()
+    layout_antigo.deleteLater()
+    qapp.processEvents()
+
+    prefetch._montar_volume_no_quadrante(q_stale, "ser_obsoleta_2", res_tupla, from_cache=False)
+    fake_win.coordenador_navegacao.inicializar_tela_dinamica.assert_not_called()
+    assert "ser_obsoleta_2" in fake_win.cache_series
+
+    for q in layout_novo.todas_telas:
+        q.interactor.Finalize()
+    layout_novo.close()
+
