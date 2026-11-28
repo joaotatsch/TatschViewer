@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
 """
 Construtor da interface principal do TatschViewer 2.0 (ergonomia clínica estilo OHIF):
-- Toolbar com ícones vetoriais uniformes de alto contraste, controles diretos de modo
-  ativo (`W/L`, `Zoom`, `Pan`) e botão rápido de `Resetar Vista (↺)`.
+- Toolbar com ícones vetoriais uniformes de alto contraste e grupo interativo de
+  Navegação por Mouse em primeira classe (`Esq`, `Dir`, `Meio` e popover `[🖱️ ▾]`).
 - Seletor unificado de Layout (`1-up`, `3-up 1+2`, `4-up`, `3D`, `1x2`, `1x3`, `2x2`, `2x3`).
-- Menu overflow `⋮` enxuto com entrada unificada `Ajuda e Atalhos (?)`, `Configurar Mouse`,
-  `Diagnóstico de Hardware`, `PT / EN` e `Sobre`.
-- Barra de status clínica (~26 px) exibindo perfil e comandos de mouse ativos ao vivo.
-- Study Browser com botão discreto `«` / `»` para recolher/expandir pelo mouse.
+- Menu overflow `⋮` enxuto (`Ajuda e Atalhos (?)`, `Diagnóstico de Hardware`, `PT / EN`, `Sobre`).
+- Sem barra de status inferior para maximizar a área útil dos viewports.
+- Study Browser ocupando 100% da altura lateral com botão discreto `«` / `»`.
 """
 from __future__ import annotations
 
@@ -21,7 +20,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
-    QPushButton,
     QSizePolicy,
     QToolBar,
     QToolButton,
@@ -35,12 +33,12 @@ from core.utils_profiling import profiler_time
 from traducoes import tr
 from ui.config_presets import PRESETS_CLINICOS
 from ui.custom_widgets import LabelImagemResponsiva
-from ui.navigation_status_bar import NavigationStatusWidget
+from ui.mouse_toolbar_group import MouseToolbarGroup
 from ui.study_browser import StudyBrowserWidget
 from ui.textos_e_estilos import QSS_TEMA_CLINICO
 from ui.toolbar_icons import obter_icone_toolbar
 
-_ICON_SIZE = QSize(20, 20)
+_ICON_SIZE = QSize(18, 18)
 
 
 class UIBuilder:
@@ -51,7 +49,6 @@ class UIBuilder:
         UIBuilder._construir_area_central(main_window)
         UIBuilder._construir_toolbar(main_window)
         UIBuilder._construir_painel_lateral(main_window)
-        UIBuilder._construir_barra_status_clinica(main_window)
         UIBuilder._conectar_barra_contextual(main_window)
 
     @staticmethod
@@ -246,32 +243,21 @@ class UIBuilder:
             act.triggered.connect(lambda _c=False, m=modo: main_window.gerenciador_ferramentas.on_projecao_changed(m))
         main_window.btn_mip.setMenu(main_window.menu_mip)
 
-        # --- Grupo 4: Modos Diretos de Navegação (W/L, Zoom, Pan) + Resetar Vista (↺) ---
-        main_window.btn_modo_wl = UIBuilder._novo_botao_acao(
-            main_window, tr("btn_modo_wl"), obter_icone_toolbar("wl"), tr("tip_modo_wl"), checkable=True
-        )
-        main_window.btn_modo_wl.setChecked(True)
-        main_window.btn_modo_wl.clicked.connect(
-            lambda: main_window.gerenciador_ferramentas.definir_modo_interacao_esquerdo("W")
+        # --- Grupo 4: Navegação por Mouse em Primeira Classe (`Esq`, `Dir`, `Meio`, `[🖱️ ▾]`) + Resetar Vista ---
+        main_window.mouse_toolbar_group = MouseToolbarGroup(
+            main_window.store,
+            on_select_left_action=main_window.gerenciador_ferramentas.on_toolbar_left_action_selected,
+            parent=main_window,
         )
 
-        main_window.btn_modo_zoom = UIBuilder._novo_botao_acao(
-            main_window, tr("btn_modo_zoom"), obter_icone_toolbar("zoom"), tr("tip_modo_zoom"), checkable=True
-        )
-        main_window.btn_modo_zoom.clicked.connect(
-            lambda: main_window.gerenciador_ferramentas.definir_modo_interacao_esquerdo("Z")
-        )
-
-        main_window.btn_modo_pan = UIBuilder._novo_botao_acao(
-            main_window, tr("btn_modo_pan"), obter_icone_toolbar("pan"), tr("tip_modo_pan"), checkable=True
-        )
-        main_window.btn_modo_pan.clicked.connect(
-            lambda: main_window.gerenciador_ferramentas.definir_modo_interacao_esquerdo("P")
-        )
-
-        main_window.btn_reset_vista = UIBuilder._novo_botao_acao(
-            main_window, tr("btn_reset_vista"), obter_icone_toolbar("reset"), tr("tip_reset_vista"), checkable=False
-        )
+        main_window.btn_reset_vista = QToolButton(main_window)
+        main_window.btn_reset_vista.setObjectName("btn_reset_vista")
+        main_window.btn_reset_vista.setIcon(obter_icone_toolbar("reset"))
+        main_window.btn_reset_vista.setIconSize(_ICON_SIZE)
+        main_window.btn_reset_vista.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        main_window.btn_reset_vista.setFixedSize(32, 30)
+        main_window.btn_reset_vista.setToolTip(tr("tip_reset_vista"))
+        main_window.btn_reset_vista.setCursor(Qt.CursorShape.PointingHandCursor)
         main_window.btn_reset_vista.clicked.connect(
             lambda: main_window.gerenciador_ferramentas.resetar_camera_ativo(reset_geral=False)
         )
@@ -370,8 +356,11 @@ class UIBuilder:
         main_window.btn_anonimizar.setToolTip(tr("tip_anonimizar"))
 
         main_window.btn_mais = QToolButton(main_window)
+        main_window.btn_mais.setObjectName("btn_mais_overflow")
         main_window.btn_mais.setText(tr("btn_mais"))
         main_window.btn_mais.setToolTip(tr("tip_mais"))
+        main_window.btn_mais.setFixedSize(34, 30)
+        main_window.btn_mais.setCursor(Qt.CursorShape.PointingHandCursor)
         main_window.btn_mais.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         main_window.menu_mais = QMenu(main_window.btn_mais)
 
@@ -379,9 +368,6 @@ class UIBuilder:
         main_window.action_ajuda_unificada = main_window.menu_mais.addAction(tr("menu_ajuda_unificada"))
         main_window.action_ajuda_unificada.triggered.connect(lambda: main_window.mostrar_ajuda_unificada(0))
         main_window.action_atalhos = main_window.action_ajuda_unificada
-
-        main_window.action_config_mouse = main_window.menu_mais.addAction(tr("menu_config_mouse"))
-        main_window.action_config_mouse.triggered.connect(main_window.mostrar_configuracao_navegacao)
 
         main_window.action_diag_hw = main_window.menu_mais.addAction(tr("menu_diag_hw"))
         main_window.action_diag_hw.triggered.connect(main_window.mostrar_diagnostico_hardware)
@@ -413,9 +399,7 @@ class UIBuilder:
         main_window.toolbar.addWidget(main_window.btn_presets)
         main_window.toolbar.addWidget(main_window.btn_mip)
         main_window.toolbar.addSeparator()
-        main_window.toolbar.addWidget(main_window.btn_modo_wl)
-        main_window.toolbar.addWidget(main_window.btn_modo_zoom)
-        main_window.toolbar.addWidget(main_window.btn_modo_pan)
+        main_window.toolbar.addWidget(main_window.mouse_toolbar_group)
         main_window.toolbar.addWidget(main_window.btn_reset_vista)
         main_window.toolbar.addSeparator()
         main_window.toolbar.addWidget(main_window.btn_crosshair)
@@ -430,23 +414,6 @@ class UIBuilder:
 
         main_window.toolbar.addWidget(main_window.btn_anonimizar)
         main_window.toolbar.addWidget(main_window.btn_mais)
-
-    @staticmethod
-    def _construir_barra_status_clinica(main_window: Any) -> None:
-        sb = main_window.statusBar()
-        if sb is None:
-            return
-        sb.setFixedHeight(26)
-        sb.setSizeGripEnabled(False)
-        sb.showMessage(tr("status_pronto"))
-
-        nav_widget = NavigationStatusWidget(
-            main_window.store,
-            on_open_settings=main_window.mostrar_configuracao_navegacao,
-            parent=sb,
-        )
-        sb.addPermanentWidget(nav_widget)
-        main_window.nav_status_widget = nav_widget
 
     @staticmethod
     def _popular_menu_sobre(main_window: Any) -> None:
@@ -517,24 +484,8 @@ class UIBuilder:
         container_lateral = QWidget(main_window)
         layout_lateral = QVBoxLayout(container_lateral)
         layout_lateral.setContentsMargins(4, 4, 4, 4)
-        layout_lateral.setSpacing(4)
+        layout_lateral.setSpacing(0)
         layout_lateral.addWidget(main_window.list_series, stretch=1)
-
-        rodape = QHBoxLayout()
-        rodape.setContentsMargins(0, 0, 0, 0)
-        rodape.setSpacing(4)
-
-        main_window.btn_dicas = QPushButton(tr("menu_ajuda_unificada"), container_lateral)
-        main_window.btn_dicas.clicked.connect(lambda: main_window.mostrar_ajuda_unificada(1))
-        rodape.addWidget(main_window.btn_dicas, stretch=1)
-
-        main_window.btn_atalhos_rodape = QPushButton("?", container_lateral)
-        main_window.btn_atalhos_rodape.setFixedWidth(30)
-        main_window.btn_atalhos_rodape.setToolTip(tr("btn_atalhos"))
-        main_window.btn_atalhos_rodape.clicked.connect(main_window.mostrar_atalhos_clinicos)
-        rodape.addWidget(main_window.btn_atalhos_rodape)
-
-        layout_lateral.addLayout(rodape)
 
         main_window.dock_series.setWidget(container_lateral)
         main_window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, main_window.dock_series)
@@ -605,17 +556,9 @@ class UIBuilder:
             main_window.btn_mip.setText(tr("btn_mip_menu"))
             main_window.btn_mip.setToolTip(f"{tr('btn_mip')} (M)")
 
-        if hasattr(main_window, "btn_modo_wl"):
-            main_window.btn_modo_wl.setText(tr("btn_modo_wl"))
-            main_window.btn_modo_wl.setToolTip(tr("tip_modo_wl"))
-        if hasattr(main_window, "btn_modo_zoom"):
-            main_window.btn_modo_zoom.setText(tr("btn_modo_zoom"))
-            main_window.btn_modo_zoom.setToolTip(tr("tip_modo_zoom"))
-        if hasattr(main_window, "btn_modo_pan"):
-            main_window.btn_modo_pan.setText(tr("btn_modo_pan"))
-            main_window.btn_modo_pan.setToolTip(tr("tip_modo_pan"))
+        if hasattr(main_window, "mouse_toolbar_group") and main_window.mouse_toolbar_group is not None:
+            main_window.mouse_toolbar_group.retraduzir()
         if hasattr(main_window, "btn_reset_vista"):
-            main_window.btn_reset_vista.setText(tr("btn_reset_vista"))
             main_window.btn_reset_vista.setToolTip(tr("tip_reset_vista"))
 
         if hasattr(main_window, "btn_crosshair"):
@@ -655,8 +598,6 @@ class UIBuilder:
             main_window.btn_mais.setToolTip(tr("tip_mais"))
         if hasattr(main_window, "action_ajuda_unificada"):
             main_window.action_ajuda_unificada.setText(tr("menu_ajuda_unificada"))
-        if hasattr(main_window, "action_config_mouse"):
-            main_window.action_config_mouse.setText(tr("menu_config_mouse"))
         if hasattr(main_window, "action_diag_hw"):
             main_window.action_diag_hw.setText(tr("menu_diag_hw"))
         if hasattr(main_window, "menu_idioma"):
@@ -664,14 +605,6 @@ class UIBuilder:
         if hasattr(main_window, "menu_sobre"):
             main_window.menu_sobre.setTitle(tr("btn_sobre"))
             UIBuilder._popular_menu_sobre(main_window)
-
-        if hasattr(main_window, "btn_dicas"):
-            main_window.btn_dicas.setText(tr("menu_ajuda_unificada"))
-        if hasattr(main_window, "btn_atalhos_rodape"):
-            main_window.btn_atalhos_rodape.setToolTip(tr("btn_atalhos"))
-
-        if hasattr(main_window, "nav_status_widget") and main_window.nav_status_widget is not None:
-            main_window.nav_status_widget.retraduzir()
 
         if hasattr(main_window, "coordenador_exibicao") and hasattr(
             main_window.coordenador_exibicao, "barra_contextual"

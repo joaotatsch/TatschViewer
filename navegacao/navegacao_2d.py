@@ -63,8 +63,8 @@ def _criar_ator_hud_canto(
     font_size: int = 11,
 ) -> Any:
     """
-    Cria um `vtkTextActor` com margem exata em pixels ancorada ao canto normalizado
-    (garantindo posicionamento idêntico em Axial, Coronal, Sagital e qualquer altura/DPI).
+    Cria um `vtkTextActor` com margem exata em pixels ancorada ao canto normalizado,
+    fundo escuro semitransparente discreto e sombra nítida para legibilidade sobre osso branco.
     """
     act = vtkTextActor()
     tp = act.GetTextProperty()
@@ -72,7 +72,10 @@ def _criar_ator_hud_canto(
     tp.SetFontSize(font_size)
     tp.BoldOn()
     tp.SetColor(*cor)
-    tp.SetShadow(True)
+    tp.ShadowOn()
+    tp.SetShadowOffset(1, -1)
+    tp.SetBackgroundColor(0.0, 0.0, 0.0)
+    tp.SetBackgroundOpacity(0.45)
     if align_right:
         tp.SetJustificationToRight()
     else:
@@ -111,7 +114,10 @@ def _criar_ator_bussola(
     tp.SetFontSize(13)
     tp.BoldOn()
     tp.SetColor(1.0, 0.85, 0.25)
-    tp.SetShadow(True)
+    tp.ShadowOn()
+    tp.SetShadowOffset(1, -1)
+    tp.SetBackgroundColor(0.0, 0.0, 0.0)
+    tp.SetBackgroundOpacity(0.45)
     if h_align == "left":
         tp.SetJustificationToLeft()
     elif h_align == "right":
@@ -217,13 +223,20 @@ class Navegador2D(QObject):
     def _aplicar_visibilidade_atores_visao(self, nome_plano: str, visivel: bool) -> None:
         for dicionario in (
             self.meta_actors,
-            self.top_right_actors,
             self.bottom_left_actors,
             self.bottom_right_actors,
         ):
             act = dicionario.get(nome_plano)
             if act is not None:
                 act.SetVisibility(visivel)
+        tr_act = self.top_right_actors.get(nome_plano)
+        if tr_act is not None:
+            tr_visivel = bool(
+                visivel
+                and not self._eh_viewport_mpr_secundario(nome_plano)
+                and bool(tr_act.GetInput())
+            )
+            tr_act.SetVisibility(tr_visivel)
         for act_b in self.bussola_actors.get(nome_plano, {}).values():
             act_b.SetVisibility(visivel)
 
@@ -294,11 +307,29 @@ class Navegador2D(QObject):
         span_x = max(1.0, bounds[1] - bounds[0])
         span_y = max(1.0, bounds[3] - bounds[2])
         span_z = max(1.0, bounds[5] - bounds[4])
-        if nome_plano in ("Coronal", "Sagital"):
+        if nome_plano == "Coronal":
             half_h_mm = span_z / 2.0
+            half_w_mm = span_x / 2.0
+        elif nome_plano == "Sagital":
+            half_h_mm = span_z / 2.0
+            half_w_mm = span_y / 2.0
         else:
-            half_h_mm = max(span_x, span_y) / 2.0
-        escala_base = max(1.0, half_h_mm * 0.65)
+            half_h_mm = span_y / 2.0
+            half_w_mm = span_x / 2.0
+
+        half_fit_mm = max(half_h_mm, half_w_mm)
+        rw = renderer.GetRenderWindow()
+        if rw is not None:
+            try:
+                w_px, h_px = rw.GetSize()
+                if w_px > 0 and h_px > 0:
+                    aspect = float(w_px) / float(h_px)
+                    half_fit_mm = max(half_h_mm, half_w_mm / max(0.25, aspect))
+            except Exception:
+                pass
+
+        # Margem de ~10% para evitar que a calota craniana encoste na bússola ou no HUD inferior
+        escala_base = max(1.0, half_fit_mm * 1.10)
         cam.SetParallelScale(escala_base)
         self._escala_inicial_por_visao[nome_plano] = escala_base
         renderer.ResetCameraClippingRange()
@@ -527,7 +558,13 @@ class Navegador2D(QObject):
             return
         max_chars = self._obter_max_chars_topo_esquerdo(visao)
         if self._eh_viewport_mpr_secundario(visao):
-            texto = formatar_texto_hud_secundario(prop, plano=visao, max_chars=max_chars)
+            texto = formatar_texto_hud_secundario(
+                prop,
+                plano=visao,
+                max_chars=max_chars,
+                modo_projecao=self._modo_projecao,
+                espessura_mm=self._espessura_mm,
+            )
         else:
             texto = formatar_texto_hud(prop, max_chars=max_chars)
         meta_act.SetInput(texto)
@@ -603,6 +640,14 @@ class Navegador2D(QObject):
             return 1.0
         return max(0.05, escala_base / escala_atual)
 
+    def limpar_cursor_viewport(self, visao: str) -> bool:
+        """Limpa a leitura residual de HU/SI sob o cursor quando o ponteiro sai do viewport."""
+        if self._cursor_val_por_visao.get(visao) is None:
+            return False
+        self._cursor_val_por_visao[visao] = None
+        self.atualizar_overlays_viewport(visao)
+        return True
+
     def atualizar_overlays_viewport(self, visao: str, cursor_valor: Optional[float] = None) -> None:
         if cursor_valor is not None:
             self._cursor_val_por_visao[visao] = cursor_valor
@@ -613,7 +658,14 @@ class Navegador2D(QObject):
         prop = self._contexto_por_visao.get(visao, self._contexto_serie)
         tr_act = self.top_right_actors.get(visao)
         if tr_act is not None:
-            tr_act.SetInput(formatar_hud_topo_direito(prop, self._modo_projecao, self._espessura_mm))
+            if self._eh_viewport_mpr_secundario(visao):
+                # Em Coronal/Sagital (MPR), evita duplicação com o topo-esquerdo e libera o canto para os micro-botões
+                tr_act.SetInput("")
+                tr_act.SetVisibility(False)
+            else:
+                texto_tr = formatar_hud_topo_direito(prop, self._modo_projecao, self._espessura_mm)
+                tr_act.SetInput(texto_tr)
+                tr_act.SetVisibility(bool(self._overlays_visiveis and texto_tr))
 
         bl_act = self.bottom_left_actors.get(visao)
         if bl_act is not None:

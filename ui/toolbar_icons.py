@@ -226,6 +226,17 @@ def _draw_anonymize(p: QPainter, fg: QColor, accent: QColor) -> None:
     p.drawLine(QPointF(11.0, 14.6), QPointF(15.6, 9.6))
 
 
+def _draw_mouse(p: QPainter, fg: QColor, accent: QColor) -> None:
+    # Ícone vetorial limpo de mouse clínico com roda destacada em azul
+    p.setPen(_pen(fg, 1.8))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(QRectF(6.2, 3.4, 11.6, 17.2), 5.6, 5.6)
+    p.drawLine(QPointF(6.4, 10.2), QPointF(17.6, 10.2))
+    p.drawLine(QPointF(12.0, 3.6), QPointF(12.0, 10.0))
+    p.setPen(_pen(accent, 2.2))
+    p.drawLine(QPointF(12.0, 5.8), QPointF(12.0, 8.6))
+
+
 _DRAWERS: Dict[str, Callable[[QPainter, QColor, QColor], None]] = {
     "open": _draw_open,
     "layout": _draw_layout,
@@ -242,6 +253,7 @@ _DRAWERS: Dict[str, Callable[[QPainter, QColor, QColor], None]] = {
     "ellipse": _draw_ellipse,
     "vascular": _draw_vascular,
     "anonymize": _draw_anonymize,
+    "mouse": _draw_mouse,
 }
 
 

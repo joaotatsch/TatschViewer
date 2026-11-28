@@ -63,25 +63,13 @@ QMainWindow {
 QToolBar {
     background-color: #14181f;
     border-bottom: 1px solid #252c38;
-    spacing: 4px;
-    padding: 4px 8px;
+    spacing: 2px;
+    padding: 3px 5px;
 }
 QToolBar::separator {
     background-color: #2b3342;
     width: 1px;
-    margin: 5px 5px;
-}
-QStatusBar {
-    background-color: #11151c;
-    color: #9aa4b2;
-    border-top: 1px solid #252c38;
-    font-family: 'Segoe UI', Arial, sans-serif;
-    font-size: 11px;
-    min-height: 26px;
-    max-height: 26px;
-}
-QStatusBar::item {
-    border: none;
+    margin: 5px 2px;
 }
 QDockWidget {
     color: #d8dee9;
@@ -98,10 +86,10 @@ QToolBar QToolButton, QToolBar QPushButton {
     color: #dbe2ec;
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 4px 7px;
-    font-size: 12px;
+    padding: 3px 5px;
+    font-size: 11px;
     font-weight: 600;
-    min-height: 30px;
+    min-height: 28px;
 }
 QToolBar QToolButton:hover, QToolBar QPushButton:hover {
     background-color: #222936;
@@ -110,6 +98,22 @@ QToolBar QToolButton:hover, QToolBar QPushButton:hover {
 }
 QToolBar QToolButton:checked, QToolBar QPushButton:checked {
     background-color: #0066aa;
+    border: 1px solid #00a8ff;
+    color: #ffffff;
+}
+QToolBar QToolButton#btn_mais_overflow {
+    background-color: #1c2330;
+    color: #eef4fc;
+    border: 1px solid #354258;
+    border-radius: 6px;
+    padding: 0px 4px;
+    font-size: 16px;
+    font-weight: 700;
+    min-width: 32px;
+    min-height: 28px;
+}
+QToolBar QToolButton#btn_mais_overflow:hover {
+    background-color: #273245;
     border: 1px solid #00a8ff;
     color: #ffffff;
 }

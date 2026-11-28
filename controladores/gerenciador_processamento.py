@@ -237,14 +237,14 @@ class GerenciadorProcessamento:
                     QMessageBox.StandardButton.No,
                 )
                 if resp != QMessageBox.StandardButton.Yes:
-                    self.main_window.statusBar().showMessage("Subtração Lenta cancelada após avisos de pré-check.")
+                    self.store.set_status_message("Subtração Lenta cancelada após avisos de pré-check.")
                     return
 
             self._executar_thread_dsa_lenta(img_sem, img_angio)
 
         def _on_prep_cancel() -> None:
             self._fechar_progresso_dsa()
-            self.main_window.statusBar().showMessage("Preparação da Subtração Lenta cancelada pelo usuário.")
+            self.store.set_status_message("Preparação da Subtração Lenta cancelada pelo usuário.")
 
         def _on_prep_err(msg: str) -> None:
             self._fechar_progresso_dsa()
@@ -283,9 +283,14 @@ class GerenciadorProcessamento:
     def ativar_ferramenta_semente_dsa(self) -> None:
         if not hasattr(self.main_window, "coordenador_navegacao") or not self.main_window.coordenador_navegacao:
             return
-        self.main_window.statusBar().showMessage(
+        self.store.set_status_message(
             "Semente Vascular ativada: clique no vaso de interesse na visão 2D (Esc para cancelar)."
         )
+        gf = getattr(self.main_window, "gerenciador_ferramentas", None)
+        if gf is not None and hasattr(gf, "_ativar_ferramenta_no_store"):
+            gf._ativar_ferramenta_no_store("SementeDSA")
+        else:
+            self.store.set_active_tool("SementeDSA")
         coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
         barra = getattr(coord_exib, "barra_contextual", None) if coord_exib else None
         if barra is not None and hasattr(barra, "mostrar_semente"):
@@ -307,6 +312,11 @@ class GerenciadorProcessamento:
         barra = getattr(coord_exib, "barra_contextual", None) if coord_exib else None
         if barra is not None and getattr(barra, "_modo_atual", "") == "semente":
             barra.ocultar()
+        gf = getattr(self.main_window, "gerenciador_ferramentas", None)
+        if gf is not None and hasattr(gf, "_restaurar_ferramenta_normal_no_store"):
+            gf._restaurar_ferramenta_normal_no_store()
+        else:
+            self.store.set_active_tool("Normal")
 
         if not hasattr(self.main_window, "_sitk_img_ref") or self.main_window._sitk_img_ref is None:
             QMessageBox.warning(as_qwidget(self.main_window), "Aviso", "Nenhuma série carregada para subtração.")
@@ -318,7 +328,7 @@ class GerenciadorProcessamento:
             and self.main_window._prop_dicom_ref.get("Modality", "") == "MR"
         )
 
-        self.main_window.statusBar().showMessage("Inundando árvore vascular...")
+        self.store.set_status_message("Inundando árvore vascular...")
 
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(False)
@@ -350,7 +360,7 @@ class GerenciadorProcessamento:
         dlg.canceled.connect(self.main_window.thread_semente_dsa.cancelar)
         self.main_window.thread_semente_dsa.progresso_sinal.connect(self.atualizar_progresso_dsa)
         self.main_window.thread_semente_dsa.virtual_sinal.connect(self.on_serie_virtual_criada)
-        self.main_window.thread_semente_dsa.log_sinal.connect(self.main_window.statusBar().showMessage)
+        self.main_window.thread_semente_dsa.log_sinal.connect(self.store.set_status_message)
         self.main_window.thread_semente_dsa.erro_sinal.connect(self.on_subtracao_erro)
         self.main_window.thread_manager.active_threads.append(self.main_window.thread_semente_dsa)
         self.main_window.thread_semente_dsa.finished.connect(
@@ -371,6 +381,7 @@ class GerenciadorProcessamento:
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
 
+        self.store.set_active_tool("Normal")
         if hasattr(self.main_window, "coordenador_navegacao") and self.main_window.coordenador_navegacao:
             for _n, filtro in self.main_window.coordenador_navegacao.filtros_eventos.items():
                 filtro.ferramenta_ativa = "Normal"
@@ -405,11 +416,12 @@ class GerenciadorProcessamento:
 
     def on_subtracao_erro(self, erro: str) -> None:
         self._fechar_progresso_dsa()
+        self.store.set_active_tool("Normal")
         if erro == "CANCELADO":
-            self.main_window.statusBar().showMessage("Processamento cancelado pelo usuário.")
+            self.store.set_status_message("Processamento cancelado pelo usuário.")
         else:
             logger.error("Erro na subtração óssea: %s", erro)
-            self.main_window.statusBar().showMessage("Erro no processamento da subtração.")
+            self.store.set_status_message("Erro no processamento da subtração.")
             QMessageBox.critical(as_qwidget(self.main_window), "Erro", f"Ocorreu um erro durante a subtração:\n{erro}")
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)

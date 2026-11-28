@@ -45,14 +45,16 @@ def _numero_serie_sort_key(serie: Dict[str, Any]) -> Tuple[int, int, str]:
         return (1, 0, str(serie.get("Description", "") or ""))
 
 
-def _agrupar_series_por_estudo(series: List[Dict[str, Any]]) -> List[Tuple[str, str, List[Dict[str, Any]]]]:
+def _agrupar_series_por_estudo(series: List[Dict[str, Any]]) -> List[Tuple[str, str, str, List[Dict[str, Any]]]]:
     """
     Agrupa séries por estudo de forma determinística e sem duplicação de cabeçalhos:
     - Normaliza `StudyInstanceUID` (strip).
     - Se houver exatamente 1 `StudyInstanceUID` não-vazio no exame, séries sem UID são
       anexadas ao mesmo estudo (evitando dividir séries acima e abaixo de `"Estudo DICOM"`).
     - Caso múltiplas séries não possuam UID, agrupa pelo diretório comum em vez de subpastas.
-    - Seleciona a melhor `StudyDescription` e `StudyDate` não-vazias dentro de cada estudo.
+    - Seleciona a melhor `StudyDescription` e `StudyDate` não-vazias dentro de cada estudo,
+      devolvendo `(chave, descricao_estudo, data_dd_mm_aaaa, itens)` para exibição em subtítulo
+      sem jamais truncar a data completa.
     """
     uids_validos = {
         str(s.get("StudyInstanceUID") or "").strip()
@@ -84,7 +86,7 @@ def _agrupar_series_por_estudo(series: List[Dict[str, Any]]) -> List[Tuple[str, 
             ordem_chaves.append(uid)
         grupos[uid].append(s)
 
-    resultado: List[Tuple[str, str, List[Dict[str, Any]]]] = []
+    resultado: List[Tuple[str, str, str, List[Dict[str, Any]]]] = []
     for chave in ordem_chaves:
         itens = sorted(grupos[chave], key=_numero_serie_sort_key)
         study_desc = next(
@@ -99,9 +101,68 @@ def _agrupar_series_por_estudo(series: List[Dict[str, Any]]) -> List[Tuple[str, 
             study_date_fmt = f"{study_date[6:8]}/{study_date[4:6]}/{study_date[0:4]}"
         else:
             study_date_fmt = study_date
-        study_label = f"📁 {study_desc}" + (f" ({study_date_fmt})" if study_date_fmt else "")
-        resultado.append((chave, study_label, itens))
+        resultado.append((chave, study_desc, study_date_fmt, itens))
     return resultado
+
+
+class _ElidedStudyTitleLabel(QLabel):
+    """QLabel de linha única que aplica elide apenas à descrição do estudo conforme a largura real."""
+
+    def __init__(self, texto_completo: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._texto_completo = texto_completo
+        self.setText(texto_completo)
+        self.setMinimumWidth(40)
+
+    def full_text(self) -> str:
+        return self._texto_completo
+
+    def _atualizar_elide(self) -> None:
+        largura = max(40, self.width() - 2)
+        elidido = self.fontMetrics().elidedText(self._texto_completo, Qt.TextElideMode.ElideRight, largura)
+        super().setText(elidido)
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self._atualizar_elide()
+
+
+class StudyHeaderWidget(QWidget):
+    """Cabeçalho de estudo com elide apenas na descrição e data completa (`DD/MM/AAAA`) sempre visível."""
+
+    def __init__(
+        self,
+        descricao: str,
+        data_fmt: str = "",
+        qtd_series: int = 0,
+        icone_prefixo: str = "📁",
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setStyleSheet("background-color: #161c26; border-radius: 5px;")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 4, 6, 4)
+        lay.setSpacing(1)
+
+        self.lbl_titulo = _ElidedStudyTitleLabel(f"{icone_prefixo} {descricao}", self)
+        self.lbl_titulo.setStyleSheet("color: #e8eef7; font-size: 11px; font-weight: 700; background: transparent;")
+        lay.addWidget(self.lbl_titulo)
+
+        partes_sub: List[str] = []
+        if data_fmt:
+            partes_sub.append(data_fmt)
+        if qtd_series > 0:
+            suf = "série" if qtd_series == 1 else "séries"
+            partes_sub.append(f"{qtd_series} {suf}")
+
+        self.lbl_data = QLabel(" · ".join(partes_sub), self)
+        self.lbl_data.setStyleSheet("color: #7cc7ff; font-size: 10px; font-weight: 600; background: transparent;")
+        if partes_sub:
+            lay.addWidget(self.lbl_data)
+        else:
+            self.lbl_data.hide()
 
 
 def gerar_thumbnail_bytes_dicom(caminho_arquivo: str, size: int = 64) -> Optional[Tuple[bytes, int, int]]:
@@ -285,6 +346,7 @@ class StudyBrowserWidget(QTreeWidget):
         self.horizontalScrollBar().setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
 
         self._study_nodes: Dict[str, QTreeWidgetItem] = {}
+        self._study_headers: Dict[str, StudyHeaderWidget] = {}
         self._series_items: List[QTreeWidgetItem] = []
         self._adapters: Dict[int, SeriesBrowserItemAdapter] = {}
         self._series_by_key: Dict[str, Dict[str, Any]] = {}
@@ -305,27 +367,50 @@ class StudyBrowserWidget(QTreeWidget):
     def clear(self) -> None:
         super().clear()
         self._study_nodes.clear()
+        self._study_headers.clear()
         self._series_items.clear()
         self._adapters.clear()
         self._series_by_key.clear()
         self._cards_by_key.clear()
 
-    def _obter_ou_criar_no_estudo(self, study_key: str, study_label: str) -> QTreeWidgetItem:
+    def _obter_ou_criar_no_estudo(
+        self,
+        study_key: str,
+        study_desc: str,
+        study_date: str = "",
+        qtd_series: int = 0,
+        icone: str = "📁",
+    ) -> QTreeWidgetItem:
         if study_key not in self._study_nodes:
-            node = QTreeWidgetItem(self, [study_label])
+            node = QTreeWidgetItem(self, [""])
             node.setFlags(Qt.ItemFlag.ItemIsEnabled)
-            font = node.font(0)
-            font.setBold(True)
-            node.setFont(0, font)
+            tem_sub = bool(study_date or qtd_series > 0)
+            node.setSizeHint(0, QSize(210, 38 if tem_sub else 26))
+            node.setToolTip(0, f"{study_desc}\n{study_date}" if study_date else study_desc)
+
+            header = StudyHeaderWidget(
+                descricao=study_desc,
+                data_fmt=study_date,
+                qtd_series=qtd_series,
+                icone_prefixo=icone,
+                parent=self,
+            )
+            self.setItemWidget(node, 0, header)
             self._study_nodes[study_key] = node
+            self._study_headers[study_key] = header
             node.setExpanded(True)
         return self._study_nodes[study_key]
 
     def popular_series(self, series: List[Dict[str, Any]]) -> None:
         self.clear()
         grupos = _agrupar_series_por_estudo(series)
-        for study_key, study_label, itens_estudo in grupos:
-            study_node = self._obter_ou_criar_no_estudo(study_key, study_label)
+        for study_key, study_desc, study_date, itens_estudo in grupos:
+            study_node = self._obter_ou_criar_no_estudo(
+                study_key,
+                study_desc,
+                study_date,
+                qtd_series=len(itens_estudo),
+            )
             for s in itens_estudo:
                 s_id = str(s["SeriesID"])
                 files = list(s.get("Files", []))
@@ -413,7 +498,7 @@ class StudyBrowserWidget(QTreeWidget):
             dados = {}
             tooltip = ""
 
-        study_node = self._obter_ou_criar_no_estudo("__virtual__", "⚡ Séries Virtuais (RAM)")
+        study_node = self._obter_ou_criar_no_estudo("__virtual__", "Séries Virtuais (RAM)", "", qtd_series=0, icone="⚡")
         child = QTreeWidgetItem(study_node)
         child.setSizeHint(0, QSize(210, 62))
 

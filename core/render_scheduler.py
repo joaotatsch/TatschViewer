@@ -45,6 +45,20 @@ class RenderScheduler(QObject):
     def pending_count(self) -> int:
         return len(self._pending)
 
+    def cancel_render(self, render_window: Any) -> None:
+        """Remove uma RenderWindow da fila pendente (ex.: antes de Finalize/destruição)."""
+        if render_window is None:
+            return
+        self._pending.pop(id(render_window), None)
+        if not self._pending and self._timer.isActive():
+            self._timer.stop()
+
+    def cancel_all(self) -> None:
+        """Cancela todos os renders agendados e interrompe o timer de 60 Hz."""
+        if self._timer.isActive():
+            self._timer.stop()
+        self._pending.clear()
+
     def request_render(self, render_window: Any) -> None:
         if render_window is None:
             return

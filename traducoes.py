@@ -400,20 +400,20 @@ class Tradutor:
                 "en": "Layout ▾"
             },
             "btn_sync_curto": {
-                "pt": "🔗 Sync",
-                "en": "🔗 Sync"
+                "pt": "Sync",
+                "en": "Sync"
             },
             "btn_presets_menu": {
                 "pt": "Janela ▾",
                 "en": "W/L ▾"
             },
             "btn_mip_menu": {
-                "pt": "Projeção ▾",
-                "en": "Proj ▾"
+                "pt": "MIP ▾",
+                "en": "MIP ▾"
             },
             "btn_crosshair_curto": {
-                "pt": "⌖ Mira",
-                "en": "⌖ Crosshair"
+                "pt": "Mira",
+                "en": "Crosshair"
             },
             "btn_reslice_curto": {
                 "pt": "Reslice",
@@ -428,8 +428,8 @@ class Tradutor:
                 "en": "Clear All Measurements"
             },
             "btn_vascular": {
-                "pt": "3D / Vascular ▾",
-                "en": "3D / Vascular ▾"
+                "pt": "3D/Vasc ▾",
+                "en": "3D/Vasc ▾"
             },
             "menu_disseccao_3d": {
                 "pt": "Dissecção 3D (Cubo / Bisturi)...",
@@ -730,6 +730,99 @@ class Tradutor:
             "tip_expandir_painel": {
                 "pt": "Expandir Painel de Séries (Tab)",
                 "en": "Expand Series Panel (Tab)"
+            },
+            # --- Grupo de Mouse em Primeira Classe na Toolbar + Popover Rápido ---
+            "nav_popover_titulo": {
+                "pt": "Navegação & Mouse (2D)",
+                "en": "Navigation & Mouse (2D)"
+            },
+            "nav_perfil_curto_ohif": {
+                "pt": "OHIF",
+                "en": "OHIF"
+            },
+            "nav_perfil_curto_radiant": {
+                "pt": "RadiAnt",
+                "en": "RadiAnt"
+            },
+            "nav_perfil_curto_horos": {
+                "pt": "Horos",
+                "en": "Horos"
+            },
+            "nav_perfil_curto_notebook": {
+                "pt": "Notebook",
+                "en": "Notebook"
+            },
+            "nav_perfil_curto_custom": {
+                "pt": "Custom",
+                "en": "Custom"
+            },
+            "nav_opt_wl": {
+                "pt": "Janelamento W/L",
+                "en": "Window / Level"
+            },
+            "nav_opt_zoom": {
+                "pt": "Zoom",
+                "en": "Zoom"
+            },
+            "nav_opt_pan": {
+                "pt": "Pan",
+                "en": "Pan"
+            },
+            "nav_opt_scroll": {
+                "pt": "Navegar Fatias",
+                "en": "Stack Scroll"
+            },
+            "nav_opt_active_tool": {
+                "pt": "Ferramenta Ativa",
+                "en": "Active Tool"
+            },
+            "nav_pop_roda": {
+                "pt": "Roda:",
+                "en": "Wheel:"
+            },
+            "nav_pop_ctrl_roda": {
+                "pt": "Ctrl + Roda:",
+                "en": "Ctrl + Wheel:"
+            },
+            "nav_pop_shift_esq": {
+                "pt": "Shift + Esq:",
+                "en": "Shift + Left:"
+            },
+            "nav_pop_ctrl_esq": {
+                "pt": "Ctrl + Esq:",
+                "en": "Ctrl + Left:"
+            },
+            "nav_pop_sens_wl": {
+                "pt": "Sens. W/L:",
+                "en": "W/L Sens.:"
+            },
+            "nav_pop_sens_zoom": {
+                "pt": "Sens. Zoom:",
+                "en": "Zoom Sens.:"
+            },
+            "nav_pop_inv_roda": {
+                "pt": "Inverter Roda",
+                "en": "Invert Wheel"
+            },
+            "nav_pop_inv_zoom": {
+                "pt": "Inverter Zoom",
+                "en": "Invert Zoom"
+            },
+            "tip_pill_esq": {
+                "pt": "Botão Esquerdo do Mouse: {acao} (clique para alterar)",
+                "en": "Left Mouse Button: {acao} (click to change)"
+            },
+            "tip_pill_dir": {
+                "pt": "Botão Direito do Mouse: {acao} (clique para alterar)",
+                "en": "Right Mouse Button: {acao} (click to change)"
+            },
+            "tip_pill_meio": {
+                "pt": "Botão do Meio do Mouse: {acao} (clique para alterar)",
+                "en": "Middle Mouse Button: {acao} (click to change)"
+            },
+            "tip_pill_popover": {
+                "pt": "Perfis rápidos (OHIF/RadiAnt/Horos/Notebook), Roda e Sensibilidade · Perfil: {perfil}",
+                "en": "Quick profiles (OHIF/RadiAnt/Horos/Notebook), Wheel & Sensitivity · Profile: {perfil}"
             }
         }
 

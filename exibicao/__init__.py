@@ -39,6 +39,16 @@ class CoordenadorExibicao(QWidget):
             self.barra_contextual.reposicionar()
 
     def definir_layout(self, tipo_layout: str) -> None:
+        win: Any = self.window()
+        if win is not None:
+            sched_win = getattr(win, "render_scheduler", None)
+            if sched_win is not None and hasattr(sched_win, "cancel_all"):
+                sched_win.cancel_all()
+            coord_nav = getattr(win, "coordenador_navegacao", None)
+            sched_nav = getattr(coord_nav, "render_scheduler", None) if coord_nav is not None else None
+            if sched_nav is not None and hasattr(sched_nav, "cancel_all"):
+                sched_nav.cancel_all()
+
         if hasattr(self, "widget_layout_ativo") and self.widget_layout_ativo is not None:
             for q in getattr(self.widget_layout_ativo, "visoes", {}).values():
                 inter = getattr(q, "interactor", None)

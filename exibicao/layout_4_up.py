@@ -167,6 +167,18 @@ class QuadranteVisualizador(QFrame):
     def leaveEvent(self, event: Any) -> None:
         super().leaveEvent(event)
         self._hover_controls.hide()
+        main_window: Any = self.window()
+        coord = getattr(main_window, "coordenador_navegacao", None)
+        nav2d = getattr(coord, "navegador_2d", None) if coord is not None else None
+        if nav2d is not None and hasattr(nav2d, "limpar_cursor_viewport"):
+            chave = self.nome if self.nome in nav2d.renderers_2d else self.nome.capitalize()
+            if chave in nav2d.renderers_2d and nav2d.limpar_cursor_viewport(chave):
+                rw = self.interactor.GetRenderWindow() if hasattr(self, "interactor") else None
+                if rw is not None:
+                    try:
+                        rw.Render()
+                    except Exception:
+                        pass
 
     def set_ativo(self, ativo: bool) -> None:
         self._ativo = bool(ativo)

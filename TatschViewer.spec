@@ -40,6 +40,7 @@ HIDDEN_IMPORTS = [
     'ui.textos_e_estilos',
     'ui.config_presets',
     'ui.contextual_bars',
+    'ui.mouse_toolbar_group',
     'ui.navigation_settings_dialog',
     'ui.navigation_status_bar',
     'ui.study_browser',

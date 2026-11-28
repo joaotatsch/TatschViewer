@@ -694,6 +694,12 @@ class FiltroEventosDicom(QObject):
                         ) = self.arrastando_pan = self.arrastando_crosshair = self.arrastando_bisturi = False
                         self.interactor.setCursor(self._cursor_padrao_ferramenta())
                         return True
+                elif ev.type() == QEvent.Type.Leave:
+                    if hasattr(self.navegador_2d, "limpar_cursor_viewport"):
+                        if self.navegador_2d.limpar_cursor_viewport(self.nome_visao):
+                            self._agendar_render(self.interactor.GetRenderWindow())
+                    return False
+
                 elif ev.type() == QEvent.Type.KeyPress:
                     if ev.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
                         if self.medida_selecionada and hasattr(parent_obj, 'coordenador_medidas'):

@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 
 from PyQt6.QtCore import Qt
 
+from core.navigation_bindings import MouseNavigationConfig
 from core.protocols import ViewerShellProtocol
 from core.viewer_store import ViewerStore
 from ui.config_presets import PRESETS_CLINICOS, obter_preset_clinico
@@ -32,6 +33,22 @@ class GerenciadorFerramentas:
         self.store: ViewerStore = store if store is not None else (
             store_attr if isinstance(store_attr, ViewerStore) else ViewerStore()
         )
+        self._left_drag_salvo_antes_ferramenta: Optional[str] = None
+        try:
+            self.store.left_mouse_mode_changed.connect(self._on_store_left_mouse_mode_changed)
+        except Exception:
+            pass
+
+    def _on_store_left_mouse_mode_changed(self, modo_norm: str) -> None:
+        self.main_window.modo_interacao_esquerdo = modo_norm
+        coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
+        if coord_nav is not None:
+            for filtro in getattr(coord_nav, "filtros_eventos", {}).values():
+                if hasattr(filtro, "modo_esquerdo"):
+                    filtro.modo_esquerdo = modo_norm
+            nav2d = getattr(coord_nav, "navegador_2d", None)
+            if nav2d is not None and hasattr(nav2d, "set_modo_esquerdo_indicador"):
+                nav2d.set_modo_esquerdo_indicador(modo_norm)
 
     def _obter_barra_contextual(self) -> Any:
         coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
@@ -53,9 +70,69 @@ class GerenciadorFerramentas:
                     pass
 
     def _status(self, msg: str) -> None:
-        sb = self.main_window.statusBar() if hasattr(self.main_window, "statusBar") else None
-        if sb is not None:
-            sb.showMessage(msg)
+        self.store.set_status_message(msg)
+
+    def _atualizar_left_drag_sem_persistir(self, acao: str) -> None:
+        atual = self.store.get_navigation_config()
+        if atual.left_drag == acao:
+            return
+        dados = atual.to_dict()
+        dados["left_drag"] = acao
+        parcial = MouseNavigationConfig(**{**dados, "profile": "custom"})
+        detected = parcial.detect_profile_name()
+        nova_cfg = MouseNavigationConfig(**{**parcial.to_dict(), "profile": detected})
+        self.store.set_navigation_config(nova_cfg, persist=False)
+
+    def _ativar_ferramenta_no_store(self, nome_ferramenta: str) -> None:
+        """Sincroniza `ViewerStore.active_tool` e assegura resposta da ferramenta no botão esquerdo."""
+        self.store.set_active_tool(nome_ferramenta)
+        if nome_ferramenta != "Normal":
+            cfg = self.store.get_navigation_config()
+            if cfg.left_drag != "active_tool" and cfg.profile != "radiant":
+                if self._left_drag_salvo_antes_ferramenta is None:
+                    self._left_drag_salvo_antes_ferramenta = cfg.left_drag
+                self._atualizar_left_drag_sem_persistir("active_tool")
+
+    def _restaurar_ferramenta_normal_no_store(self) -> None:
+        for attr in ("btn_crosshair", "btn_regua", "btn_elipse", "btn_reslice", "action_caixa_recorte", "action_bisturi_desenhar"):
+            btn = getattr(self.main_window, attr, None)
+            if btn is not None and hasattr(btn, "isChecked") and btn.isChecked():
+                return
+        self.store.set_active_tool("Normal")
+        if self._left_drag_salvo_antes_ferramenta is not None:
+            alvo = self._left_drag_salvo_antes_ferramenta
+            self._left_drag_salvo_antes_ferramenta = None
+            if self.store.get_navigation_config().left_drag == "active_tool":
+                self._atualizar_left_drag_sem_persistir(alvo)
+
+    def on_toolbar_left_action_selected(self, acao: str) -> None:
+        """Sincroniza modos/ferramentas quando o usuário escolhe uma ação diretamente na pílula `Esq:`."""
+        self._left_drag_salvo_antes_ferramenta = None
+        if acao == "active_tool":
+            return
+
+        self._desativar_outras_ferramentas(ignorar=None)
+        self.store.set_active_tool("Normal")
+
+        mapa_modo = {"window_level": "W", "zoom": "Z", "pan": "P"}
+        modo_esq = mapa_modo.get(acao)
+        if modo_esq is not None:
+            self.main_window.modo_interacao_esquerdo = modo_esq
+            self.store.set_left_mouse_mode(modo_esq)
+
+        coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
+        if coord_nav is not None:
+            for filtro in getattr(coord_nav, "filtros_eventos", {}).values():
+                if modo_esq is not None and hasattr(filtro, "modo_esquerdo"):
+                    filtro.modo_esquerdo = modo_esq
+                if hasattr(filtro, "ferramenta_ativa") and filtro.ferramenta_ativa != "Normal":
+                    filtro.ferramenta_ativa = "Normal"
+                if hasattr(filtro, "modo_crosshair") and filtro.modo_crosshair:
+                    filtro.modo_crosshair = False
+            nav2d = getattr(coord_nav, "navegador_2d", None)
+            if modo_esq is not None and nav2d is not None and hasattr(nav2d, "set_modo_esquerdo_indicador"):
+                nav2d.set_modo_esquerdo_indicador(modo_esq)
+            self._renderizar_visoes_ativas(ignorar_3d=True)
 
     def on_preset_changed(self, chave_preset: Any) -> None:
         try:
@@ -216,9 +293,14 @@ class GerenciadorFerramentas:
         modo_norm = modo.upper()
         if modo_norm not in ("W", "Z", "P"):
             return
+        self._left_drag_salvo_antes_ferramenta = None
         self._desativar_outras_ferramentas(ignorar=None)
         self.main_window.modo_interacao_esquerdo = modo_norm
+        self.store.set_active_tool("Normal")
         self.store.set_left_mouse_mode(modo_norm)
+        if self.store.get_navigation_config().left_drag != "active_tool":
+            acao_map = {"W": "window_level", "Z": "zoom", "P": "pan"}
+            self._atualizar_left_drag_sem_persistir(acao_map[modo_norm])
         self._sincronizar_botoes_modo_esquerdo(modo_norm)
 
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
@@ -315,6 +397,7 @@ class GerenciadorFerramentas:
             coord_nav.limpar_bisturi_todas_telas(render=False)
 
         self._restaurar_destaque_modo_normal_se_sem_ferramenta()
+        self._restaurar_ferramenta_normal_no_store()
         if hasattr(self.main_window, "btn_medir") and self.main_window.btn_medir is not None:
             self.main_window.btn_medir.setChecked(False)
 
@@ -400,8 +483,10 @@ class GerenciadorFerramentas:
     def on_crosshair_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas("btn_crosshair")
+            self._ativar_ferramenta_no_store("Crosshair")
         else:
             self._restaurar_destaque_modo_normal_se_sem_ferramenta()
+            self._restaurar_ferramenta_normal_no_store()
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None and hasattr(coord_nav, "operador_crosshair"):
             if hasattr(coord_nav.operador_crosshair, "ator"):
@@ -414,8 +499,10 @@ class GerenciadorFerramentas:
     def on_regua_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas("btn_regua")
+            self._ativar_ferramenta_no_store("Regua")
         else:
             self._restaurar_destaque_modo_normal_se_sem_ferramenta()
+            self._restaurar_ferramenta_normal_no_store()
         self._sincronizar_btn_medir()
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None:
@@ -426,8 +513,10 @@ class GerenciadorFerramentas:
     def on_elipse_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas("btn_elipse")
+            self._ativar_ferramenta_no_store("Elipse")
         else:
             self._restaurar_destaque_modo_normal_se_sem_ferramenta()
+            self._restaurar_ferramenta_normal_no_store()
         self._sincronizar_btn_medir()
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None:
@@ -438,8 +527,10 @@ class GerenciadorFerramentas:
     def on_reslice_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas("btn_reslice")
+            self._ativar_ferramenta_no_store("Reslice")
         else:
             self._restaurar_destaque_modo_normal_se_sem_ferramenta()
+            self._restaurar_ferramenta_normal_no_store()
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None:
             for filtro in coord_nav.filtros_eventos.values():
@@ -452,6 +543,9 @@ class GerenciadorFerramentas:
     def on_semente_toggled(self, checked: bool) -> None:
         if checked:
             self._desativar_outras_ferramentas("action_adicionar_semente")
+            self._ativar_ferramenta_no_store("Semente")
+        else:
+            self._restaurar_ferramenta_normal_no_store()
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None:
             for filtro in coord_nav.filtros_eventos.values():
@@ -465,6 +559,9 @@ class GerenciadorFerramentas:
 
             if checked:
                 self._desativar_outras_ferramentas("action_caixa_recorte")
+                self._ativar_ferramenta_no_store("CropBox")
+            else:
+                self._restaurar_ferramenta_normal_no_store()
 
             if hasattr(self.main_window, "action_caixa_recorte"):
                 self.main_window.action_caixa_recorte.blockSignals(True)
@@ -570,6 +667,9 @@ class GerenciadorFerramentas:
         try:
             if checked:
                 self._desativar_outras_ferramentas("action_bisturi_desenhar")
+                self._ativar_ferramenta_no_store("Bisturi")
+            else:
+                self._restaurar_ferramenta_normal_no_store()
 
             if hasattr(self.main_window, "action_bisturi_desenhar"):
                 self.main_window.action_bisturi_desenhar.blockSignals(True)

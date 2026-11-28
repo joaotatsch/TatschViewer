@@ -77,10 +77,13 @@ def formatar_texto_hud_secundario(
     prop_dicom: Optional[Dict[str, Any]],
     plano: str = "",
     max_chars: int = 24,
+    modo_projecao: str = "Normal",
+    espessura_mm: float = 0.0,
 ) -> str:
     """
     Formata o canto Superior-Esquerdo enxuto para viewports MPR secundários (Coronal/Sagital)
-    da mesma série: exibe apenas plano/série/espessura sem repetir demografia do paciente.
+    da mesma série: exibe apenas plano/série/espessura (ou Slab MIP) sem repetir demografia
+    nem duplicar o bloco no canto superior direito.
     """
     prop = prop_dicom or {}
     linhas = []
@@ -99,9 +102,12 @@ def formatar_texto_hud_secundario(
     if desc:
         linhas.append(elidir_linha_hud(desc, max_chars))
 
-    thick = str(prop.get("SliceThickness", "") or "").strip()
-    if thick:
-        linhas.append(elidir_linha_hud(f"Thick: {thick} mm", max_chars))
+    if modo_projecao and modo_projecao != "Normal" and espessura_mm > 0:
+        linhas.append(elidir_linha_hud(f"{modo_projecao} Slab: {espessura_mm:.1f} mm", max_chars))
+    else:
+        thick = str(prop.get("SliceThickness", "") or "").strip()
+        if thick:
+            linhas.append(elidir_linha_hud(f"Thick: {thick} mm", max_chars))
 
     return "\n".join(linhas)
 

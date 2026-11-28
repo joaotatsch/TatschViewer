@@ -233,13 +233,9 @@ class GerenciadorLayouts:
 
         if snapshot.vtk_image is not None:
             self.restaurar_estado_visual(snapshot)
-            sb = self.main_window.statusBar()
-            if sb is not None:
-                sb.showMessage(f"Layout alterado para {modo_destino} (estado clínico preservado).")
+            self.store.set_status_message(f"Layout alterado para {modo_destino} (estado clínico preservado).")
         else:
-            sb = self.main_window.statusBar()
-            if sb is not None:
-                sb.showMessage(f"Layout alterado para: {modo_destino}")
+            self.store.set_status_message(f"Layout alterado para: {modo_destino}")
 
     def on_visualizacao_changed(self, modo: str) -> None:
         coord_exib = getattr(self.main_window, "coordenador_exibicao", None)

@@ -114,6 +114,11 @@ class MainWindow(QMainWindow):
             self.diretorios_temporarios_cd.clear()
 
     def closeEvent(self, event):
+        if hasattr(self, "render_scheduler") and self.render_scheduler is not None:
+            self.render_scheduler.cancel_all()
+        coord = getattr(self, "coordenador_navegacao", None)
+        if coord is not None and getattr(coord, "render_scheduler", None) is not None:
+            coord.render_scheduler.cancel_all()
         t_cd = getattr(self, "thread_copia_cd", None)
         if t_cd is not None and t_cd.isRunning():
             t_cd.cancelar()
@@ -177,9 +182,7 @@ class MainWindow(QMainWindow):
             self.progresso_dialog = None
 
     def on_status_mensagem(self, msg: str) -> None:
-        sb = self.statusBar()
-        if sb is not None:
-            sb.showMessage(msg)
+        self._ultima_mensagem_status = str(msg or "")
 
     def on_erro(self, titulo, msg):
         QMessageBox.warning(self, titulo, msg)
