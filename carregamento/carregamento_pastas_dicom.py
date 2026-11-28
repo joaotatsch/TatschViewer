@@ -43,9 +43,13 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
             "SeriesInstanceUID",
             "SeriesDescription",
             "SeriesNumber",
+            "InstanceNumber",
+            "EchoNumbers",
             "ImageType",
             "ImageOrientationPatient",
             "ImagePositionPatient",
+            "PixelSpacing",
+            "SpacingBetweenSlices",
             "ProtocolName",
             "Modality",
             "NumberOfFrames",
@@ -130,6 +134,29 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
             ipp_arr = np.array([0.0, 0.0, 0.0])
 
         is_scout = "SCOUT" in img_type_str.upper() or "LOCALIZER" in img_type_str.upper()
+        inst_num = _parse_int_safe(getattr(ds, "InstanceNumber", 0), default=0)
+        echo_num = _parse_int_safe(getattr(ds, "EchoNumbers", 1), default=1)
+
+        parts_type = [p.strip().upper() for p in img_type_str.split("\\")] if img_type_str else []
+        is_mag = True
+        if parts_type:
+            is_mag_p = any(p in ["M", "MAGNITUDE", "ADC", "DWI"] for p in parts_type) or any(
+                p.startswith("M_") for p in parts_type
+            )
+            is_ph_p = any(p in ["R", "REAL", "P", "PHASE", "I", "IMAGINARY"] for p in parts_type) or any(
+                p.startswith("R_") or p.startswith("P_") for p in parts_type
+            )
+            if is_mag_p and not is_ph_p:
+                is_mag = True
+            elif is_ph_p:
+                is_mag = False
+
+        z_pos = float(ipp_arr[2])
+        if iop_tuple and len(iop_tuple) == 6:
+            n_vec = np.cross(iop_tuple[:3], iop_tuple[3:])
+            n_norm = float(np.linalg.norm(n_vec))
+            if n_norm > 1e-6:
+                z_pos = float(np.dot(ipp_arr, n_vec / n_norm))
 
         return {
             "file": caminho,
@@ -138,6 +165,10 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
             "num": str(num).strip(),
             "iop": iop_tuple,
             "ipp": ipp_arr,
+            "z_pos": z_pos,
+            "inst": inst_num,
+            "echo": echo_num,
+            "is_mag": is_mag,
             "scout": is_scout,
             "proto": str(proto).strip(),
             "modality": modality,
@@ -264,10 +295,24 @@ class CarregadorPastasDicom(QObject):
             desc_exibicao = desc + (" - SCOUT" if is_scout else "")
             total_frames = sum(int(x.get("num_frames", 1)) for x in itens)
 
+            slice_index: Dict[str, Dict[str, Any]] = {
+                str(x["file"]): {
+                    "echo": int(x.get("echo", 1)),
+                    "z_pos": float(x.get("z_pos", 0.0)),
+                    "inst": int(x.get("inst", 0)),
+                    "is_mag": bool(x.get("is_mag", True)),
+                    "rows": int(x.get("rows", 0)),
+                    "cols": int(x.get("cols", 0)),
+                    "spp": int(x.get("samples_per_pixel", 1)),
+                }
+                for x in itens
+            }
+
             series_encontradas.append(
                 {
                     "SeriesID": s_id,
                     "Files": arquivos_limpos,
+                    "SliceIndex": slice_index,
                     "Directory": os.path.dirname(arquivos_limpos[0]),
                     "Description": desc_exibicao,
                     "Number": item0["num"],

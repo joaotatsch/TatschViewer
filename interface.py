@@ -17,6 +17,7 @@ import traducoes
 from ui.main_window_builder import UIBuilder
 from core.thread_manager import ThreadManager
 from core.task_runner import TaskRunner
+from core.memory_cache import MemoryBudgetCache
 from core.viewer_store import ViewerStore
 from controladores.gerenciador_eventos_arquivos import GerenciadorEventosArquivos
 from controladores.gerenciador_processamento import GerenciadorProcessamento
@@ -79,7 +80,9 @@ class MainWindow(QMainWindow):
         self.overlays_visiveis: bool = True
         self.modo_interacao_esquerdo: str = "W"
         self.coordenador_navegacao = None
-        self.cache_series = {}
+        self.memory_cache = MemoryBudgetCache()
+        self.cache_series: Any = self.memory_cache
+        self.buffers_vivos: Dict[str, Any] = {}
         self.diretorios_temporarios_cd: List[str] = []
         self.thread_copia_cd: Optional[ThreadCopiarCD] = None
         self.progresso_cd_dialog: Optional[QProgressDialog] = None

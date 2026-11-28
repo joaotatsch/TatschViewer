@@ -276,6 +276,7 @@ class StudyBrowserWidget(QTreeWidget):
                 "series_key": s_id,
                 "dir": s.get("Directory", ""),
                 "files": files,
+                "slice_index": s.get("SliceIndex"),
                 "modality": modality,
                 "description": desc_serie,
                 "slice_thickness": thick,

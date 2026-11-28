@@ -5,7 +5,6 @@ import logging
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
-import SimpleITK as sitk
 import vtk
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
@@ -24,7 +23,7 @@ from core.protocols import ViewerShellProtocol, as_qobject, as_qwidget
 from core.task_runner import TaskContext, TaskRunner
 from core.utils_profiling import profiler_time
 from core.viewer_store import ViewerStore
-from core.volume_bridge import sitk_to_vtk_and_numpy
+from core.volume_bridge import resolve_sitk_image, sitk_to_vtk_and_numpy
 from processamento_imagem.precheck_dsa import PrecheckResult, validate_dsa_pair
 from processamento_imagem.threads_subtracao import (
     ThreadExtracaoVascularRMRapida,
@@ -86,7 +85,7 @@ class GerenciadorProcessamento:
             coord.limpar_sementes()
         self.iniciar_subtracao_semente(seed_primaria)
 
-    def on_semente_concluida(self, sitk_img_result: sitk.Image) -> None:
+    def on_semente_concluida(self, sitk_img_result: Any) -> None:
         self._fechar_progresso_dsa()
 
         if hasattr(self.main_window, "action_processar_sementes"):
@@ -182,22 +181,28 @@ class GerenciadorProcessamento:
         dlg_prep.show()
         self.main_window.progresso_dsa = dlg_prep
 
-        cache_snapshot = dict(getattr(self.main_window, "cache_series", {}))
+        raw_cache = getattr(self.main_window, "cache_series", {})
+        cache_snapshot = {k: raw_cache[k] for k in raw_cache.keys()} if hasattr(raw_cache, "keys") else {}
 
         def _carregar_e_validar(ctx: TaskContext) -> Tuple[Any, Any, PrecheckResult]:
             carregador = CarregadorDicom()
 
-            def _obter_img_e_meta(serie_dados: Dict[str, Any]) -> Tuple[Any, Dict[str, Any]]:
+            def _obter_img_e_meta(serie_dados: Dict[str, Any]) -> Tuple[Any, Any, Dict[str, Any]]:
                 ctx.check_cancelled()
                 s_id = str(serie_dados["id"])
                 if s_id in cache_snapshot:
                     tupla = cache_snapshot[s_id]
-                    return tupla[1], dict(tupla[3])
-                _vtk, sitk_img, _np, props = carregador.carregar_serie(list(serie_dados["files"]), s_id)
-                return sitk_img, props
+                    bundle_ou_sitk = tupla[1]
+                    return resolve_sitk_image(bundle_ou_sitk), bundle_ou_sitk, dict(tupla[3])
+                _vtk, bundle_ou_sitk, _np, props = carregador.carregar_serie(list(serie_dados["files"]), s_id)
+                return resolve_sitk_image(bundle_ou_sitk), bundle_ou_sitk, props
 
-            img_angio, meta_angio = _obter_img_e_meta(serie_angio)
-            img_sem, meta_sem = _obter_img_e_meta(serie_sem)
+            img_angio, bundle_angio, meta_angio = _obter_img_e_meta(serie_angio)
+            img_sem, bundle_sem, meta_sem = _obter_img_e_meta(serie_sem)
+            # Libera referência temporária no VolumeBundle para evitar 2 cópias permanentes na RAM
+            for b in (bundle_angio, bundle_sem):
+                if hasattr(b, "release_sitk_cache"):
+                    b.release_sitk_cache()
             ctx.check_cancelled()
 
             precheck = validate_dsa_pair(img_sem, meta_sem, img_angio, meta_angio)
@@ -328,13 +333,18 @@ class GerenciadorProcessamento:
         dlg.show()
         self.main_window.progresso_dsa = dlg
 
+        bundle_ref = self.main_window._sitk_img_ref
+        sitk_vol = resolve_sitk_image(bundle_ref)
+        if hasattr(bundle_ref, "release_sitk_cache"):
+            bundle_ref.release_sitk_cache()
+
         if is_mr:
             self.main_window.thread_semente_dsa = ThreadExtracaoVascularRMRapida(
-                self.main_window._sitk_img_ref, index_itk
+                sitk_vol, index_itk
             )
         else:
             self.main_window.thread_semente_dsa = ThreadSubtracaoSemente(
-                self.main_window._sitk_img_ref, index_itk
+                sitk_vol, index_itk
             )
 
         dlg.canceled.connect(self.main_window.thread_semente_dsa.cancelar)
@@ -356,7 +366,7 @@ class GerenciadorProcessamento:
 
         self.ativar_ferramenta_semente_dsa()
 
-    def on_serie_virtual_criada(self, vtk_image: vtk.vtkImageData, sitk_image: sitk.Image, nome: str) -> None:
+    def on_serie_virtual_criada(self, vtk_image: vtk.vtkImageData, sitk_image: Any, nome: str) -> None:
         self._fechar_progresso_dsa()
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
@@ -413,7 +423,7 @@ class GerenciadorProcessamento:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
         QMessageBox.critical(as_qwidget(self.main_window), "Erro de Processamento", f"Falha na subtração óssea: {mensagem}")
 
-    def on_subtracao_concluida(self, sitk_img_result: sitk.Image) -> None:
+    def on_subtracao_concluida(self, sitk_img_result: Any) -> None:
         self._fechar_progresso_dsa()
 
         if hasattr(self.main_window, "btn_subtracao_ossea") and self.main_window.btn_subtracao_ossea:

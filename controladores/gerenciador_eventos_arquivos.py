@@ -12,6 +12,7 @@ from carregamento import CoordenadorCarregamento
 from carregamento.controlador_arquivos import ControladorArquivos
 from carregamento.threads_carregamento import ThreadCarregamento
 from controladores.utils_disco import detectar_unidades_opticas
+from core.memory_cache import MemoryBudgetCache
 from core.protocols import ViewerShellProtocol
 from core.task_runner import TaskCancelledError, TaskContext, TaskHandle, TaskRunner
 from core.utils_profiling import profiler_time
@@ -71,7 +72,7 @@ class GerenciadorEventosArquivos(QObject):
         coordenador = CoordenadorCarregamento()
 
         self.main_window.thread_carregamento = ThreadCarregamento(
-            coordenador, series[0]["Files"], primeira_serie_id
+            coordenador, series[0]["Files"], primeira_serie_id, slice_index=series[0].get("SliceIndex")
         )
         self.main_window.thread_carregamento.resultado.connect(
             lambda res, sid=primeira_serie_id: self.on_carregamento_concluido(res, sid)
@@ -317,20 +318,32 @@ class GerenciadorEventosArquivos(QObject):
                 buffers.pop(k, None)
 
     def _registrar_cache_serie(
-        self, series_id: str, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]], is_active: bool = False
+        self,
+        series_id: str,
+        resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]],
+        is_active: bool = False,
+        pin_owner: Optional[str] = None,
     ) -> None:
-        if not hasattr(self.main_window, "cache_series") or not isinstance(self.main_window.cache_series, dict):
-            self.main_window.cache_series = {}
-        if series_id in self.main_window.cache_series:
-            del self.main_window.cache_series[series_id]
-        self.main_window.cache_series[series_id] = resultado_tupla
-        while len(self.main_window.cache_series) > 3:
-            oldest_key = next(iter(self.main_window.cache_series))
-            if is_active and oldest_key == series_id and len(self.main_window.cache_series) > 1:
-                val = self.main_window.cache_series.pop(oldest_key)
-                self.main_window.cache_series[oldest_key] = val
-                continue
-            del self.main_window.cache_series[oldest_key]
+        cache = getattr(self.main_window, "cache_series", None)
+        if isinstance(cache, MemoryBudgetCache):
+            np_arr = resultado_tupla[2] if len(resultado_tupla) > 2 else None
+            nbytes = int(np_arr.nbytes) if hasattr(np_arr, "nbytes") else None
+            owner = pin_owner if pin_owner is not None else ("active" if is_active else None)
+            cache.put(series_id, resultado_tupla, nbytes=nbytes, pin_owner=owner)
+        else:
+            if not isinstance(cache, dict):
+                self.main_window.cache_series = {}
+                cache = self.main_window.cache_series
+            if series_id in cache:
+                del cache[series_id]
+            cache[series_id] = resultado_tupla
+            while len(cache) > 3:
+                oldest_key = next(iter(cache))
+                if is_active and oldest_key == series_id and len(cache) > 1:
+                    val = cache.pop(oldest_key)
+                    cache[oldest_key] = val
+                    continue
+                del cache[oldest_key]
 
         self._sincronizar_buffers_vivos(active_series_id=series_id if is_active else "")
 
@@ -650,8 +663,12 @@ class GerenciadorEventosArquivos(QObject):
                 )
 
         coordenador = CoordenadorCarregamento()
-        arquivos = dados.get("files")
-        self.main_window.thread_carregamento = ThreadCarregamento(coordenador, arquivos, series_id)
+        arquivos = list(dados.get("files") or [])
+        if not arquivos:
+            self.sinal_cursor_espera.emit(False)
+            self.sinal_status_mensagem.emit("Erro: Lista de arquivos da série vazia.")
+            return
+        self.main_window.thread_carregamento = ThreadCarregamento(coordenador, arquivos, series_id, slice_index=dados.get("slice_index"))
         self.main_window.thread_carregamento.resultado.connect(
             lambda res, sid=series_id: self.on_carregamento_concluido(res, sid)
         )
@@ -693,8 +710,17 @@ class GerenciadorEventosArquivos(QObject):
         if prox_id in self.main_window.thread_manager.threads_prefetch:
             return
 
+        cache = getattr(self.main_window, "cache_series", None)
+        if isinstance(cache, MemoryBudgetCache):
+            est_bytes = len(arquivos) * 512 * 512 * 2
+            if not cache.can_prefetch(estimated_bytes=est_bytes):
+                logger.info("Prefetch adiado para '%s' por orçamento de memória RAM.", prox_id)
+                return
+
         coordenador = CoordenadorCarregamento()
-        thread = ThreadCarregamento(coordenador, arquivos, prox_id, prefetch=True)
+        thread = ThreadCarregamento(
+            coordenador, arquivos, prox_id, prefetch=True, slice_index=dados_prox.get("slice_index")
+        )
         thread.prefetch_concluido.connect(self._on_prefetch_concluido)
         self.main_window.thread_manager.active_threads.append(thread)
         thread.finished.connect(lambda t=thread: self.main_window.thread_manager.cleanup_thread(t))
@@ -725,6 +751,8 @@ class GerenciadorEventosArquivos(QObject):
             prop_dicom = tupla[3]
             nome_visao = quadrante.label.text()
             self.store.set_viewport_series(nome_visao, series_id)
+            if isinstance(self.main_window.cache_series, MemoryBudgetCache):
+                self.main_window.cache_series.pin(series_id, nome_visao)
 
             if getattr(self.main_window, "coordenador_navegacao", None) is None:
                 from core.protocols import as_qobject
@@ -776,7 +804,7 @@ class GerenciadorEventosArquivos(QObject):
             return
 
         coordenador = CoordenadorCarregamento()
-        thread_isolada = ThreadCarregamento(coordenador, arquivos, series_id)
+        thread_isolada = ThreadCarregamento(coordenador, arquivos, series_id, slice_index=dados_serie.get("slice_index"))
         self.main_window.thread_manager.threads_isoladas.append(thread_isolada)
 
         def on_loaded(res: Tuple[Any, Any, Any, Dict[str, Any]], q: Any = quadrante) -> None:
@@ -784,6 +812,7 @@ class GerenciadorEventosArquivos(QObject):
             vtk_image, sitk_image, np_view, prop_dicom = res
             if series_id:
                 self.store.set_viewport_series(nome_visao, series_id)
+                self._registrar_cache_serie(series_id, res, is_active=False, pin_owner=nome_visao)
 
             if getattr(self.main_window, "coordenador_navegacao", None) is None:
                 from core.protocols import as_qobject

@@ -1,4 +1,13 @@
 # -*- coding: utf-8 -*-
+"""
+Carregador DICOM 1-Pass Zero-Copy com:
+- Reuso do índice técnico coletado no escaneamento (evita reler tags 3–4 vezes por fatia).
+- Leitura em 1 passagem diretamente para buffer pré-alocado `np.empty((Z, Y, X), dtype=np.int16)`.
+- Fallback automático transparente via SimpleITK para sintaxes comprimidas
+  (JPEG Lossless, JPEG 2000, JPEG Baseline, RLE) quando necessário.
+- Materialização `SimpleITK` estritamente lazy via `VolumeBundle` (economia de ~500 MB/série).
+- Gravação do cache temporário de sessão (Zero-PHI) em chunks com `memoryview` (zero `.tobytes()`).
+"""
 from __future__ import annotations
 
 import concurrent.futures
@@ -12,7 +21,6 @@ from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-import SimpleITK as sitk
 from vtkmodules.util import numpy_support
 
 from core.session_cache import (
@@ -22,12 +30,14 @@ from core.session_cache import (
 )
 from core.utils_profiling import profiler_time
 from core.volume_bridge import (
+    VolumeBundle,
     VolumeGeometry,
-    numpy_to_sitk_image,
     numpy_to_vtk_image,
 )
 
 logger = logging.getLogger(__name__)
+
+_CACHE_WRITE_CHUNK_BYTES: int = 4 * 1024 * 1024  # 4 MB por chunk (zero cópia total)
 
 
 class MriSequenceClassifier:
@@ -54,7 +64,58 @@ class MriSequenceClassifier:
         return "GENERIC"
 
 
+def _classificar_magnitude(img_type_str: str) -> bool:
+    parts = [p.strip().upper() for p in img_type_str.split("\\")] if img_type_str else []
+    if not parts:
+        return True
+    is_mag_part = any(p in ["M", "MAGNITUDE", "ADC", "DWI"] for p in parts) or any(
+        p.startswith("M_") for p in parts
+    )
+    is_phase_or_real = any(
+        p in ["R", "REAL", "P", "PHASE", "I", "IMAGINARY"] for p in parts
+    ) or any(p.startswith("R_") or p.startswith("P_") for p in parts)
+    if is_mag_part and not is_phase_or_real:
+        return True
+    if is_phase_or_real:
+        return False
+    return True
+
+
+def _converter_fatia_para_int16(
+    arr: np.ndarray,
+    is_mr: bool,
+    scale_mr_float: bool = False,
+    shift_mr_u16: bool = False,
+) -> np.ndarray:
+    """Converte fatia 2D escalar para int16 com np.clip seguro contra overflow."""
+    if not is_mr:
+        if arr.dtype == np.int16:
+            return arr
+        out: np.ndarray = np.clip(arr, -32768, 32767).astype(np.int16, copy=False)
+        return out
+
+    if np.issubdtype(arr.dtype, np.floating):
+        work = arr * 1000.0 if scale_mr_float else arr
+        out = np.clip(work, -32768, 32767).astype(np.int16)
+        return out
+    if arr.dtype == np.uint16:
+        if shift_mr_u16:
+            out = (arr.astype(np.int32) >> 1).astype(np.int16)
+            return out
+        out = np.clip(arr, 0, 32767).astype(np.int16)
+        return out
+    if arr.dtype == np.int16:
+        return arr
+    out = np.clip(arr, -32768, 32767).astype(np.int16)
+    return out
+
+
 class CarregadorDicom:
+    def __init__(self) -> None:
+        self._last_used_compressed_fallback: bool = False
+        self._last_reused_scan_index: bool = False
+        self._buffer_keep_alive: Any = None
+
     @staticmethod
     @profiler_time
     def _caminho_cache_raw(arquivos_limpos: List[str], series_id: str = "") -> str:
@@ -93,6 +154,7 @@ class CarregadorDicom:
                     "Modality",
                     "SeriesInstanceUID",
                     "FrameOfReferenceUID",
+                    "SeriesDescription",
                 ],
             )
             if getattr(ds, "PatientName", None):
@@ -109,6 +171,8 @@ class CarregadorDicom:
                 props["SeriesInstanceUID"] = str(ds.SeriesInstanceUID).strip()
             if not props.get("FrameOfReferenceUID") and getattr(ds, "FrameOfReferenceUID", None):
                 props["FrameOfReferenceUID"] = str(ds.FrameOfReferenceUID).strip()
+            if not props.get("Description") and getattr(ds, "SeriesDescription", None):
+                props["Description"] = str(ds.SeriesDescription).strip()
         except Exception as exc:
             logger.debug("Hidratação de HUD em RAM falhou silenciosamente: %s", exc)
         return props
@@ -124,7 +188,10 @@ class CarregadorDicom:
         prefixo: str,
         origin_lps: Optional[Any] = None,
     ) -> None:
-        """Persiste o volume em (prefixo.raw, prefixo.json) de forma assíncrona, atômica e Zero-PHI."""
+        """
+        Persiste o volume em `(prefixo.raw, prefixo.json)` de forma assíncrona, atômica,
+        Zero-PHI e em chunks usando `memoryview` (zero alocação `.tobytes()`).
+        """
         props_sem_phi = sanitize_cache_metadata(propriedades)
         orig_lps_list = (
             [float(v) for v in origin_lps[:3]]
@@ -141,8 +208,12 @@ class CarregadorDicom:
                 arr_contig: Any = np_array if np_array.flags["C_CONTIGUOUS"] else np.ascontiguousarray(np_array)
                 dims = (arr_contig.shape[2], arr_contig.shape[1], arr_contig.shape[0])
 
+                # Gravação zero-copy em chunks de 4 MB via memoryview
+                mv = memoryview(arr_contig).cast("B")
+                total_len = len(mv)
                 with open(caminho_tmp, "wb", buffering=1024 * 1024) as f:
-                    arr_contig.tofile(f)
+                    for offset in range(0, total_len, _CACHE_WRITE_CHUNK_BYTES):
+                        f.write(mv[offset : offset + _CACHE_WRITE_CHUNK_BYTES])
                     f.flush()
                     os.fsync(f.fileno())
 
@@ -173,7 +244,7 @@ class CarregadorDicom:
         threading.Thread(target=_gravar, name="SessionCacheWriter", daemon=True).start()
 
     def carregar_cache_raw(self, prefixo: str) -> Optional[Tuple[Any, Any, Dict[str, Any]]]:
-        """Carrega (prefixo.raw + prefixo.json) via numpy.fromfile e VolumeBridge."""
+        """Carrega `(prefixo.raw + prefixo.json)` via `numpy.fromfile` e `VolumeBridge`."""
         caminho_raw = prefixo + ".raw"
         caminho_json = prefixo + ".json"
 
@@ -234,8 +305,8 @@ class CarregadorDicom:
             return None
 
     @staticmethod
-    def _extrair_geometria_multiframe_pydicom(ds: Any) -> Tuple[List[float], List[float], Tuple[float, ...]]:
-        """Extrai spacing, origin LPS e direction de um DICOM Enhanced/Multi-frame."""
+    def _extrair_geometria_pydicom(ds: Any) -> Tuple[List[float], List[float], Tuple[float, ...]]:
+        """Extrai spacing, origin LPS e direction 3x3 de um Dataset pydicom (2D, 3D ou Enhanced)."""
         spacing = [1.0, 1.0, 1.0]
         origin = [0.0, 0.0, 0.0]
         direction: Tuple[float, ...] = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
@@ -245,7 +316,6 @@ class CarregadorDicom:
         ipp = getattr(ds, "ImagePositionPatient", None)
         iop = getattr(ds, "ImageOrientationPatient", None)
 
-        # Tenta extrair de SharedFunctionalGroupsSequence / PerFrameFunctionalGroupsSequence (Enhanced DICOM)
         shared_seq = getattr(ds, "SharedFunctionalGroupsSequence", None)
         if shared_seq and len(shared_seq) > 0:
             fg = shared_seq[0]
@@ -302,13 +372,72 @@ class CarregadorDicom:
 
         return spacing, origin, direction
 
+    def _decodificar_fatia_sitk_fallback(self, caminho: str) -> Optional[np.ndarray]:
+        """Fallback transparente via SimpleITK/GDCM para sintaxes comprimidas (JPEG/JPEG2000/RLE)."""
+        try:
+            import SimpleITK as sitk
+
+            r = sitk.ImageFileReader()
+            r.SetFileName(caminho)
+            array: np.ndarray = np.asarray(sitk.GetArrayFromImage(r.Execute()))
+            if array.ndim == 3 and array.shape[0] == 1:
+                out_sl: np.ndarray = array[0]
+                return out_sl
+            if array.ndim == 4 and array.shape[0] == 1:
+                out_sl4: np.ndarray = array[0]
+                return out_sl4
+            return array
+        except Exception as exc:
+            logger.warning("Fallback SimpleITK falhou em '%s': %s", os.path.basename(caminho), exc)
+            return None
+
+    def _decodificar_fatia_1pass(self, caminho: str) -> Tuple[Optional[np.ndarray], bool]:
+        """
+        Decodifica 1 fatia DICOM em passagem única via pydicom com RescaleSlope/Intercept.
+        Para sintaxes comprimidas sem plugin Python, recorre transparentemente ao SimpleITK/GDCM.
+        """
+        import pydicom
+
+        try:
+            ds = pydicom.dcmread(caminho, force=True)
+            tsuid = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
+            is_compressed = bool(getattr(tsuid, "is_compressed", False))
+
+            try:
+                raw = np.asarray(ds.pixel_array)
+                used_fallback = False
+            except Exception as exc_dec:
+                if is_compressed:
+                    logger.debug(
+                        "TransferSyntax comprimida (%s) em '%s'; usando fallback SimpleITK/GDCM: %s",
+                        tsuid,
+                        os.path.basename(caminho),
+                        exc_dec,
+                    )
+                arr_fb = self._decodificar_fatia_sitk_fallback(caminho)
+                return arr_fb, True
+
+            if raw.ndim == 3 and raw.shape[0] == 1:
+                raw = raw[0]
+
+            # Aplica RescaleSlope / RescaleIntercept em fatias monocromáticas 2D
+            if raw.ndim == 2:
+                slope_raw = getattr(ds, "RescaleSlope", None)
+                intercept_raw = getattr(ds, "RescaleIntercept", None)
+                slope = float(slope_raw) if slope_raw not in (None, "") else 1.0
+                intercept = float(intercept_raw) if intercept_raw not in (None, "") else 0.0
+                if slope != 1.0 or intercept != 0.0:
+                    raw = raw.astype(np.float32) * slope + intercept
+
+            return raw, used_fallback
+        except Exception:
+            arr_fb = self._decodificar_fatia_sitk_fallback(caminho)
+            return arr_fb, True
+
     def _carregar_arquivo_unico_ou_multiframe(
         self, caminho: str
     ) -> Tuple[np.ndarray, List[float], Tuple[float, ...], Tuple[float, ...]]:
-        """
-        Carrega um arquivo DICOM único — suportando Enhanced/Multi-frame (`NumberOfFrames > 1`)
-        e single-slice 2D, com fallback via pydicom caso SimpleITK não decodifique todos os frames.
-        """
+        """Carrega DICOM único (Enhanced/Multi-frame ou single-slice 2D) com fallback comprimido."""
         import pydicom
 
         ds_hdr = pydicom.dcmread(caminho, stop_before_pixels=True, force=True)
@@ -320,16 +449,45 @@ class CarregadorDicom:
         except (TypeError, ValueError):
             num_frames = 1
 
+        tsuid = getattr(getattr(ds_hdr, "file_meta", None), "TransferSyntaxUID", None)
+        is_compressed = bool(getattr(tsuid, "is_compressed", False))
+
+        # Caminho rápido 1-pass via pydicom para Enhanced / single-slice não comprimido (sem importar SimpleITK)
+        if not is_compressed:
+            try:
+                ds = pydicom.dcmread(caminho, force=True)
+                arr = np.asarray(ds.pixel_array)
+                if arr.ndim == 2:
+                    arr = arr[np.newaxis, :, :]
+                elif arr.ndim == 4 and arr.shape[-1] in (3, 4):
+                    arr = (0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]).astype(np.float32)
+                elif arr.ndim == 3 and arr.shape[-1] in (3, 4) and num_frames == 1:
+                    arr = (0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]).astype(np.float32)[
+                        np.newaxis, :, :
+                    ]
+
+                if arr.ndim == 3 and (num_frames == 1 or arr.shape[0] == num_frames):
+                    slope = float(getattr(ds, "RescaleSlope", 1.0) or 1.0)
+                    intercept = float(getattr(ds, "RescaleIntercept", 0.0) or 0.0)
+                    if slope != 1.0 or intercept != 0.0:
+                        arr = arr.astype(np.float32) * slope + intercept
+                    sp, orig, dir_lps = self._extrair_geometria_pydicom(ds)
+                    return arr, sp, tuple(orig), dir_lps
+            except Exception as exc:
+                logger.debug("Fallback SimpleITK acionado para arquivo único/multi-frame: %s", exc)
+
+        # Fallback completo via SimpleITK (comprimido: JPEG Lossless / JPEG2000 / RLE)
+        self._last_used_compressed_fallback = True
         try:
+            import SimpleITK as sitk
+
             img_sitk = sitk.ReadImage(caminho)
             arr = sitk.GetArrayFromImage(img_sitk)
             if arr.ndim == 2:
                 arr = arr[np.newaxis, :, :]
             elif arr.ndim == 4 and arr.shape[-1] in (3, 4):
-                # Multi-frame RGB -> luminância escalar para compatibilidade MPR/VTK
                 arr = (0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]).astype(np.int16)
             elif arr.ndim == 3 and arr.shape[-1] in (3, 4) and num_frames == 1:
-                # Single-slice RGB -> 2D escalar empilhado em Z=1
                 gray = (0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]).astype(np.int16)
                 arr = gray[np.newaxis, :, :]
 
@@ -349,9 +507,8 @@ class CarregadorDicom:
                     )
                 return arr, spacing, origin, direction
         except Exception as exc:
-            logger.warning("SimpleITK falhou em arquivo único/multi-frame (%s); usando fallback pydicom.", exc)
+            logger.warning("SimpleITK falhou em arquivo único/multi-frame (%s); usando pydicom.", exc)
 
-        # Fallback completo via pydicom
         ds = pydicom.dcmread(caminho, force=True)
         arr = np.asarray(ds.pixel_array)
         if arr.ndim == 2:
@@ -359,25 +516,21 @@ class CarregadorDicom:
         elif arr.ndim == 4 and arr.shape[-1] in (3, 4):
             arr = (0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]).astype(np.float32)
         elif arr.ndim == 3 and arr.shape[-1] in (3, 4) and num_frames == 1:
-            arr = (0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]).astype(np.float32)[np.newaxis, :, :]
-
+            arr = (0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]).astype(np.float32)[
+                np.newaxis, :, :
+            ]
         slope = float(getattr(ds, "RescaleSlope", 1.0) or 1.0)
         intercept = float(getattr(ds, "RescaleIntercept", 0.0) or 0.0)
         if slope != 1.0 or intercept != 0.0:
             arr = arr.astype(np.float32) * slope + intercept
-
-        sp, orig, dir_lps = self._extrair_geometria_multiframe_pydicom(ds)
+        sp, orig, dir_lps = self._extrair_geometria_pydicom(ds)
         return arr, sp, tuple(orig), dir_lps
 
     @staticmethod
     def _isolar_subgrupo_volumetrico(
         resultados_fatias: List[Tuple[str, Optional[np.ndarray]]]
     ) -> Tuple[List[str], List[np.ndarray]]:
-        """
-        Em séries heterogêneas (ex.: fatias 512x512 monocromáticas + capturas RGB
-        ou dimensões divergentes no mesmo SeriesInstanceUID), isola o subgrupo
-        volumétrico 2D monocromático majoritário em vez de abortar o exame.
-        """
+        """Isola subgrupo volumétrico 2D majoritário em séries heterogêneas com RGB/dimensões mistas."""
         validas_2d: List[Tuple[str, np.ndarray]] = []
         fallback_rgb: List[Tuple[str, np.ndarray]] = []
         ignoradas_erro = 0
@@ -424,22 +577,60 @@ class CarregadorDicom:
 
         raise ValueError("Nenhuma fatia DICOM válida pôde ser decodificada para a série solicitada.")
 
+    @staticmethod
+    def _extrair_propriedades_pydicom(ds: Any) -> Dict[str, Any]:
+        props: Dict[str, Any] = {
+            "Nome": "Desconhecido",
+            "Inst": "",
+            "Data": "",
+            "Hora": "",
+            "SeriesInstanceUID": "",
+            "FrameOfReferenceUID": "",
+        }
+        if getattr(ds, "PatientName", None):
+            props["Nome"] = str(ds.PatientName).replace("^", " ").strip()
+        if getattr(ds, "InstitutionName", None):
+            props["Inst"] = str(ds.InstitutionName).strip()
+        if getattr(ds, "StudyDate", None):
+            props["Data"] = str(ds.StudyDate).strip()
+        if getattr(ds, "StudyTime", None):
+            props["Hora"] = str(ds.StudyTime).strip()
+        if getattr(ds, "SeriesInstanceUID", None):
+            props["SeriesInstanceUID"] = str(ds.SeriesInstanceUID).strip()
+        if getattr(ds, "FrameOfReferenceUID", None):
+            props["FrameOfReferenceUID"] = str(ds.FrameOfReferenceUID).strip()
+        if getattr(ds, "Modality", None):
+            props["Modality"] = str(ds.Modality).strip().upper()
+        if getattr(ds, "SeriesDescription", None):
+            props["Description"] = str(ds.SeriesDescription).strip()
+        return props
+
     @profiler_time
     def carregar_serie(
         self,
         diretorio_ou_arquivos: List[str],
         series_id: str = "",
         ignorar_cache: bool = False,
+        slice_index: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Tuple[Any, Any, Any, Dict[str, Any]]:
+        """
+        Carrega uma série DICOM em 1 passagem (buffer pré-alocado + zero cópia VTK + SimpleITK lazy).
+        Retorna `(vtk_image, volume_bundle, np_array, propriedades)` onde `volume_bundle`
+        expõe `GetSpacing/GetOrigin/GetDirection/GetSize` sem alocar ITK e materializa
+        `sitk.Image` apenas sob demanda via `.as_sitk()`.
+        """
         if not isinstance(diretorio_ou_arquivos, list) or not diretorio_ou_arquivos:
             raise ValueError("Passe uma lista não-vazia de arquivos DICOM.")
 
-        # ─── FAST PATH: Cache Temporário de Sessão (Zero-PHI) ────────────────
+        self._last_used_compressed_fallback = False
+        self._last_reused_scan_index = False
+
+        # ─── FAST PATH: Cache Temporário de Sessão (Zero-PHI + SimpleITK Lazy) ───
         prefixo = self._caminho_cache_raw(diretorio_ou_arquivos, series_id)
         if not ignorar_cache:
             cache = self.carregar_cache_raw(prefixo)
             if cache is not None:
-                vtk_image, np_array, meta = cache
+                _vtk_cached, np_array, meta = cache
                 orig_lps = meta.get("origin_lps")
                 if orig_lps and len(orig_lps) >= 3:
                     geom = VolumeGeometry.create(
@@ -453,20 +644,36 @@ class CarregadorDicom:
                         origin_vtk=meta.get("origin", [0.0, 0.0, 0.0]),
                         direction_lps=meta.get("direction", ()),
                     )
-                sitk_image = numpy_to_sitk_image(np_array, geom)
                 props_hidratadas = self._hidratar_hud_em_ram(
                     diretorio_ou_arquivos[0], meta.get("propriedades", {})
                 )
-                vtk_image.SeriesInstanceUID = props_hidratadas.get("SeriesInstanceUID", "")
-                return vtk_image, sitk_image, np_array, props_hidratadas
+                bundle_cache = VolumeBundle(
+                    series_key=series_id or os.path.basename(prefixo),
+                    series_uid=str(props_hidratadas.get("SeriesInstanceUID", "")),
+                    np_array=np_array,
+                    geometry=geom,
+                    metadata=props_hidratadas,
+                )
+                return bundle_cache.vtk_image, bundle_cache, bundle_cache.np_array, props_hidratadas
 
-        # ─── DEDUPLICAÇÃO 4D ROBUSTA ─────────────────────────────────────────
+        # ─── DEDUPLICAÇÃO 4D (REUSANDO ÍNDICE DO SCAN QUANDO DISPONÍVEL) ─────
         arquivos_limpos = list(diretorio_ou_arquivos)
+        z_pos_por_arquivo: Dict[str, float] = {}
+
         if len(arquivos_limpos) > 1:
             try:
                 import pydicom
 
                 def _ler_tags_dedup(arquivo: str) -> Tuple[int, float, int, bool, str]:
+                    if slice_index is not None and arquivo in slice_index:
+                        info = slice_index[arquivo]
+                        return (
+                            int(info.get("echo", 1)),
+                            float(info.get("z_pos", 0.0)),
+                            int(info.get("inst", 0)),
+                            bool(info.get("is_mag", True)),
+                            arquivo,
+                        )
                     try:
                         try:
                             with open(arquivo, "rb") as f:
@@ -533,31 +740,24 @@ class CarregadorDicom:
                             if isinstance(img_type, (list, tuple, pydicom.multival.MultiValue))
                             else str(img_type)
                         )
-                        parts = [p.strip().upper() for p in img_type_str.split("\\")] if img_type_str else []
-                        is_magnitude = True
-                        if parts:
-                            is_mag_part = any(p in ["M", "MAGNITUDE", "ADC", "DWI"] for p in parts) or any(
-                                p.startswith("M_") for p in parts
-                            )
-                            is_phase_or_real = any(
-                                p in ["R", "REAL", "P", "PHASE", "I", "IMAGINARY"] for p in parts
-                            ) or any(p.startswith("R_") or p.startswith("P_") for p in parts)
-                            if is_mag_part and not is_phase_or_real:
-                                is_magnitude = True
-                            elif is_phase_or_real:
-                                is_magnitude = False
-
+                        is_magnitude = _classificar_magnitude(img_type_str)
                         return (echo_num, z_pos, inst_num, is_magnitude, arquivo)
                     except Exception:
                         return (1, 0.0, 0, True, arquivo)
 
-                entradas: List[Tuple[int, float, int, bool, str]] = []
-                with concurrent.futures.ThreadPoolExecutor() as executor:
-                    for res in executor.map(_ler_tags_dedup, arquivos_limpos):
-                        entradas.append(res)
+                if slice_index is not None and all(a in slice_index for a in arquivos_limpos):
+                    self._last_reused_scan_index = True
+                    entradas = [_ler_tags_dedup(a) for a in arquivos_limpos]
+                else:
+                    entradas = []
+                    with concurrent.futures.ThreadPoolExecutor() as executor:
+                        for res in executor.map(_ler_tags_dedup, arquivos_limpos):
+                            entradas.append(res)
+
+                for _e, zp, _ins, _mag, arq in entradas:
+                    z_pos_por_arquivo[arq] = zp
 
                 n_total = len(entradas)
-
                 tem_magnitude = any(e[3] for e in entradas)
                 tem_outros = any(not e[3] for e in entradas)
                 if tem_magnitude and tem_outros:
@@ -578,7 +778,7 @@ class CarregadorDicom:
 
                 entradas.sort(key=lambda x: (x[2], x[4]))
                 mapa_z: Dict[float, Tuple[int, str]] = {}
-                for echo_num, z_pos, inst_num, is_magnitude, arquivo in entradas:
+                for _echo_num, z_pos, inst_num, _is_magnitude, arquivo in entradas:
                     z_key = round(z_pos, 4)
                     if z_key not in mapa_z:
                         mapa_z[z_key] = (inst_num, arquivo)
@@ -600,10 +800,7 @@ class CarregadorDicom:
                         z_validos.append(z_keys[i])
                     mapa_z = {k: mapa_z[k] for k in z_validos}
 
-                n_unicos = len(mapa_z)
-                logger.debug("[DEDUP 4D] Z únicos=%d / total=%d", n_unicos, len(diretorio_ou_arquivos))
-
-                if n_unicos > 1:
+                if len(mapa_z) > 1:
                     arquivos_limpos = [v[1][1] for v in sorted(mapa_z.items(), key=lambda x: x[0])]
                 else:
                     entradas_ord = sorted(entradas, key=lambda x: x[2])
@@ -611,151 +808,132 @@ class CarregadorDicom:
             except Exception as exc:
                 logger.warning("Falha na deduplicação 4D: %s", exc)
 
-        # ─── DECODIFICAÇÃO DICOM (Multi-frame / Single-slice / Volumétrica) ──
+        # ─── METADADOS E GEOMETRIA A PARTIR DA FATIA 0 (1 ÚNICA LEITURA) ─────
+        import pydicom
+
+        ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
+        propriedades = self._extrair_propriedades_pydicom(ds_ref)
+        is_mr = propriedades.get("Modality", "") == "MR"
+
+        # ─── DECODIFICAÇÃO 1-PASS PARA BUFFER PRÉ-ALOCADO (ZERO np.stack) ────
         if len(arquivos_limpos) == 1:
             np_array, spacing, origin, direction = self._carregar_arquivo_unico_ou_multiframe(arquivos_limpos[0])
+            scale_mr_float = bool(is_mr and np.issubdtype(np_array.dtype, np.floating) and float(np_array.max()) <= 10.0)
+            shift_mr_u16 = bool(is_mr and np_array.dtype == np.uint16 and int(np_array.max()) > 32767)
+            np_array = _converter_fatia_para_int16(
+                np_array, is_mr=is_mr, scale_mr_float=scale_mr_float, shift_mr_u16=shift_mr_u16
+            )
         else:
-            def _ler_fatia(caminho: str) -> Tuple[str, Optional[np.ndarray]]:
-                try:
-                    r = sitk.ImageFileReader()
-                    r.SetFileName(caminho)
-                    array = sitk.GetArrayFromImage(r.Execute())
-                    if array.ndim == 3 and array.shape[0] == 1:
-                        return caminho, array[0]
-                    if array.ndim == 4 and array.shape[0] == 1:
-                        return caminho, array[0]
-                    return caminho, array
-                except Exception as exc:
-                    logger.warning("Falha ao decodificar fatia '%s': %s", os.path.basename(caminho), exc)
-                    return caminho, None
+            # Decodifica fatia 0 primeiro para dimensionar o buffer pré-alocado exato
+            fatia0, fb0 = self._decodificar_fatia_1pass(arquivos_limpos[0])
+            if fb0:
+                self._last_used_compressed_fallback = True
 
-            with concurrent.futures.ThreadPoolExecutor() as executor:
-                resultados_fatias = list(executor.map(_ler_fatia, arquivos_limpos))
+            spacing_ref, origin_ref, direction = self._extrair_geometria_pydicom(ds_ref)
+            spacing = list(spacing_ref)
+            origin = tuple(origin_ref)
 
-            arquivos_limpos, fatias = self._isolar_subgrupo_volumetrico(resultados_fatias)
-            np_array = np.stack(fatias, axis=0)
+            if fatia0 is not None and fatia0.ndim == 2 and fatia0.size > 0:
+                rows0, cols0 = int(fatia0.shape[0]), int(fatia0.shape[1])
+                scale_mr_float = bool(is_mr and np.issubdtype(fatia0.dtype, np.floating) and float(fatia0.max()) <= 10.0)
+                shift_mr_u16 = bool(is_mr and fatia0.dtype == np.uint16 and int(fatia0.max()) > 32767)
 
-            img0 = sitk.ReadImage(arquivos_limpos[0])
-            spacing = list(img0.GetSpacing())
-            origin = tuple(float(v) for v in img0.GetOrigin())
-            direction = tuple(float(v) for v in img0.GetDirection())
-
-            if len(direction) == 4:
-                direction = (
-                    direction[0], direction[1], 0.0,
-                    direction[2], direction[3], 0.0,
-                    0.0, 0.0, 1.0,
+                # Alocação única C-contígua: elimina lista de fatias e np.stack!
+                n_slices = len(arquivos_limpos)
+                volume_pre = np.empty((n_slices, rows0, cols0), dtype=np.int16)
+                volume_pre[0] = _converter_fatia_para_int16(
+                    fatia0, is_mr=is_mr, scale_mr_float=scale_mr_float, shift_mr_u16=shift_mr_u16
                 )
+                valid_mask = np.zeros(n_slices, dtype=bool)
+                valid_mask[0] = True
+                mismatches: List[Tuple[int, str, Optional[np.ndarray]]] = []
+                fb_lock = threading.Lock()
 
-        # Detecção de modalidade MR
-        is_mr = False
-        try:
-            r_mod = sitk.ImageFileReader()
-            r_mod.SetFileName(arquivos_limpos[0])
-            r_mod.ReadImageInformation()
-            if r_mod.HasMetaDataKey("0008|0060"):
-                is_mr = "MR" in r_mod.GetMetaData("0008|0060").strip(" \0").upper()
-        except Exception:
-            pass
+                def _preencher_fatia(idx_arq: Tuple[int, str]) -> None:
+                    idx, arq = idx_arq
+                    arr_sl, used_fb = self._decodificar_fatia_1pass(arq)
+                    if used_fb:
+                        with fb_lock:
+                            self._last_used_compressed_fallback = True
+                    if arr_sl is not None and arr_sl.ndim == 2 and arr_sl.shape == (rows0, cols0):
+                        volume_pre[idx] = _converter_fatia_para_int16(
+                            arr_sl, is_mr=is_mr, scale_mr_float=scale_mr_float, shift_mr_u16=shift_mr_u16
+                        )
+                        valid_mask[idx] = True
+                    else:
+                        with fb_lock:
+                            mismatches.append((idx, arq, arr_sl))
 
-        # Cast seguro com np.clip contra overflow int16
-        if not is_mr:
-            if np_array.dtype != np.int16:
-                np_array = np.clip(np_array, -32768, 32767).astype(np.int16)
-        else:
-            if np.issubdtype(np_array.dtype, np.floating):
-                max_f = float(np_array.max())
-                if max_f <= 10.0:
-                    np_array = np_array * 1000.0
-            if np_array.dtype == np.uint16:
-                max_u16 = int(np_array.max())
-                if max_u16 <= 32767:
-                    np_array = np_array.astype(np.int16)
+                with concurrent.futures.ThreadPoolExecutor() as executor:
+                    list(executor.map(_preencher_fatia, enumerate(arquivos_limpos[1:], start=1)))
+
+                if not mismatches:
+                    np_array = volume_pre
                 else:
-                    np_array = (np_array.astype(np.int32) >> 1).astype(np.int16)
-            elif np_array.dtype != np.int16:
-                np_array = np.clip(np_array, -32768, 32767).astype(np.int16)
+                    # Série heterogênea (ex.: captura RGB intrusa misturada no mesmo SeriesInstanceUID)
+                    n_valid = int(np.sum(valid_mask))
+                    if n_valid >= len(mismatches):
+                        logger.warning(
+                            "Série heterogênea detectada (1-pass): mantidas %d fatias (%dx%d); "
+                            "%d fatia(s) incompatível(is)/RGB ignorada(s).",
+                            n_valid,
+                            rows0,
+                            cols0,
+                            len(mismatches),
+                        )
+                        arquivos_limpos = [a for i, a in enumerate(arquivos_limpos) if valid_mask[i]]
+                        np_array = np.ascontiguousarray(volume_pre[valid_mask])
+                    else:
+                        # Caso raro onde a fatia 0 era o intruso: recai para isolamento majoritário
+                        resultados_all: List[Tuple[str, Optional[np.ndarray]]] = [
+                            (arquivos_limpos[i], volume_pre[i]) for i in range(n_slices) if valid_mask[i]
+                        ] + [(arq, arr) for _i, arq, arr in mismatches]
+                        arquivos_limpos, fatias_iso = self._isolar_subgrupo_volumetrico(resultados_all)
+                        np_array = np.ascontiguousarray(
+                            _converter_fatia_para_int16(np.stack(fatias_iso, axis=0), is_mr=is_mr)
+                        )
+                        ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
+                        sp_n, orig_n, direction = self._extrair_geometria_pydicom(ds_ref)
+                        spacing, origin = list(sp_n), tuple(orig_n)
+            else:
+                # Fatia 0 inválida/RGB: fallback seguro por isolamento majoritário
+                def _ler_fallback(arq: str) -> Tuple[str, Optional[np.ndarray]]:
+                    arr_sl, used_fb = self._decodificar_fatia_1pass(arq)
+                    if used_fb:
+                        self._last_used_compressed_fallback = True
+                    return arq, arr_sl
+
+                with concurrent.futures.ThreadPoolExecutor() as executor:
+                    resultados_fb = list(executor.map(_ler_fallback, arquivos_limpos))
+                arquivos_limpos, fatias_fb = self._isolar_subgrupo_volumetrico(resultados_fb)
+                np_array = np.ascontiguousarray(
+                    _converter_fatia_para_int16(np.stack(fatias_fb, axis=0), is_mr=is_mr)
+                )
+                ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
+                sp_n, orig_n, direction = self._extrair_geometria_pydicom(ds_ref)
+                spacing, origin = list(sp_n), tuple(orig_n)
+
+            # Z-spacing real calculado em 0 leituras extras a partir de z_pos já coletado!
+            projecoes = [z_pos_por_arquivo[a] for a in arquivos_limpos if a in z_pos_por_arquivo]
+            if len(projecoes) > 1:
+                projecoes.sort()
+                deltas_validos = [float(d) for d in np.diff(projecoes) if abs(float(d)) > 1e-4]
+                if deltas_validos:
+                    z_sp = float(np.median(deltas_validos))
+                    if z_sp > 0.0:
+                        spacing[2] = z_sp
 
         if len(spacing) < 3:
             spacing.extend([1.0] * (3 - len(spacing)))
-
-        # Refinamento de Z-spacing real ao longo da normal para múltiplas fatias
-        if len(arquivos_limpos) > 1:
-            try:
-                r0 = sitk.ImageFileReader()
-                r0.SetFileName(arquivos_limpos[0])
-                r0.ReadImageInformation()
-                if r0.HasMetaDataKey("0020|0032") and r0.HasMetaDataKey("0020|0037"):
-                    iop = np.array(r0.GetMetaData("0020|0037").split("\\"), dtype=float)
-                    if len(iop) == 6:
-                        vetor_normal = np.cross(iop[:3], iop[3:])
-                        norm_vn = float(np.linalg.norm(vetor_normal))
-                        if norm_vn > 1e-6:
-                            vetor_normal = vetor_normal / norm_vn
-                        else:
-                            vetor_normal = np.array([0.0, 0.0, 1.0])
-
-                        projecoes: List[float] = []
-                        for arq in arquivos_limpos:
-                            try:
-                                r_meta = sitk.ImageFileReader()
-                                r_meta.SetFileName(arq)
-                                r_meta.ReadImageInformation()
-                                if r_meta.HasMetaDataKey("0020|0032"):
-                                    ipp_fatia = np.array(r_meta.GetMetaData("0020|0032").split("\\"), dtype=float)
-                                    projecoes.append(float(np.dot(ipp_fatia, vetor_normal)))
-                            except Exception:
-                                pass
-
-                        if len(projecoes) > 1:
-                            projecoes.sort()
-                            deltas = np.diff(projecoes)
-                            deltas_validos = [float(d) for d in deltas if abs(float(d)) > 1e-4]
-                            if deltas_validos:
-                                z_spacing = float(np.median(deltas_validos))
-                                if z_spacing > 0.0:
-                                    spacing[2] = z_spacing
-            except Exception as exc:
-                logger.debug("Fallback de z-spacing mantido: %s", exc)
 
         if not np_array.flags["C_CONTIGUOUS"]:
             np_array = np.ascontiguousarray(np_array)
         self._buffer_keep_alive = np_array
 
-        geom = VolumeGeometry.create(spacing=spacing, origin_lps=origin, direction_lps=direction)
-        vtk_image = numpy_to_vtk_image(np_array, geom)
-        sitk_image = numpy_to_sitk_image(np_array, geom)
-
-        propriedades: Dict[str, Any] = {
-            "Nome": "Desconhecido",
-            "Inst": "",
-            "Data": "",
-            "Hora": "",
-            "SeriesInstanceUID": "",
-            "FrameOfReferenceUID": "",
-        }
-        try:
-            r_meta = sitk.ImageFileReader()
-            r_meta.SetFileName(arquivos_limpos[0])
-            r_meta.ReadImageInformation()
-            if r_meta.HasMetaDataKey("0010|0010"):
-                propriedades["Nome"] = r_meta.GetMetaData("0010|0010").replace("^", " ").strip()
-            if r_meta.HasMetaDataKey("0008|0080"):
-                propriedades["Inst"] = r_meta.GetMetaData("0008|0080").strip()
-            if r_meta.HasMetaDataKey("0008|0020"):
-                propriedades["Data"] = r_meta.GetMetaData("0008|0020").strip()
-            if r_meta.HasMetaDataKey("0008|0030"):
-                propriedades["Hora"] = r_meta.GetMetaData("0008|0030").strip()
-            if r_meta.HasMetaDataKey("0020|000e"):
-                propriedades["SeriesInstanceUID"] = r_meta.GetMetaData("0020|000e").strip()
-            if r_meta.HasMetaDataKey("0020|0052"):
-                propriedades["FrameOfReferenceUID"] = r_meta.GetMetaData("0020|0052").strip()
-            if r_meta.HasMetaDataKey("0008|0060"):
-                propriedades["Modality"] = r_meta.GetMetaData("0008|0060").strip()
-
-            # Auto-Windowing para RM
-            if propriedades.get("Modality") == "MR":
-                descricao = r_meta.GetMetaData("0008|103e").strip() if r_meta.HasMetaDataKey("0008|103e") else ""
+        # Auto-Windowing para RM (sem reabrir arquivo no disco)
+        if propriedades.get("Modality") == "MR":
+            try:
+                descricao = str(propriedades.get("Description", ""))
                 seq_type = MriSequenceClassifier.classificar(descricao)
                 propriedades["SequenceType"] = seq_type
                 logger.info("MR Auto-Windowing: seq=%s, desc='%s'", seq_type, descricao)
@@ -786,10 +964,17 @@ class CarregadorDicom:
                 ww_calc = max(1.0, p_max - p_min)
                 propriedades["WindowCenter"] = float((p_min + p_max) / 2.0)
                 propriedades["WindowWidth"] = ww_calc
-        except Exception as exc:
-            logger.warning("Erro ao ler metadados complementares da série: %s", exc)
+            except Exception as exc:
+                logger.warning("Erro no Auto-Windowing MR: %s", exc)
 
-        vtk_image.SeriesInstanceUID = propriedades.get("SeriesInstanceUID", "")
+        geom = VolumeGeometry.create(spacing=spacing, origin_lps=origin, direction_lps=direction)
+        bundle = VolumeBundle(
+            series_key=series_id or os.path.basename(prefixo),
+            series_uid=str(propriedades.get("SeriesInstanceUID", "")),
+            np_array=np_array,
+            geometry=geom,
+            metadata=propriedades,
+        )
 
         self.salvar_cache_raw(
             np_array,
@@ -801,65 +986,50 @@ class CarregadorDicom:
             origin_lps=geom.origin_lps,
         )
 
-        return vtk_image, sitk_image, np_array, propriedades
+        return bundle.vtk_image, bundle, bundle.np_array, propriedades
 
 
-def is_scout_ou_localizer_ou_secundario(caminho_arquivo: str) -> bool:
+def verificar_integridade_fase(vtk_image: Any, nome_fase_esperada: str, series_id: str) -> Optional[str]:
+    """
+    Audita a média de Unidades Hounsfield (HU) no centro do volume para detectar
+    inconsistências graves (ex: contraste/metal extremo ou ar puro em série marcada como Pré-Contraste).
+    """
     try:
-        reader = sitk.ImageFileReader()
-        reader.SetFileName(caminho_arquivo)
-        reader.ReadImageInformation()
-        img_type = reader.GetMetaData("0008|0008").upper() if reader.HasMetaDataKey("0008|0008") else ""
-        if "SCOUT" in img_type or "LOCALIZER" in img_type or "SECONDARY" in img_type or "SCREEN SAVE" in img_type:
-            return True
-        if not reader.HasMetaDataKey("0020|0037") or not reader.HasMetaDataKey("0020|0032"):
-            return True
-        return False
-    except Exception:
-        return True
+        scalars = vtk_image.GetPointData().GetScalars()
+        if scalars is None:
+            return None
+        np_arr = numpy_support.vtk_to_numpy(scalars)
+        dims = vtk_image.GetDimensions()
+        np_vol = np_arr.reshape((dims[2], dims[1], dims[0]))
 
+        cz, cy, cx = dims[2] // 2, dims[1] // 2, dims[0] // 2
+        rz, ry, rx = 10, 10, 10
 
-def verificar_integridade_fase(
-    vtk_image: Any, nome_fase_esperada: str, uid_solicitado: Optional[str] = None
-) -> Optional[str]:
-    """
-    Extrai uma amostra tridimensional (11x11x11 voxels) do centro do volume,
-    calcula a densidade média (HU) e valida se as regras clínicas estão satisfeitas.
-    """
-    scalars = vtk_image.GetPointData().GetScalars()
-    if scalars is None:
-        return "[ALERTA CRÍTICO] Nenhum escalar de voxel encontrado no volume VTK!"
+        sample = np_vol[
+            max(0, cz - rz) : min(dims[2], cz + rz + 1),
+            max(0, cy - ry) : min(dims[1], cy + ry + 1),
+            max(0, cx - rx) : min(dims[0], cx + rx + 1),
+        ]
 
-    np_array = numpy_support.vtk_to_numpy(scalars)
-    dims = vtk_image.GetDimensions()  # (Nx, Ny, Nz)
-    np_volume = np_array.reshape((dims[2], dims[1], dims[0]))
+        if sample.size == 0:
+            return None
 
-    cz, cy, cx = dims[2] // 2, dims[1] // 2, dims[0] // 2
-    rz, ry, rx = 5, 5, 5
-    sample = np_volume[
-        max(0, cz - rz) : min(dims[2], cz + rz + 1),
-        max(0, cy - ry) : min(dims[1], cy + ry + 1),
-        max(0, cx - rx) : min(dims[0], cx + rx + 1),
-    ]
+        media_hu = float(np.mean(sample))
 
-    media_hu = float(np.mean(sample)) if sample.size > 0 else 0.0
-    uid_processado = getattr(vtk_image, "SeriesInstanceUID", "")
-    if uid_solicitado is None:
-        uid_solicitado = getattr(vtk_image, "requested_uid", "")
+        if nome_fase_esperada == "Pré-Contraste":
+            if media_hu > 250.0:
+                return (
+                    f"ALERTA CLÍNICO: A série '{series_id}' identificada como Pré-Contraste apresenta "
+                    f"densidade média atipicamente alta no centro ({media_hu:.1f} HU). "
+                    f"Verifique se esta não é na verdade uma fase contrastada ou arterial."
+                )
+            elif media_hu < -900.0:
+                return (
+                    f"ALERTA DE VOLUME: A série '{series_id}' apresenta densidade média de ar puro "
+                    f"({media_hu:.1f} HU) no centro. Possível falha de reconstrução ou exame vazio."
+                )
 
-    uid_sol_clean = uid_solicitado.split("_")[0] if uid_solicitado else ""
-    uid_proc_clean = uid_processado.split("_")[0] if uid_processado else ""
-
-    alertas: List[str] = []
-    if nome_fase_esperada == "Pré-Contraste" and media_hu > 150.0:
-        alertas.append(
-            f"Fase esperada é 'Pré-Contraste', mas densidade média estimada do centro é {media_hu:.2f} HU (> 150 HU). Risco de contraste injetado!"
-        )
-    if uid_sol_clean and uid_proc_clean and uid_sol_clean != uid_proc_clean:
-        alertas.append(
-            f"UID solicitado na UI ({uid_sol_clean}) diverge do UID processado no DICOM ({uid_proc_clean})!"
-        )
-
-    if alertas:
-        return "[ALERTA CRÍTICO] " + " | ".join(alertas)
-    return None
+        return None
+    except Exception as exc:
+        logger.debug("Erro na verificação de integridade de fase: %s", exc)
+        return None

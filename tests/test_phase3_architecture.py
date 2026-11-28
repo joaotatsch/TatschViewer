@@ -5,15 +5,28 @@ Inicia com a Etapa 3A (`ViewerStore`, `Protocol`s estritos e desacoplamento de f
 """
 from __future__ import annotations
 
-from typing import List, Tuple
+from pathlib import Path
+from typing import Callable, List, Tuple
 from unittest.mock import MagicMock
 
+import numpy as np
+import pydicom
 import pytest
+import SimpleITK as sitk
 import vtk
 from PyQt6.QtWidgets import QApplication
 
+from carregamento.carregamento_dicom import CarregadorDicom
+from carregamento.carregamento_pastas_dicom import CarregadorPastasDicom
+from core.memory_cache import (
+    MAX_BUDGET_BYTES,
+    MIN_BUDGET_BYTES,
+    MemoryBudgetCache,
+    compute_default_memory_budget_bytes,
+)
 from core.protocols import ScrollSyncHostProtocol, ViewerShellProtocol
 from core.viewer_store import ViewerStore
+from core.volume_bridge import VolumeBundle, resolve_sitk_image
 from navegacao.coordenador import CoordenadorNavegacao
 from navegacao.filtros_eventos import FiltroEventosDicom
 from navegacao.navegacao_2d import Navegador2D
@@ -118,3 +131,157 @@ def test_filtro_eventos_usa_viewer_host_explicito_sem_top_level_widgets(qapp: QA
     assert filtro._obter_viewer_host() is host
     assert isinstance(coord, CoordenadorNavegacao)
     assert ViewerShellProtocol is not None
+
+
+# ---------------------------------------------------------------------------
+# Etapa 3B: MemoryBudgetCache, Loader 1-Pass Zero-Copy, SimpleITK Lazy e Fallback Comprimido
+# ---------------------------------------------------------------------------
+
+
+def test_memory_budget_cache_eviction_pinning_e_prefetch() -> None:
+    # Cálculo automático do orçamento respeita limites [512 MB, 2 GB]
+    assert compute_default_memory_budget_bytes(1024 * 1024 * 1024) == MIN_BUDGET_BYTES
+    assert compute_default_memory_budget_bytes(4 * 1024 * 1024 * 1024) == 1024 * 1024 * 1024
+    assert compute_default_memory_budget_bytes(32 * 1024 * 1024 * 1024) == MAX_BUDGET_BYTES
+
+    cache = MemoryBudgetCache(max_bytes=1000)
+    cache.put("s1", "payload1", nbytes=400, pin_owner="TELA 1")
+    cache.put("s2", "payload2", nbytes=400)
+    assert cache.used_bytes == 800
+    assert cache.is_pinned("s1") is True
+    assert cache.is_pinned("s2") is False
+
+    # Inserir s3 (400B -> 1200B > 1000B) deve expulsar s2 (não pinada) e preservar s1 (pinada em TELA 1)
+    evicted = cache.put("s3", "payload3", nbytes=400, pin_owner="active")
+    assert evicted == ["s2"]
+    assert "s1" in cache
+    assert "s2" not in cache
+    assert "s3" in cache
+
+    # Se todas estiverem pinadas, novo item não expulsa entradas pinadas
+    evicted2 = cache.put("s4", "payload4", nbytes=400)
+    assert evicted2 == []
+    assert "s1" in cache and "s3" in cache and "s4" in cache
+
+    # Despinar TELA 1 dispara eviction da entrada mais antiga agora livre (s1)
+    evicted3 = cache.unpin_owner("TELA 1")
+    assert "s1" in evicted3
+    assert "s1" not in cache
+    assert cache.used_bytes <= 1000
+
+    # Gating de prefetch respeita folga do cache e RAM disponível do sistema
+    assert cache.can_prefetch(estimated_bytes=50, system_available_bytes=2 * 1024**3) is True
+    assert cache.can_prefetch(estimated_bytes=50, system_available_bytes=100 * 1024**2) is False
+    assert cache.can_prefetch(estimated_bytes=500, system_available_bytes=2 * 1024**3) is False
+
+
+def test_loader_1pass_reuso_slice_index_rescale_clip_e_sitk_lazy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    criar_dicom_sintetico: Callable[..., str],
+) -> None:
+    pasta = tmp_path / "exame_1pass"
+    monkeypatch.setattr(
+        CarregadorPastasDicom,
+        "_obter_caminho_cache",
+        staticmethod(lambda _: str(tmp_path / "idx_1pass.json")),
+    )
+    monkeypatch.setattr(
+        CarregadorDicom,
+        "_caminho_cache_raw",
+        staticmethod(lambda arqs, sid="": str(tmp_path / "cache_1pass" / "vol")),
+    )
+
+    for i in range(4):
+        arq = criar_dicom_sintetico(
+            nome_arquivo=f"sl_{i:02d}.dcm",
+            pasta_destino=pasta,
+            instance_number=i + 1,
+            ipp=(0.0, 0.0, float(i * 2.5)),
+            pixel_spacing=(0.5, 0.5),
+            valor_pixel=100 + i * 50,
+        )
+        # Injeta RescaleSlope=2.0 e RescaleIntercept=-1000.0 para validar rescale + clip
+        ds = pydicom.dcmread(arq, force=True)
+        ds.RescaleSlope = 2.0
+        ds.RescaleIntercept = -1000.0
+        ds.save_as(arq, enforce_file_format=True)
+
+    series = CarregadorPastasDicom().escanear_pasta(str(pasta))
+    assert len(series) == 1
+    assert "SliceIndex" in series[0]
+
+    loader = CarregadorDicom()
+    vtk_img, bundle, np_arr, _props = loader.carregar_serie(
+        series[0]["Files"],
+        series_id=series[0]["SeriesID"],
+        ignorar_cache=True,
+        slice_index=series[0]["SliceIndex"],
+    )
+
+    assert loader._last_reused_scan_index is True
+    assert isinstance(bundle, VolumeBundle)
+    # SimpleITK NÃO pode ter sido materializado na leitura normal!
+    assert bundle.has_sitk_cache() is False
+    assert bundle.GetSpacing()[2] == pytest.approx(2.5, rel=1e-4)
+    assert np_arr.shape == (4, 16, 16)
+    assert np_arr.dtype == np.int16
+    # Valor esperado: (100 + i*50)*2 - 1000 = -800, -700, -600, -500
+    assert int(np_arr[0, 0, 0]) == -800
+    assert int(np_arr[3, 0, 0]) == -500
+    assert vtk_img.GetDimensions() == (16, 16, 4)
+
+    # Materialização sob demanda (DSA/Semente) + liberação imediata
+    sitk_real = resolve_sitk_image(bundle)
+    assert bundle.has_sitk_cache() is True
+    assert isinstance(sitk_real, sitk.Image)
+    assert sitk_real.GetSize() == (16, 16, 4)
+    bundle.release_sitk_cache()
+    assert bundle.has_sitk_cache() is False
+
+
+def test_loader_1pass_fallback_dicom_comprimido_jpeg2000(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Garante suporte e fallback transparente via SimpleITK/GDCM para DICOMs comprimidos (JPEG 2000)."""
+    pasta = tmp_path / "jpeg2000_series"
+    pasta.mkdir()
+    monkeypatch.setattr(
+        CarregadorDicom,
+        "_caminho_cache_raw",
+        staticmethod(lambda arqs, sid="": str(tmp_path / "cache_j2k" / "vol")),
+    )
+
+    arquivos: List[str] = []
+    for i in range(3):
+        arq = str(pasta / f"j2k_{i:02d}.dcm")
+        img = sitk.GetImageFromArray(np.full((1, 16, 16), 200 + i * 25, dtype=np.int16))
+        img.SetSpacing((0.5, 0.5, 2.0))
+        img.SetOrigin((0.0, 0.0, float(i * 2.0)))
+        writer = sitk.ImageFileWriter()
+        writer.SetFileName(arq)
+        writer.SetUseCompression(True)  # Grava JPEG 2000 Lossless (1.2.840.10008.1.2.4.90)
+        writer.Execute(img)
+        ds = pydicom.dcmread(arq, force=True)
+        assert ds.file_meta.TransferSyntaxUID.is_compressed is True
+        arquivos.append(arq)
+
+    # Força indisponibilidade do decoder Python no pydicom para exercitar o fallback SimpleITK/GDCM
+    def _sem_decoder(_self: object) -> np.ndarray:
+        raise NotImplementedError("Simulação: decoder JPEG2000 ausente no pydicom")
+
+    monkeypatch.setattr(pydicom.dataset.Dataset, "pixel_array", property(_sem_decoder))
+
+    loader = CarregadorDicom()
+    vtk_img, bundle, np_arr, _props = loader.carregar_serie(
+        arquivos, series_id="J2K_COMPRESSED", ignorar_cache=True
+    )
+
+    assert loader._last_used_compressed_fallback is True
+    assert isinstance(bundle, VolumeBundle)
+    assert np_arr.shape == (3, 16, 16)
+    assert vtk_img.GetDimensions() == (16, 16, 3)
+    assert int(np_arr[0, 0, 0]) == 200
+    assert int(np_arr[1, 0, 0]) == 225
+    assert int(np_arr[2, 0, 0]) == 250

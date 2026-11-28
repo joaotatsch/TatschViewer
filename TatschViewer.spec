@@ -55,6 +55,7 @@ HIDDEN_IMPORTS = [
     'core',
     'core.hanging_protocols',
     'core.logging_config',
+    'core.memory_cache',
     'core.protocols',
     'core.session_cache',
     'core.task_runner',

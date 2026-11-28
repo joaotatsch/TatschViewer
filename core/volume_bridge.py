@@ -191,6 +191,26 @@ class VolumeBundle:
     def nbytes(self) -> int:
         return int(self.np_array.nbytes)
 
+    def has_sitk_cache(self) -> bool:
+        return self._sitk_cache is not None
+
+    # Getters geométricos leves compatíveis com SimpleITK sem alocar heap C++ do ITK
+    def GetDimension(self) -> int:
+        return 3
+
+    def GetSize(self) -> Tuple[int, int, int]:
+        nz, ny, nx = self.np_array.shape
+        return (int(nx), int(ny), int(nz))
+
+    def GetSpacing(self) -> Tuple[float, float, float]:
+        return self.geometry.spacing
+
+    def GetOrigin(self) -> Tuple[float, float, float]:
+        return self.geometry.origin_lps
+
+    def GetDirection(self) -> Tuple[float, ...]:
+        return self.geometry.direction_lps
+
     def as_sitk(self) -> Any:
         if self._sitk_cache is None:
             self._sitk_cache = numpy_to_sitk_image(self.np_array, self.geometry)
@@ -198,6 +218,15 @@ class VolumeBundle:
 
     def release_sitk_cache(self) -> None:
         self._sitk_cache = None
+
+
+def resolve_sitk_image(img_or_bundle: Any) -> Any:
+    """Resolve `VolumeBundle` (lazy) ou `SimpleITK.Image` diretamente para uma imagem ITK real."""
+    if img_or_bundle is None:
+        return None
+    if hasattr(img_or_bundle, "as_sitk") and callable(img_or_bundle.as_sitk):
+        return img_or_bundle.as_sitk()
+    return img_or_bundle
 
 
 def sitk_to_volume_bundle(
