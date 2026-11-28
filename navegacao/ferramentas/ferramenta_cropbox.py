@@ -120,7 +120,8 @@ class FerramentaCropBox(FerramentaBase):
     def on_mouse_release(self, event: Any, filtro: Any) -> bool:
         if getattr(filtro, 'drag_crop_index', None) is not None:
             filtro.drag_crop_index = None
-            if hasattr(filtro.parent(), 'sincronizar_cropbox_3d'):
-                filtro.parent().sincronizar_cropbox_3d(filtro.navegador_2d.crop_widgets)
+            coord = getattr(filtro, "coordenador", None) or filtro.parent()
+            if coord is not None and hasattr(coord, 'sincronizar_cropbox_3d'):
+                coord.sincronizar_cropbox_3d(filtro.navegador_2d.crop_widgets)
             return True
         return False

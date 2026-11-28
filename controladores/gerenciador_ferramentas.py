@@ -287,6 +287,9 @@ class GerenciadorFerramentas:
                 barra.ocultar()
                 cancelou = True
 
+        if coord_nav is not None and hasattr(coord_nav, "limpar_bisturi_todas_telas"):
+            coord_nav.limpar_bisturi_todas_telas(render=False)
+
         if cancelou:
             self._renderizar_visoes_ativas(ignorar_3d=False)
             self._status("Ferramenta cancelada — navegação normal ativa.")
@@ -468,6 +471,8 @@ class GerenciadorFerramentas:
 
                     for nome in ["Axial", "Coronal", "Sagital"]:
                         if nome in visoes:
+                            if not visoes[nome].isHidden() and hasattr(visoes[nome], "garantir_interactor_inicializado"):
+                                visoes[nome].garantir_interactor_inicializado()
                             if nome not in nav2d.crop_widgets:
                                 bw = vtkBoxWidget2()
                                 translator = bw.GetEventTranslator()
@@ -542,7 +547,9 @@ class GerenciadorFerramentas:
                         elif filtro.ferramenta_ativa == "Bisturi":
                             filtro.ferramenta_ativa = "Normal"
                             if hasattr(filtro, "limpar_bisturi_tela"):
-                                filtro.limpar_bisturi_tela()
+                                filtro.limpar_bisturi_tela(render=True)
+            if not checked and hasattr(nav, "limpar_bisturi_todas_telas"):
+                nav.limpar_bisturi_todas_telas(render=True)
         except Exception:
             logger.exception("Erro ao alternar bisturi 3D")
 
@@ -551,6 +558,8 @@ class GerenciadorFerramentas:
             nav = getattr(self.main_window, "coordenador_navegacao", None)
             if nav is None:
                 return
+            if hasattr(nav, "garantir_3d_inicializado"):
+                nav.garantir_3d_inicializado()
             if hasattr(nav, "aplicar_bisturi"):
                 nav.aplicar_bisturi(cortar_fora)
             self.on_bisturi_toggled(False)

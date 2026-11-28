@@ -33,16 +33,18 @@ class FerramentaElipse(FerramentaBase):
                 modalidade = str((ctx_visao or {}).get("Modality", "CT") or "CT")
 
                 filtro.arrastando_regua = True
-                medidas_coord = filtro.parent().coordenador_medidas
-                medidas_coord.iniciar_elipse(
-                    renderer,
-                    pos_world,
-                    filtro.nome_visao,
-                    origem_plano,
-                    vol,
-                    plane_normal=normal_plano,
-                    modality=modalidade,
-                )
+                coord = getattr(filtro, "coordenador", None) or filtro.parent()
+                medidas_coord = getattr(coord, "coordenador_medidas", None)
+                if medidas_coord is not None:
+                    medidas_coord.iniciar_elipse(
+                        renderer,
+                        pos_world,
+                        filtro.nome_visao,
+                        origem_plano,
+                        vol,
+                        plane_normal=normal_plano,
+                        modality=modalidade,
+                    )
                 return True
         return False
 
@@ -61,8 +63,9 @@ class FerramentaElipse(FerramentaBase):
                 filtro.picker.Pick(x_vtk, y_vtk, 0.0, renderer)
                 pos_world = filtro.picker.GetPickPosition()
 
-                medidas_coord = filtro.parent().coordenador_medidas
-                if medidas_coord.medidas:
+                coord = getattr(filtro, "coordenador", None) or filtro.parent()
+                medidas_coord = getattr(coord, "coordenador_medidas", None)
+                if medidas_coord is not None and medidas_coord.medidas:
                     medida_atual = medidas_coord.medidas[-1]
                     medidas_coord.atualizar_medida(medida_atual, pos_world)
                     filtro._renderizar_seguro()

@@ -473,8 +473,13 @@ class GerenciadorProcessamento:
             )
             self.main_window.gerenciador_layouts.on_visualizacao_changed("4-up")
         else:
-            self.main_window.coordenador_navegacao.navegador_2d.atualizar_volume(vtk_image)
-            self.main_window.coordenador_navegacao.navegador_3d.atualizar_volume(vtk_image)
+            coord_nav = self.main_window.coordenador_navegacao
+            if hasattr(coord_nav, "limpar_bisturi_todas_telas"):
+                coord_nav.limpar_bisturi_todas_telas(render=False)
+            if hasattr(coord_nav, "atualizar_volume_referencia"):
+                coord_nav.atualizar_volume_referencia(vtk_image)
+            coord_nav.navegador_2d.atualizar_volume(vtk_image)
+            coord_nav.navegador_3d.atualizar_volume(vtk_image)
 
         if hasattr(self.main_window.coordenador_navegacao, "operador_projecao"):
             self.main_window.coordenador_navegacao.operador_projecao.bounds = vtk_image.GetBounds()

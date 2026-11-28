@@ -413,7 +413,13 @@ class GerenciadorEventosArquivos(QObject):
             coord_nav = self.main_window.coordenador_navegacao
             if hasattr(coord_nav, "volume_original_bisturi"):
                 delattr(coord_nav, "volume_original_bisturi")
-            coord_nav.pontos_corte = []
+            if hasattr(coord_nav, "limpar_bisturi_todas_telas"):
+                coord_nav.limpar_bisturi_todas_telas(render=False)
+            else:
+                coord_nav.pontos_corte = []
+                coord_nav.renderer_corte = None
+            if hasattr(coord_nav, "atualizar_volume_referencia"):
+                coord_nav.atualizar_volume_referencia(vtk_image)
             if hasattr(coord_nav, "coordenador_medidas") and coord_nav.coordenador_medidas:
                 for med in list(coord_nav.coordenador_medidas.medidas):
                     coord_nav.coordenador_medidas.remover_medida(med)

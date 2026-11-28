@@ -22,16 +22,17 @@ class FerramentaCrosshair(FerramentaBase):
                 filtro.picker.Pick(x_vtk, y_vtk, 0.0, renderer)
                 pos = filtro.picker.GetPickPosition()
                 
-                if hasattr(filtro.parent(), 'operador_crosshair') and filtro.parent().operador_crosshair:
+                coord = getattr(filtro, "coordenador", None) or filtro.parent()
+                if coord is not None and hasattr(coord, 'operador_crosshair') and coord.operador_crosshair:
                     planos = filtro.navegador_2d.planos
-                    filtro.parent().operador_crosshair.atualizar_posicao(pos, planos)
+                    coord.operador_crosshair.atualizar_posicao(pos, planos)
                     p = filtro.navegador_2d.planos
                     if "Sagital" in p and "Coronal" in p and "Axial" in p:
                         nx = p["Sagital"].GetOrigin()[0]
                         ny = p["Coronal"].GetOrigin()[1]
                         nz = p["Axial"].GetOrigin()[2]
-                        if hasattr(filtro.parent(), 'operador_projecao') and filtro.parent().operador_projecao:
-                            filtro.parent().operador_projecao.atualizar_linhas(nx, ny, nz, p)
+                        if hasattr(coord, 'operador_projecao') and coord.operador_projecao:
+                            coord.operador_projecao.atualizar_linhas(nx, ny, nz, p)
                     filtro._renderizar_seguro()
             return True
         return False
@@ -48,16 +49,17 @@ class FerramentaCrosshair(FerramentaBase):
                 filtro.picker.Pick(x_vtk, y_vtk, 0.0, renderer)
                 pos = filtro.picker.GetPickPosition()
                 
-                if hasattr(filtro.parent(), 'operador_crosshair') and filtro.parent().operador_crosshair:
+                coord = getattr(filtro, "coordenador", None) or filtro.parent()
+                if coord is not None and hasattr(coord, 'operador_crosshair') and coord.operador_crosshair:
                     planos = filtro.navegador_2d.planos
-                    filtro.parent().operador_crosshair.atualizar_posicao(pos, planos)
+                    coord.operador_crosshair.atualizar_posicao(pos, planos)
                     p = filtro.navegador_2d.planos
                     if "Sagital" in p and "Coronal" in p and "Axial" in p:
                         nx = p["Sagital"].GetOrigin()[0]
                         ny = p["Coronal"].GetOrigin()[1]
                         nz = p["Axial"].GetOrigin()[2]
-                        if hasattr(filtro.parent(), 'operador_projecao') and filtro.parent().operador_projecao:
-                            filtro.parent().operador_projecao.atualizar_linhas(nx, ny, nz, p)
+                        if hasattr(coord, 'operador_projecao') and coord.operador_projecao:
+                            coord.operador_projecao.atualizar_linhas(nx, ny, nz, p)
                     filtro._renderizar_seguro()
             return True
         return False

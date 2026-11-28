@@ -137,8 +137,10 @@ class GerenciadorLayouts:
         if snap.ww_wl is not None:
             ww, wl = snap.ww_wl
             nav2d.aplicar_preset(ww, wl)
-            if hasattr(coord_nav, "navegador_3d") and coord_nav.navegador_3d:
-                is_mr = isinstance(snap.prop_dicom, dict) and snap.prop_dicom.get("Modality", "") == "MR"
+            is_mr = isinstance(snap.prop_dicom, dict) and snap.prop_dicom.get("Modality", "") == "MR"
+            if hasattr(coord_nav, "definir_transfer_3d"):
+                coord_nav.definir_transfer_3d(ww, wl, is_mr=is_mr)
+            elif hasattr(coord_nav, "navegador_3d") and coord_nav.navegador_3d:
                 coord_nav.navegador_3d.atualizar_transfer_functions(ww, wl, is_mr=is_mr)
 
         # Restaura projeção e espessura MIP/MinIP/Average
@@ -160,7 +162,9 @@ class GerenciadorLayouts:
 
             hud_txt = formatar_texto_hud(snap.prop_dicom)
             nav2d.atualizar_metadados_hud(hud_txt)
-            if hasattr(coord_nav, "navegador_3d") and coord_nav.navegador_3d:
+            if hasattr(coord_nav, "definir_hud_3d"):
+                coord_nav.definir_hud_3d(hud_txt)
+            elif hasattr(coord_nav, "navegador_3d") and coord_nav.navegador_3d:
                 coord_nav.navegador_3d.atualizar_metadados_hud(hud_txt)
             if hasattr(nav2d, "definir_contexto_serie"):
                 nav2d.definir_contexto_serie(snap.prop_dicom)

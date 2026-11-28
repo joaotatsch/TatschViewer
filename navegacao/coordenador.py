@@ -83,6 +83,9 @@ class CoordenadorNavegacao(QObject):
         )
         quadrante_3d.interactor.installEventFilter(filtro_3d)
         self.filtros_eventos["3D"] = filtro_3d
+        # Se o usuário já ativou o Bisturi antes do 3D lazy nascer, sincroniza o modo imediatamente
+        if any(getattr(f, "ferramenta_ativa", "Normal") == "Bisturi" for k, f in self.filtros_eventos.items() if k != "3D"):
+            filtro_3d.ferramenta_ativa = "Bisturi"
         self.navegador_3d.inicializar_orientadores(quadrante_3d.interactor)
         self._3d_inicializado = True
 
@@ -113,6 +116,26 @@ class CoordenadorNavegacao(QObject):
             return False
         logger.info("Inicializando viewport 3D sob demanda (Lazy OpenGL).")
         return self._ativar_pipeline_3d(self._vtk_image_ref, self._quadrante_3d_ref)
+
+    def atualizar_volume_referencia(self, vtk_image: vtkImageData) -> None:
+        """Mantém `_vtk_image_ref` sincronizado em trocas de série enquanto o viewport 3D ainda é lazy."""
+        self._vtk_image_ref = vtk_image
+
+    def limpar_bisturi_todas_telas(self, render: bool = True) -> None:
+        """Remove o contorno 2D do Bisturi de todos os viewports (2D e 3D) e zera os pontos pendentes."""
+        self.pontos_corte = []
+        self.renderer_corte = None
+        for filtro in self.filtros_eventos.values():
+            if hasattr(filtro, "limpar_bisturi_tela"):
+                filtro.limpar_bisturi_tela(render=render)
+            elif hasattr(filtro, "bisturi_actor") and hasattr(filtro, "interactor") and filtro.interactor:
+                rw = filtro.interactor.GetRenderWindow()
+                if rw is not None:
+                    renderer = rw.GetRenderers().GetFirstRenderer()
+                    if renderer and renderer.HasViewProp(filtro.bisturi_actor):
+                        renderer.RemoveActor(filtro.bisturi_actor)
+                    if render:
+                        rw.Render()
 
     def definir_hud_3d(self, texto: str) -> None:
         self._hud_3d_pendente = texto
@@ -247,17 +270,27 @@ class CoordenadorNavegacao(QObject):
         """Coleta os pontos, executa o OperadorBisturi via TaskRunner (assíncrono) e atualiza mappers."""
         if not hasattr(self, 'pontos_corte') or len(self.pontos_corte) < 3:
             return
-        if self.navegador_3d.volume_ator is None or self.renderer_corte is None:
+        if self.renderer_corte is None:
+            return
+
+        if self.navegador_3d.volume_ator is None:
+            self.garantir_3d_inicializado()
+
+        volume_atual = (
+            self.navegador_3d.volume_ator.GetMapper().GetInput()
+            if self.navegador_3d.volume_ator is not None
+            else self.navegador_2d.volume_ativo
+        )
+        if volume_atual is None:
             return
 
         if not hasattr(self, 'volume_original_bisturi'):
             self.volume_original_bisturi = vtkImageData()
-            self.volume_original_bisturi.DeepCopy(self.navegador_3d.volume_ator.GetMapper().GetInput())
+            self.volume_original_bisturi.DeepCopy(volume_atual)
 
         from manipulacao_da_imagem.bisturi import OperadorBisturi
 
-        volume_atual = self.navegador_3d.volume_ator.GetMapper().GetInput()
-        win = self.parent()
+        win = self.viewer_host if self.viewer_host is not None else self.parent()
         prop_dicom = getattr(win, "_prop_dicom_ref", None) if win else None
         is_mr = isinstance(prop_dicom, dict) and prop_dicom.get("Modality", "") == "MR"
         bg_val = 0 if is_mr else -1024
@@ -270,15 +303,10 @@ class CoordenadorNavegacao(QObject):
                 win.on_cursor_espera(False)
             if novo_volume is None:
                 return
+            self._vtk_image_ref = novo_volume
             self.navegador_2d.update_volume_data(novo_volume)
             self.navegador_3d.update_volume_data(novo_volume)
-            for filtro in self.filtros_eventos.values():
-                if hasattr(filtro, 'bisturi_actor'):
-                    if hasattr(filtro, 'interactor') and filtro.interactor:
-                        renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
-                        if renderer and renderer.HasViewProp(filtro.bisturi_actor):
-                            renderer.RemoveActor(filtro.bisturi_actor)
-                        filtro.interactor.GetRenderWindow().Render()
+            self.limpar_bisturi_todas_telas(render=True)
             if win and hasattr(win, "on_status_mensagem"):
                 win.on_status_mensagem("Corte 3D (Bisturi) aplicado com sucesso.")
 
@@ -322,21 +350,16 @@ class CoordenadorNavegacao(QObject):
         _finalizar_corte(novo_volume)
         
     def resetar_bisturi(self) -> None:
-        """Restaura o volume original do exame."""
+        """Restaura o volume original do exame e limpa qualquer contorno 2D pendente."""
         if hasattr(self, 'volume_original_bisturi'):
             volume_restaurado = vtkImageData()
             volume_restaurado.DeepCopy(self.volume_original_bisturi)
-            
+            self._vtk_image_ref = volume_restaurado
+
             self.navegador_2d.update_volume_data(volume_restaurado)
             self.navegador_3d.update_volume_data(volume_restaurado)
-            
-            for filtro in self.filtros_eventos.values():
-                if hasattr(filtro, 'bisturi_actor'):
-                    if hasattr(filtro, 'interactor') and filtro.interactor:
-                        renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
-                        if renderer and renderer.HasViewProp(filtro.bisturi_actor):
-                            renderer.RemoveActor(filtro.bisturi_actor)
-                        filtro.interactor.GetRenderWindow().Render()
+
+        self.limpar_bisturi_todas_telas(render=True)
 
     def disparar_extracao_semente(self, pos: Any) -> None:
         if self.parent() and hasattr(self.parent(), 'disparar_extracao_semente'):

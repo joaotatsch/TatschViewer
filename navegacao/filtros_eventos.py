@@ -2,7 +2,8 @@
 from __future__ import annotations
 from PyQt6.QtCore import QObject, QEvent, Qt
 from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
-from vtkmodules.vtkCommonDataModel import vtkPolyData
+from vtkmodules.vtkCommonCore import vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleImage
 from vtkmodules.vtkRenderingCore import (
     vtkActor2D,
@@ -15,6 +16,25 @@ from core.protocols import CoordenadorNavegacaoProtocol, InteractorProtocol, Scr
 if TYPE_CHECKING:
     from .navegacao_2d import Navegador2D
     from .navegacao_3d import Navegador3D
+
+
+def _criar_overlay_bisturi_2d() -> Tuple[vtkPolyData, vtkPolyDataMapper2D, vtkCoordinate, vtkActor2D]:
+    """Cria o pipeline 2D em coordenadas de display para o contorno interativo do Bisturi 3D."""
+    poly = vtkPolyData()
+    mapper2d = vtkPolyDataMapper2D()
+    mapper2d.SetInputData(poly)
+
+    coord = vtkCoordinate()
+    coord.SetCoordinateSystemToDisplay()
+    mapper2d.SetTransformCoordinate(coord)
+
+    actor = vtkActor2D()
+    actor.SetMapper(mapper2d)
+    actor.GetProperty().SetColor(1.0, 1.0, 0.0)  # Amarelo
+    actor.GetProperty().SetLineWidth(2.0)
+    return poly, mapper2d, coord, actor
+
+
 class FiltroEventosDicom(QObject):
     """
     Filtro de eventos PyQt6 para os visualizadores 2D.
@@ -53,6 +73,7 @@ class FiltroEventosDicom(QObject):
         self.arrastando_pan = False
         self.arrastando_crosshair = False
         self.arrastando_rotacao = False
+        self.arrastando_bisturi = False
         self.modo_esquerdo: str = "W"
         self._ultimo_hover_hud_ts: float = 0.0
         
@@ -89,10 +110,37 @@ class FiltroEventosDicom(QObject):
         self.ultimo_pos_y = 0
         self.picker = vtkCellPicker()
         self.picker.SetTolerance(0.005)
+
+        # Pipeline visual 2D do Bisturi 3D (também utilizável nos planos 2D)
+        self.bisturi_pontos: List[Tuple[float, float]] = []
+        (
+            self.bisturi_poly,
+            self._bisturi_mapper2d,
+            self._bisturi_coord,
+            self.bisturi_actor,
+        ) = _criar_overlay_bisturi_2d()
         
         # Cria o interactor style nativo 2D do VTK
         self.style = vtkInteractorStyleImage()
         self.interactor.SetInteractorStyle(self.style)
+
+    def limpar_bisturi_tela(self, render: bool = True) -> None:
+        """Limpa os pontos/polígono 2D do Bisturi e remove o vtkActor2D do renderer deste viewport."""
+        self.arrastando_bisturi = False
+        self.bisturi_pontos.clear()
+        self.bisturi_poly.SetPoints(vtkPoints())
+        self.bisturi_poly.SetLines(vtkCellArray())
+        self.bisturi_poly.Modified()
+        if self.interactor is None:
+            return
+        rw = self.interactor.GetRenderWindow()
+        if rw is None:
+            return
+        renderer = rw.GetRenderers().GetFirstRenderer()
+        if renderer and renderer.HasViewProp(self.bisturi_actor):
+            renderer.RemoveActor(self.bisturi_actor)
+        if render:
+            rw.Render()
                 
     @property
     def ferramenta_ativa(self) -> str:
@@ -333,8 +381,16 @@ class FiltroEventosDicom(QObject):
                     if ev.button() == Qt.MouseButton.RightButton and hasattr(self.navegador_2d, "atualizar_overlays_viewport"):
                         self.navegador_2d.atualizar_overlays_viewport(self.nome_visao)
                     # Consome releases perdidos se alguma flag ficou ativada
-                    if getattr(self, 'arrastando_janelamento', False) or getattr(self, 'arrastando_zoom', False) or getattr(self, 'arrastando_pan', False) or getattr(self, 'arrastando_crosshair', False):
-                        self.arrastando_janelamento = self.arrastando_zoom = self.arrastando_pan = self.arrastando_crosshair = False
+                    if (
+                        getattr(self, 'arrastando_janelamento', False)
+                        or getattr(self, 'arrastando_zoom', False)
+                        or getattr(self, 'arrastando_pan', False)
+                        or getattr(self, 'arrastando_crosshair', False)
+                        or getattr(self, 'arrastando_bisturi', False)
+                    ):
+                        self.arrastando_janelamento = (
+                            self.arrastando_zoom
+                        ) = self.arrastando_pan = self.arrastando_crosshair = self.arrastando_bisturi = False
                         self.interactor.setCursor(Qt.CursorShape.ArrowCursor)
                         return True
                 elif ev.type() == QEvent.Type.KeyPress:
@@ -344,7 +400,9 @@ class FiltroEventosDicom(QObject):
                             self.medida_selecionada = None
                             self.arrastando_medida = False
                             self.ultima_posicao_medida = None
-                            self.interactor.GetRenderWindow().Render()
+                            rw_del = self.interactor.GetRenderWindow()
+                            if rw_del is not None:
+                                rw_del.Render()
                             return True
                     
         except Exception:
@@ -377,6 +435,7 @@ class FiltroEventosDicom3D(QObject):
         self.ultimo_pos_x = 0
         self.ultimo_pos_y = 0
         self.arrastando_janelamento = False
+        self.arrastando_bisturi = False
         
         self._ferramenta_ativa = "Normal"
         from .ferramentas import FerramentaBisturi
@@ -387,23 +446,35 @@ class FiltroEventosDicom3D(QObject):
         }
         self.ferramenta_atual = self.ferramentas['Normal']
 
-
         self.bisturi_pontos: List[Tuple[float, float]] = []
-        self.bisturi_poly = vtkPolyData()
-        mapper2d = vtkPolyDataMapper2D()
-        mapper2d.SetInputData(self.bisturi_poly)
-        
-        coord = vtkCoordinate()
-        coord.SetCoordinateSystemToDisplay()
-        mapper2d.SetTransformCoordinate(coord)
-        
-        self.bisturi_actor = vtkActor2D()
-        self.bisturi_actor.SetMapper(mapper2d)
-        self.bisturi_actor.GetProperty().SetColor(1.0, 1.0, 0.0) # Amarelo
-        self.bisturi_actor.GetProperty().SetLineWidth(2.0)
+        (
+            self.bisturi_poly,
+            self._bisturi_mapper2d,
+            self._bisturi_coord,
+            self.bisturi_actor,
+        ) = _criar_overlay_bisturi_2d()
+
+    def limpar_bisturi_tela(self, render: bool = True) -> None:
+        """Limpa os pontos/polígono 2D do Bisturi e remove o vtkActor2D do renderer 3D."""
+        self.arrastando_bisturi = False
+        self.bisturi_pontos.clear()
+        self.bisturi_poly.SetPoints(vtkPoints())
+        self.bisturi_poly.SetLines(vtkCellArray())
+        self.bisturi_poly.Modified()
+        if self.interactor is None:
+            return
+        rw = self.interactor.GetRenderWindow()
+        if rw is None:
+            return
+        renderer = rw.GetRenderers().GetFirstRenderer()
+        if renderer and renderer.HasViewProp(self.bisturi_actor):
+            renderer.RemoveActor(self.bisturi_actor)
+        if render:
+            rw.Render()
+
     def eventFilter(self, obj: Optional[QObject], event: Optional[QEvent]) -> bool:
         ev: Any = event
-        parent_obj: Any = self.parent()
+        parent_obj: Any = self.coordenador or self.parent()
         if not getattr(self, 'ativo', True):
             return True
         if not hasattr(self, 'interactor') or self.interactor is None:

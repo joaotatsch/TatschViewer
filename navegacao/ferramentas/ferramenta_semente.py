@@ -36,8 +36,9 @@ class FerramentaSemente(FerramentaBase):
                     renderer.AddActor(actor)
                     filtro.interactor.GetRenderWindow().Render()
                     
-                    if hasattr(filtro.parent(), 'adicionar_semente'):
-                        filtro.parent().adicionar_semente([ix, iy, iz], actor)
+                    coord = getattr(filtro, "coordenador", None) or filtro.parent()
+                    if coord is not None and hasattr(coord, 'adicionar_semente'):
+                        coord.adicionar_semente([ix, iy, iz], actor)
             return True
         return False
 

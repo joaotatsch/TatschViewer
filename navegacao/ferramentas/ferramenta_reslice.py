@@ -68,6 +68,7 @@ class FerramentaReslice(FerramentaBase):
                     )
                     filtro.ultima_posicao_medida = pos
 
+                coord = getattr(filtro, "coordenador", None) or filtro.parent()
                 p = filtro.navegador_2d.planos
                 if "Sagital" in p and "Coronal" in p and "Axial" in p:
                     nx, ny, nz = (
@@ -75,12 +76,12 @@ class FerramentaReslice(FerramentaBase):
                         p["Coronal"].GetOrigin()[1],
                         p["Axial"].GetOrigin()[2],
                     )
-                    if hasattr(filtro.parent(), "operador_projecao") and filtro.parent().operador_projecao:
-                        filtro.parent().operador_projecao.atualizar_linhas(nx, ny, nz, p)
+                    if coord is not None and hasattr(coord, "operador_projecao") and coord.operador_projecao:
+                        coord.operador_projecao.atualizar_linhas(nx, ny, nz, p)
 
-                if hasattr(filtro.parent(), "coordenador_medidas") and filtro.parent().coordenador_medidas:
+                if coord is not None and hasattr(coord, "coordenador_medidas") and coord.coordenador_medidas:
                     for v_nome, pl in p.items():
-                        filtro.parent().coordenador_medidas.verificar_visibilidade(
+                        coord.coordenador_medidas.verificar_visibilidade(
                             v_nome, pl.GetOrigin(), pl.GetNormal()
                         )
                 if hasattr(filtro.navegador_2d, "atualizar_todos_overlays"):
@@ -119,8 +120,9 @@ class FerramentaReslice(FerramentaBase):
     def on_mouse_release(self, event: Any, filtro: Any) -> bool:
         if getattr(filtro, "alvo_reslice", None):
             filtro.alvo_reslice = None
-            if hasattr(filtro.parent(), "finalizar_interacao_mpr"):
-                filtro.parent().finalizar_interacao_mpr()
+            coord = getattr(filtro, "coordenador", None) or filtro.parent()
+            if coord is not None and hasattr(coord, "finalizar_interacao_mpr"):
+                coord.finalizar_interacao_mpr()
             return True
         elif getattr(filtro, "arrastando_janelamento", False):
             filtro.arrastando_janelamento = False
