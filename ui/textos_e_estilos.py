@@ -114,24 +114,28 @@ QToolBar QToolButton[mouseBound="left"] {
     background-color: rgba(0, 168, 255, 36);
     border: 1px solid #00a8ff;
     color: #ffffff;
+    padding-right: 18px;
 }
 QToolBar QToolButton[mouseBound="right"] {
     background-color: rgba(245, 158, 11, 24);
     border: 1px solid #d97706;
     color: #fffbeb;
+    padding-right: 18px;
 }
 QToolBar QToolButton[mouseBound="middle"] {
     background-color: rgba(16, 185, 129, 24);
     border: 1px solid #10b981;
     color: #ecfdf5;
+    padding-right: 18px;
 }
 QToolBar QToolButton[mouseBound="multi"] {
     background-color: rgba(0, 168, 255, 38);
     border: 1px solid #38bdf8;
     color: #ffffff;
+    padding-right: 26px;
 }
 QToolBar QToolButton[splitMouseTool="true"] {
-    padding-right: 16px;
+    padding-right: 28px;
 }
 QToolBar QToolButton[splitMouseTool="true"]::menu-button {
     width: 14px;

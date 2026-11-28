@@ -109,6 +109,13 @@ class AtlasOverlayRenderer:
                 alpha = base_alpha * 0.35
             self._lut.SetTableValue(idx, r, g, b, alpha)
         self._lut.Build()
+        self._lut.Modified()
+        for ator in self._atores_2d.values():
+            try:
+                ator.GetProperty().Modified()
+                ator.Modified()
+            except Exception:
+                pass
 
     def _construir_vtk_mask(self, mask_uint8: np.ndarray, reg: AtlasRegistration) -> vtkImageData:
         arr = np.ascontiguousarray(mask_uint8, dtype=np.uint8)
@@ -183,8 +190,9 @@ class AtlasOverlayRenderer:
             prop.SetUseLookupTableScalarRange(True)
             prop.SetInterpolationTypeToNearest()
             prop.SetLayerNumber(1)
+            if hasattr(prop, "SetBacking"):
+                prop.SetBacking(False)
             ator.SetPickable(False)
-            ator.ForceTranslucentOn()
 
             base_ator = atores_base.get(visao)
             if base_ator is not None and renderer.HasViewProp(base_ator):
@@ -198,6 +206,7 @@ class AtlasOverlayRenderer:
                 self._stacks_2d[visao] = stack
                 self._base_atores_2d[visao] = base_ator
             else:
+                ator.ForceTranslucentOn()
                 renderer.AddViewProp(ator)
             try:
                 renderer.ResetCameraClippingRange()

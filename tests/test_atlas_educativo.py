@@ -230,10 +230,37 @@ def test_atlas_overlay_vtk_2d_lut_e_desinstalacao() -> None:
         assert rnds[visao].HasViewProp(stack) == 1
         assert stack.HasImage(nav.atores[visao]) != 0
         assert stack.HasImage(overlay._atores_2d[visao]) != 0
-        assert overlay._atores_2d[visao].GetForceTranslucent() == 1
+        # Dentro de vtkImageStack NÃO usar ForceTranslucentOn (evita regressão monocromática do shader VTK)
+        assert overlay._atores_2d[visao].GetForceTranslucent() == 0
 
     assert overlay._lut.GetTableValue(0)[3] == pytest.approx(0.0)
     assert overlay._lut.GetTableValue(2)[3] == pytest.approx(0.45, abs=1e-3)
+
+    # Regressão visual offscreen: garante que a composição vtkImageStack renderiza CORES RGBA reais (não escala de cinza)
+    from vtkmodules.util import numpy_support
+    from vtkmodules.vtkRenderingCore import vtkRenderWindow, vtkWindowToImageFilter
+
+    overlay.atualizar_dados(
+        eng.obter_mascara_camada(LAYER_ASPECTS),
+        eng.registration,
+        LAYER_ASPECTS,
+        opacity=0.60,
+        selected_label=6,
+    )
+    rw = vtkRenderWindow()
+    rw.SetOffScreenRendering(1)
+    rw.SetSize(160, 160)
+    rw.AddRenderer(rnds["Axial"])
+    rnds["Axial"].ResetCamera()
+    rw.Render()
+    w2i = vtkWindowToImageFilter()
+    w2i.SetInput(rw)
+    w2i.SetInputBufferTypeToRGB()
+    w2i.Update()
+    rgb = numpy_support.vtk_to_numpy(w2i.GetOutput().GetPointData().GetScalars()).reshape(160, 160, 3)
+    colored_pixels = int(np.count_nonzero((rgb[:, :, 0] != rgb[:, :, 1]) | (rgb[:, :, 1] != rgb[:, :, 2])))
+    assert colored_pixels > 50, f"Overlay Atlas no vtkImageStack renderizou em escala de cinza (colored={colored_pixels})"
+    rw.Finalize()
 
     overlay.atualizar_aparencia(selected_label=2, atualizar_selecao=True)
     assert overlay._lut.GetTableValue(2)[3] > overlay._lut.GetTableValue(1)[3]

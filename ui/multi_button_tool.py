@@ -220,12 +220,12 @@ class MultiButtonToolButton(QToolButton):
 
             if self._bound_buttons:
                 badge_w = 13.0
-                badge_h = 15.0
-                gap = 1.0
+                badge_h = 16.0
+                gap = 1.5
                 n = len(self._bound_buttons)
                 total_w = n * badge_w + max(0, n - 1) * gap
-                start_x = max(1.0, right_limit - total_w)
-                y = float(self.height()) - badge_h - 1.0
+                start_x = max(1.0, right_limit - total_w - 1.0)
+                y = max(1.0, (float(self.height()) - badge_h) * 0.5)
 
                 for idx, b_id in enumerate(self._bound_buttons):
                     svg_key = _MOUSE_SVG_KEYS.get(b_id, "mouse_left")
