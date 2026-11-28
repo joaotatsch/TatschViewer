@@ -5,7 +5,20 @@ Agrupamento e ordenação determinística de séries DICOM por Estudo (camada co
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Dict, List, Tuple
+
+_SOFT_SPLIT_RE = re.compile(r"[\s\\/_.,;:+()-]+")
+_MODALIDADES_2D_UNICO = frozenset({"CR", "DX", "MG", "XA", "RF", "DR"})
+_MODALIDADES_NAO_DIAG = frozenset({"SR", "PR", "KO", "DOC", "OT"})
+_REPORT_TOKENS = ("DOSE", "REPORT", "PATIENT PROTOCOL", "PROTOCOL", "SUMMARY", "SCREEN SAVE")
+_SCOUT_TOKENS = ("LOCALIZER", "SCOUT", "TOPOGRAM", "SURVIEW")
+_BONE_KERNEL_PREFIXES = ("BONE", "OSSO", "H60", "H70", "H80", "HR60", "HR64", "HR68", "HR70", "FC30", "FC31", "FC35", "FC80", "FC81", "B60", "B75", "B80")
+_BONE_KERNEL_EXACT = frozenset({"YB", "YC", "YD"})
+_BONE_DESC_TOKENS = ("BONE", "OSSO", "OSSEO", "ÓSSEO", "BONY", "SKELET")
+_LUNG_KERNEL_PREFIXES = ("LUNG", "PULM", "B70", "BL57", "BL64", "FC51", "FC52", "FC53")
+_LUNG_DESC_TOKENS = ("LUNG", "PULM", "HRCT", "ALTA RESOL")
+_SOFT_EXCLUDE_LUNG_TOKENS = ("MEDIAST", "PMOLES", "PARTES MOLES", "SOFT", "STD", "STANDARD")
 
 
 def numero_serie_sort_key(serie: Dict[str, Any]) -> Tuple[int, int, str]:
@@ -76,3 +89,48 @@ def agrupar_series_por_estudo(
             study_date_fmt = study_date
         resultado.append((chave, study_desc, study_date_fmt, itens))
     return resultado
+
+
+def _tier_abertura_serie(serie: Dict[str, Any]) -> int:
+    desc = str(serie.get("Description", "") or "").upper()
+    s_id = str(serie.get("SeriesID", "") or "").upper()
+    mod = str(serie.get("Modality", "") or "").strip().upper()
+    kernel = str(serie.get("ConvolutionKernel", "") or "").upper()
+    kernel_toks = [t for t in _SOFT_SPLIT_RE.split(kernel) if t]
+    num_frames = int(serie.get("NumFrames") or len(serie.get("Files") or []) or 0)
+
+    if mod in _MODALIDADES_NAO_DIAG or any(tok in desc for tok in _REPORT_TOKENS):
+        return 5
+    if "_SCOUT" in s_id or any(tok in desc for tok in _SCOUT_TOKENS):
+        return 4
+    if num_frames <= 1 and mod not in _MODALIDADES_2D_UNICO:
+        return 3
+    if any(tok in desc for tok in _BONE_DESC_TOKENS) or any(
+        t in _BONE_KERNEL_EXACT or t.startswith(_BONE_KERNEL_PREFIXES) for t in kernel_toks
+    ):
+        return 2
+    eh_pulm_kernel = any(t.startswith(_LUNG_KERNEL_PREFIXES) for t in kernel_toks)
+    eh_pulm_desc = any(tok in desc for tok in _LUNG_DESC_TOKENS) and not any(
+        tok in desc for tok in _SOFT_EXCLUDE_LUNG_TOKENS
+    )
+    if eh_pulm_kernel or eh_pulm_desc:
+        return 1
+    return 0
+
+
+def selecionar_serie_inicial_preferencial(series: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Seleciona a série inicial mais adequada na abertura fria de uma pasta/ZIP:
+    prioriza reconstruções de partes moles / parênquima (ex.: `#3 Cranio S/C`) sobre
+    reconstruções ósseas (`#4 Cranio OSSO`), pulmão, fatia única, localizer/scout e relatórios.
+    """
+    if not series:
+        raise ValueError("Lista de séries vazia.")
+    return min(
+        series,
+        key=lambda s: (
+            _tier_abertura_serie(s),
+            numero_serie_sort_key(s),
+            -int(s.get("NumFrames") or len(s.get("Files") or []) or 0),
+        ),
+    )

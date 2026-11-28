@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QAbstractButton
 
 from core.protocols import ViewerShellProtocol
@@ -170,6 +171,7 @@ class GerenciadorLayouts:
                 nav2d.definir_contexto_serie(snap.prop_dicom)
 
         self.aplicar_visibilidade_overlays(snap.overlays_visiveis)
+        self.validar_cameras_visiveis(contexto="restaurar_layout", render=False)
 
         # Sincroniza scrollbars e foco inicial
         primeiro_visivel = None
@@ -260,6 +262,7 @@ class GerenciadorLayouts:
         if modo in ("4-up", "3d") and coord_nav is not None and hasattr(coord_nav, "garantir_3d_inicializado"):
             coord_nav.garantir_3d_inicializado()
 
+        self.validar_cameras_visiveis(contexto=f"layout_{modo}", render=False)
         primeiro_visivel = None
         if hasattr(layout_ativo, "visoes"):
             for quadrante in layout_ativo.visoes.values():
@@ -273,6 +276,8 @@ class GerenciadorLayouts:
                                 inter.GetRenderWindow().Render()
                             except Exception:
                                 pass
+        if render:
+            QTimer.singleShot(0, lambda m=modo: self.validar_cameras_visiveis(contexto=f"layout_{m}_pos", render=True))
         if primeiro_visivel is not None and (
             getattr(self.main_window, "active_quadrante", None) is None
             or getattr(self.main_window.active_quadrante, "isHidden", lambda: True)()
@@ -298,11 +303,49 @@ class GerenciadorLayouts:
         if quad is None:
             return False
         layout_ativo.alternar_maximizacao(quad)
+        self.validar_cameras_visiveis(contexto="maximizacao", render=False)
         for q in getattr(layout_ativo, "visoes", {}).values():
             inter = getattr(q, "interactor", None)
             if not q.isHidden() and inter is not None and inter.GetRenderWindow():
                 inter.GetRenderWindow().Render()
+        QTimer.singleShot(0, lambda: self.validar_cameras_visiveis(contexto="maximizacao_pos", render=True))
         return True
+
+    def validar_cameras_visiveis(self, contexto: str = "layout", *, render: bool = True) -> List[str]:
+        """Executa Camera Watchdog nos viewports visíveis e renderiza apenas os que foram corrigidos."""
+        if getattr(self.main_window, "_fechando", False):
+            return []
+        coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
+        coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
+        layout_ativo = getattr(coord_exib, "widget_layout_ativo", None) if coord_exib else None
+        visoes = getattr(layout_ativo, "visoes", {}) if layout_ativo else {}
+        if coord_nav is None or not visoes:
+            return []
+        nav2d = getattr(coord_nav, "navegador_2d", None)
+        nav3d = getattr(coord_nav, "navegador_3d", None)
+        corrigidas: List[str] = []
+        for nome_v, quad in visoes.items():
+            try:
+                if quad.isHidden():
+                    continue
+            except RuntimeError:
+                continue
+            mudou = False
+            if nome_v == "3D":
+                if nav3d is not None and hasattr(nav3d, "validar_e_corrigir_camera"):
+                    mudou = bool(nav3d.validar_e_corrigir_camera(contexto=contexto))
+            elif nav2d is not None and hasattr(nav2d, "validar_e_corrigir_camera"):
+                mudou = bool(nav2d.validar_e_corrigir_camera(nome_v, contexto=contexto))
+            if mudou:
+                corrigidas.append(nome_v)
+                if render:
+                    inter = getattr(quad, "interactor", None)
+                    if inter is not None and inter.GetRenderWindow():
+                        try:
+                            inter.GetRenderWindow().Render()
+                        except Exception:
+                            pass
+        return corrigidas
 
     def aplicar_visibilidade_overlays(self, visivel: bool) -> None:
         """Exibe ou oculta todos os overlays clínicos 2D/3D (atalho O)."""

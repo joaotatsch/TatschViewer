@@ -52,6 +52,11 @@ _TOKEN_SPLIT_RE = re.compile(r"[\s\\/_.,;:+()-]+")
 _BONE_KERNEL_PREFIXES = ("BONE", "OSSO", "H60", "H70", "H80", "HR60", "HR64", "HR68", "HR70", "FC30", "FC31", "FC35", "FC80", "FC81", "B60", "B75", "B80")
 _BONE_KERNEL_EXACT = frozenset({"YB", "YC", "YD"})
 _BONE_DESC_TOKENS = ("BONE", "OSSO", "OSSEO", "ÓSSEO", "BONY", "SKELET")
+_SOFT_KERNEL_PREFIXES = (
+    "H10", "H20", "H30", "H31", "H32", "H40", "H41", "HR36", "HR40",
+    "B10", "B20", "B30", "B31", "B40", "B41", "BR36", "BR40",
+    "FC21", "FC23", "FC24", "FC64", "STANDARD", "STD", "SOFT", "UA", "UB",
+)
 
 _LUNG_KERNEL_PREFIXES = ("LUNG", "PULM", "B70", "BL57", "BL64", "FC51", "FC52", "FC53")
 _LUNG_DESC_TOKENS = ("LUNG", "PULM", "HRCT", "ALTA RESOL")
@@ -243,6 +248,10 @@ def _kernel_eh_pulmao(kernel_tokens: Sequence[str]) -> bool:
     return any(t.startswith(_LUNG_KERNEL_PREFIXES) for t in kernel_tokens)
 
 
+def _kernel_eh_suave(kernel_tokens: Sequence[str]) -> bool:
+    return any(t.startswith(_SOFT_KERNEL_PREFIXES) for t in kernel_tokens)
+
+
 def inferir_janelamento_ct(
     meta: Dict[str, Any],
     np_array: Optional[np.ndarray] = None,
@@ -251,12 +260,11 @@ def inferir_janelamento_ct(
     img_type = " ".join(_normalizar_lista_str(meta.get("ImageType"))).upper()
     kernel_str = " ".join(_normalizar_lista_str(meta.get("ConvolutionKernel"))).upper()
     kernel_toks = _tokens_upper(kernel_str)
-    desc_parts = [
-        str(meta.get("SeriesDescription", "") or ""),
-        str(meta.get("Description", "") or ""),
-        str(meta.get("ProtocolName", "") or ""),
-    ]
-    desc = " ".join(p for p in desc_parts if p).upper()
+    series_desc = " ".join(
+        p for p in (str(meta.get("SeriesDescription", "") or ""), str(meta.get("Description", "") or "")) if p
+    ).strip().upper()
+    protocol_desc = str(meta.get("ProtocolName", "") or "").strip().upper()
+    desc = " ".join(p for p in (series_desc, protocol_desc) if p).upper()
     body = str(meta.get("BodyPartExamined", "") or "").upper()
     full_text = f"{desc} {body}".strip()
     full_toks = set(_tokens_upper(full_text))
@@ -271,12 +279,15 @@ def inferir_janelamento_ct(
         ww_l, wl_l = _auto_window_localizer(np_array)
         return AutoWindowDecision(ww_l, wl_l, source="localizer_auto", preset_key=None, reason="localizer_percentile")
 
-    # 2. Kernel de reconstrução + Descrição/Região
-    if _kernel_eh_osso(kernel_toks) or any(tok in desc for tok in _BONE_DESC_TOKENS):
+    # 2. Kernel de reconstrução + Descrição da Série (ProtocolName só entra se SeriesDescription ausente e kernel não suave)
+    desc_reconstrucao = series_desc if (series_desc or _kernel_eh_suave(kernel_toks)) else desc
+    if _kernel_eh_osso(kernel_toks) or any(tok in desc_reconstrucao for tok in _BONE_DESC_TOKENS):
         return AutoWindowDecision(2500.0, 500.0, source="kernel/description", preset_key="osso", reason=f"bone kernel={kernel_str or '-'}")
 
     eh_pulmao_kernel = _kernel_eh_pulmao(kernel_toks)
-    eh_pulmao_desc = any(tok in desc for tok in _LUNG_DESC_TOKENS) and not any(tok in desc for tok in _SOFT_EXCLUDE_LUNG_TOKENS)
+    eh_pulmao_desc = any(tok in desc_reconstrucao for tok in _LUNG_DESC_TOKENS) and not any(
+        tok in desc_reconstrucao for tok in _SOFT_EXCLUDE_LUNG_TOKENS
+    )
     if eh_pulmao_kernel or eh_pulmao_desc:
         return AutoWindowDecision(1500.0, -600.0, source="kernel/description", preset_key="pulmao", reason=f"lung kernel={kernel_str or '-'}")
 

@@ -31,7 +31,7 @@ from core.utils_profiling import log_stage_timing, profiler_time
 logger = logging.getLogger(__name__)
 
 _MODALIDADES_2D_SINGLE_SLICE = frozenset({"CR", "DX", "MG", "XA", "RF", "DR"})
-_INDEX_SCHEMA_VERSION = 2
+_INDEX_SCHEMA_VERSION = 3
 
 # Pré-resolvido como `Tag` uma única vez para que `pydicom.dcmread(..., specific_tags=...)`
 # pule cabeçalhos privados gigantes (ex.: Siemens CSA 0029,1010) via `seek()` em 1 passagem.
@@ -47,6 +47,7 @@ SCAN_SPECIFIC_TAGS: Tuple[Any, ...] = (
     Tag(0x0018, 0x0086),  # EchoNumbers
     Tag(0x0018, 0x0088),  # SpacingBetweenSlices
     Tag(0x0018, 0x1030),  # ProtocolName
+    Tag(0x0018, 0x1210),  # ConvolutionKernel
     Tag(*TAG_B_VALUE_STD),      # (0018, 9087) DiffusionBValue
     Tag(*TAG_SIEMENS_B_VALUE),  # (0019, 100C) Siemens b-value
     Tag(0x0020, 0x000D),  # StudyInstanceUID
@@ -105,6 +106,11 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
             img_type_str = str(img_type) if img_type is not None else ""
 
         proto = getattr(ds, "ProtocolName", "")
+        kern_raw = getattr(ds, "ConvolutionKernel", "")
+        if isinstance(kern_raw, (list, tuple, pydicom.multival.MultiValue)):
+            kernel = "\\".join(str(k).strip() for k in kern_raw if str(k).strip())
+        else:
+            kernel = str(kern_raw or "").strip()
         modality = str(getattr(ds, "Modality", "") or "").strip().upper()
         num_frames = _parse_int_safe(getattr(ds, "NumberOfFrames", 1), default=1)
         rows = _parse_int_safe(getattr(ds, "Rows", 0), default=0)
@@ -179,6 +185,7 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
             "is_mag": is_mag,
             "scout": is_scout,
             "proto": str(proto).strip(),
+            "kernel": kernel,
             "modality": modality,
             "num_frames": max(1, num_frames),
             "rows": rows,
@@ -383,6 +390,7 @@ class CarregadorPastasDicom:
                     "StudyDescription": item0.get("study_desc", ""),
                     "StudyDate": item0.get("study_date", ""),
                     "SliceThickness": item0.get("slice_thickness", ""),
+                    "ConvolutionKernel": item0.get("kernel", ""),
                 }
                 entrada_serie.update(meta_extra)
                 series_encontradas.append(entrada_serie)

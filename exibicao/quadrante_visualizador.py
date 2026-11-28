@@ -256,6 +256,30 @@ class QuadranteVisualizador(QFrame):
             if chave in nav2d.renderers_2d:
                 nav2d.atualizar_largura_viewport(chave, self.interactor.width())
 
+        if (
+            coord is not None
+            and not self.isHidden()
+            and self.interactor.width() > 50
+            and self.interactor.height() > 50
+        ):
+            rw = self.interactor.GetRenderWindow() if hasattr(self, "interactor") else None
+            if "3D" in self.nome.upper():
+                nav3d = getattr(coord, "navegador_3d", None)
+                if nav3d is not None and hasattr(nav3d, "validar_e_corrigir_camera"):
+                    if nav3d.validar_e_corrigir_camera(contexto="resize_event_3d") and rw is not None:
+                        try:
+                            rw.Render()
+                        except Exception:
+                            pass
+            elif nav2d is not None and hasattr(nav2d, "validar_e_corrigir_camera"):
+                chave = self.nome if self.nome in nav2d.renderers_2d else self.nome.capitalize()
+                if chave in nav2d.renderers_2d and nav2d.validar_e_corrigir_camera(chave, contexto="resize_event"):
+                    if rw is not None:
+                        try:
+                            rw.Render()
+                        except Exception:
+                            pass
+
     def _on_scrollbar_changed(self, value: int) -> None:
         if self.scrollbar.signalsBlocked():
             return

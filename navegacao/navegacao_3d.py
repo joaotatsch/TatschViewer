@@ -33,6 +33,11 @@ from exibicao.hardware_profile import (
     apply_volume_profile,
     detect_hardware_profile,
 )
+from navegacao.camera_watchdog import (
+    _tamanho_valido_viewport,
+    extrair_assinatura_volume,
+    validar_e_corrigir_camera_3d,
+)
 from navegacao.presets_3d import (
     aplicar_tf_anatomico,
     aplicar_tf_angio,
@@ -60,6 +65,8 @@ class Navegador3D(QObject):
         self.wl_3d: float = 400.0
         self.marcador_orientacao: Any = None
         self.hardware_profile: Optional[HardwareProfile] = None
+        self._volume_sig_3d: Any = None
+        self._init_size_provisional_3d: bool = False
 
         self._opacity_tf: Any = vtkPiecewiseFunction()
         self._color_tf: Any = vtkColorTransferFunction()
@@ -86,6 +93,7 @@ class Navegador3D(QObject):
             cam.SetFocalPoint(cx, cy, cz)
             self.renderizador.ResetCamera()
             self.renderizador.ResetCameraClippingRange()
+            self.validar_e_corrigir_camera(contexto="troca_serie_3d", forcar_mudanca_volume=True)
 
     def configurar_3d(self, vtk_image: vtkImageData, renderer_3d: vtkRenderer) -> vtkVolume:
         """Configura o pipeline de Volume Rendering 3D adaptativo ao hardware (HardwareProfile)."""
@@ -157,6 +165,8 @@ class Navegador3D(QObject):
 
         renderer_3d.ResetCamera()
         renderer_3d.ResetCameraClippingRange()
+        self._volume_sig_3d = extrair_assinatura_volume(vtk_image)
+        self._init_size_provisional_3d = not _tamanho_valido_viewport(renderer_3d)
 
         self.crop_widget = vtkBoxWidget2()
         translator = self.crop_widget.GetEventTranslator()
@@ -287,7 +297,14 @@ class Navegador3D(QObject):
     def resetar_camera(self) -> None:
         if self.renderizador:
             self.renderizador.ResetCamera()
+            self.renderizador.ResetCameraClippingRange()
+            self._init_size_provisional_3d = not _tamanho_valido_viewport(self.renderizador)
             self._renderizar()
+
+    def validar_e_corrigir_camera(self, *, contexto: str = "", forcar_mudanca_volume: bool = False) -> bool:
+        return validar_e_corrigir_camera_3d(
+            self, contexto=contexto, forcar_mudanca_volume=forcar_mudanca_volume
+        )
 
     def update_volume_data(self, novo_vtk_image: vtkImageData) -> None:
         if self.volume_ator:
@@ -304,7 +321,14 @@ class Navegador3D(QObject):
 
                 if self.renderizador and hasattr(self.renderizador, "GetActiveCamera"):
                     cam = self.renderizador.GetActiveCamera()
-                    if cam:
+                    if cam and self._volume_sig_3d is not None:
+                        dx, dy, dz = cx - self._volume_sig_3d.center[0], cy - self._volume_sig_3d.center[1], cz - self._volume_sig_3d.center[2]
+                        fp, pos = cam.GetFocalPoint(), cam.GetPosition()
+                        cam.SetFocalPoint(fp[0] + dx, fp[1] + dy, fp[2] + dz)
+                        cam.SetPosition(pos[0] + dx, pos[1] + dy, pos[2] + dz)
+                    elif cam:
                         cam.SetFocalPoint(cx, cy, cz)
+                    self.renderizador.ResetCameraClippingRange()
+                self.validar_e_corrigir_camera(contexto="troca_serie_3d", forcar_mudanca_volume=True)
             except RuntimeError:
                 pass

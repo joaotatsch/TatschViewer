@@ -40,7 +40,7 @@ _CHARSET_MAP: Dict[str, str] = {
 _META_WANT_TAGS: Set[Tuple[int, int]] = {
     (0x0008, 0x0005), (0x0008, 0x0008), (0x0008, 0x0020), (0x0008, 0x0060),
     (0x0008, 0x1030), (0x0008, 0x103E), (0x0018, 0x0050), (0x0018, 0x0081),
-    (0x0018, 0x0086), (0x0018, 0x0088), (0x0018, 0x1030), TAG_B_VALUE_STD,
+    (0x0018, 0x0086), (0x0018, 0x0088), (0x0018, 0x1030), (0x0018, 0x1210), TAG_B_VALUE_STD,
     TAG_SIEMENS_B_VALUE, (0x0020, 0x000D), (0x0020, 0x000E), (0x0020, 0x0011),
     (0x0020, 0x0013), (0x0020, 0x0032), (0x0020, 0x0037), (0x0020, 0x0052),
     (0x0020, 0x0100), (0x0020, 0x0105), (0x0028, 0x0002), (0x0028, 0x0008),
@@ -87,6 +87,7 @@ def _montar_meta_dict(caminho: str, tags: Dict[Tuple[int, int], Tuple[bytes, byt
     num = dec_str(tags.get((0x0020, 0x0011), (b"", b""))[0], "ascii") or "N/A"
     img_type_str = dec_str(tags.get((0x0008, 0x0008), (b"", b""))[0], "ascii")
     proto = dec_str(tags.get((0x0018, 0x1030), (b"", b""))[0], codec)
+    kernel = dec_str(tags.get((0x0018, 0x1210), (b"", b""))[0], "ascii")
     frame_uid = dec_str(tags.get((0x0020, 0x0052), (b"", b""))[0], "ascii")
     study_uid = dec_str(tags.get((0x0020, 0x000D), (b"", b""))[0], "ascii")
     study_desc = dec_str(tags.get((0x0008, 0x1030), (b"", b""))[0], codec)
@@ -157,7 +158,7 @@ def _montar_meta_dict(caminho: str, tags: Dict[Tuple[int, int], Tuple[bytes, byt
         "file": caminho, "uid": uid, "desc": desc, "num": num, "iop": iop_tuple, "ipp": ipp_arr,
         "z_pos": z_pos, "inst": _u((0x0020, 0x0013), 0), "echo": _u((0x0018, 0x0086), 1),
         "echo_time": echo_time, "b_value": b_val, "temporal_pos": temporal_pos,
-        "is_mag": is_mag, "scout": is_scout, "proto": proto, "modality": modality,
+        "is_mag": is_mag, "scout": is_scout, "proto": proto, "kernel": kernel, "modality": modality,
         "num_frames": max(1, _u((0x0028, 0x0008), 1)), "rows": _u((0x0028, 0x0010), 0),
         "cols": _u((0x0028, 0x0011), 0), "samples_per_pixel": max(1, _u((0x0028, 0x0002), 1)),
         "frame_uid": frame_uid, "study_uid": study_uid, "study_desc": study_desc,

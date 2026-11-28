@@ -42,20 +42,16 @@ class _ElidedStudyTitleLabel(QLabel):
     def __init__(self, texto_completo: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._texto_completo = texto_completo
-        self.setText(texto_completo)
-        self.setMinimumWidth(40)
+        self.setText(texto_completo); self.setMinimumWidth(40)
 
-    def full_text(self) -> str:
-        return self._texto_completo
+    def full_text(self) -> str: return self._texto_completo
 
     def _atualizar_elide(self) -> None:
         largura = max(40, self.width() - 2)
-        elidido = self.fontMetrics().elidedText(self._texto_completo, Qt.TextElideMode.ElideRight, largura)
-        super().setText(elidido)
+        super().setText(self.fontMetrics().elidedText(self._texto_completo, Qt.TextElideMode.ElideRight, largura))
 
     def resizeEvent(self, event: Any) -> None:
-        super().resizeEvent(event)
-        self._atualizar_elide()
+        super().resizeEvent(event); self._atualizar_elide()
 
 
 class StudyHeaderWidget(QWidget):
@@ -68,27 +64,15 @@ class StudyHeaderWidget(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setStyleSheet("background-color: #161c26; border-radius: 5px;")
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 4, 6, 4)
-        lay.setSpacing(1)
-
+        lay = QVBoxLayout(self); lay.setContentsMargins(6, 4, 6, 4); lay.setSpacing(1)
         self.lbl_titulo = _ElidedStudyTitleLabel(f"{icone_prefixo} {descricao}", self)
         self.lbl_titulo.setStyleSheet("color: #e8eef7; font-size: 11px; font-weight: 700; background: transparent;")
         lay.addWidget(self.lbl_titulo)
-
-        partes_sub: List[str] = []
-        if data_fmt:
-            partes_sub.append(data_fmt)
-        if qtd_series > 0:
-            partes_sub.append(f"{qtd_series} {'série' if qtd_series == 1 else 'séries'}")
-
+        partes_sub = [p for p in (data_fmt, f"{qtd_series} {'série' if qtd_series == 1 else 'séries'}" if qtd_series > 0 else "") if p]
         self.lbl_data = QLabel(" · ".join(partes_sub), self)
         self.lbl_data.setStyleSheet("color: #7cc7ff; font-size: 10px; font-weight: 600; background: transparent;")
-        if partes_sub:
-            lay.addWidget(self.lbl_data)
-        else:
-            self.lbl_data.hide()
+        if partes_sub: lay.addWidget(self.lbl_data)
+        else: self.lbl_data.hide()
 
 
 class SeriesCardWidget(QWidget):
@@ -176,6 +160,7 @@ class StudyBrowserWidget(QTreeWidget):
     thumbnails (`max_concurrent=2`), scrollbar escura e Drag & Drop via `QMimeData`.
     """
 
+    itemClicked = pyqtSignal(object)  # emite SeriesBrowserItemAdapter (sincronia no 1º clique)
     itemDoubleClicked = pyqtSignal(object)  # emite SeriesBrowserItemAdapter
 
     def __init__(
@@ -206,17 +191,27 @@ class StudyBrowserWidget(QTreeWidget):
         self._thumb_fallback_timer = QTimer(self)
         self._thumb_fallback_timer.setSingleShot(True)
         self._thumb_fallback_timer.timeout.connect(self.iniciar_fila_thumbnails)
-        super().itemDoubleClicked.connect(self._on_tree_double_clicked)
+        super().itemClicked.connect(lambda it, _c: self._emitir_item_serie(it, self.itemClicked))
+        super().itemDoubleClicked.connect(lambda it, _c: self._emitir_item_serie(it, self.itemDoubleClicked))
 
     def set_task_runner(self, runner: TaskRunner) -> None:
         self._task_runner = runner
 
-    def _on_tree_double_clicked(self, tree_item: QTreeWidgetItem, _col: int) -> None:
+    def _emitir_item_serie(self, tree_item: QTreeWidgetItem, sinal: Any) -> None:
         dados = tree_item.data(0, Qt.ItemDataRole.UserRole)
         if isinstance(dados, dict):
             adapter = self._adapters.get(id(tree_item))
             if adapter is not None:
-                self.itemDoubleClicked.emit(adapter)
+                sinal.emit(adapter)
+
+    def selecionar_serie_por_id(self, series_id: str) -> bool:
+        """Sincroniza destaque/seleção do Study Browser com a série aberta inicialmente."""
+        for child in self._series_items:
+            dados = child.data(0, Qt.ItemDataRole.UserRole)
+            if isinstance(dados, dict) and str(dados.get("id") or "") == str(series_id):
+                super().setCurrentItem(child)
+                return True
+        return False
 
     def clear(self) -> None:
         super().clear()
@@ -396,24 +391,15 @@ class StudyBrowserWidget(QTreeWidget):
             self._series_by_key[s_key] = dados
         self._cards_by_key[s_key] = card
 
-    def resolver_serie_por_key(self, series_key: str) -> Optional[Dict[str, Any]]:
-        return self._series_by_key.get(series_key)
-
-    def count(self) -> int:
-        return len(self._series_items)
-
+    def resolver_serie_por_key(self, series_key: str) -> Optional[Dict[str, Any]]: return self._series_by_key.get(series_key)
+    def count(self) -> int: return len(self._series_items)
     def item(self, index: int) -> Optional[SeriesBrowserItemAdapter]:
-        if 0 <= index < len(self._series_items):
-            return self._adapters.get(id(self._series_items[index]))
-        return None
-
+        return self._adapters.get(id(self._series_items[index])) if 0 <= index < len(self._series_items) else None
     def currentItem(self) -> Optional[SeriesBrowserItemAdapter]:  # type: ignore[override]
         cur = super().currentItem()
         return self._adapters.get(id(cur)) if cur is not None else None
-
     def setCurrentRow(self, row: int) -> None:
-        if 0 <= row < len(self._series_items):
-            super().setCurrentItem(self._series_items[row])
+        if 0 <= row < len(self._series_items): super().setCurrentItem(self._series_items[row])
 
     def setCurrentItem(self, item: Any, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
         if isinstance(item, SeriesBrowserItemAdapter):

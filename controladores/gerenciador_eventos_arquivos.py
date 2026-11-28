@@ -24,6 +24,7 @@ from controladores.utils_disco import detectar_unidades_opticas
 from core.io_gate import acquire_foreground_load, release_foreground_load
 from core.load_profiler import get_load_profiler
 from core.protocols import ViewerShellProtocol, as_qobject
+from core.study_grouping import selecionar_serie_inicial_preferencial
 from core.task_runner import TaskCancelledError, TaskContext, TaskHandle, TaskRunner
 from core.utils_profiling import profiler_time
 from core.viewer_store import ViewerStore
@@ -52,6 +53,8 @@ class GerenciadorEventosArquivos(QObject):
         self._active_task: Optional[TaskHandle] = None
         self._fallback_runner: Optional[TaskRunner] = None
         self._fg_load_token: Optional[int] = None
+        self._ultimo_clique_serie: Tuple[str, float] = ("", 0.0)
+        self._series_id_carregando: str = ""
         self.prefetch = GerenciadorPrefetchECache(
             main_window=main_window, store=self.store,
             on_cursor_espera=self.sinal_cursor_espera.emit, on_erro_carregamento=self.on_carregamento_erro,
@@ -123,6 +126,7 @@ class GerenciadorEventosArquivos(QObject):
         self, arquivos: List[str], series_id: str, slice_index: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> None:
         self._iniciar_carga_foreground()
+        self._series_id_carregando = series_id
         trace_id = get_load_profiler().begin_series_load(series_id)
         thread = ThreadCarregamento(CoordenadorCarregamento(), arquivos, series_id, slice_index=slice_index, trace_id=trace_id)
         self.main_window.thread_carregamento = thread
@@ -135,17 +139,21 @@ class GerenciadorEventosArquivos(QObject):
 
     def _iniciar_carregamento_primeira_serie(self, series: List[Dict[str, Any]], msg_status: str) -> None:
         self.main_window._layout_explicitamente_escolhido = self.store.layout_explicitly_chosen = False
+        serie_ini = selecionar_serie_inicial_preferencial(series)
         if hasattr(self.main_window, "popular_lista_series_ui"):
             t_ui = time.perf_counter()
             self.main_window.popular_lista_series_ui(series)
             ui_ms = (time.perf_counter() - t_ui) * 1000.0
+            ls = getattr(self.main_window, "list_series", None)
+            if ls is not None and hasattr(ls, "selecionar_serie_por_id"):
+                ls.selecionar_serie_por_id(str(serie_ini["SeriesID"]))
             profiler = get_load_profiler()
             scan_tid = profiler.get_last_scan_id()
             if scan_tid is not None:
                 profiler.record_scan_stage(scan_tid, "ui_populate_browser", ui_ms, f"{len(series)} cards")
                 profiler.finish_scan(scan_tid, log_summary=True, series_count=len(series))
         self.sinal_status_mensagem.emit(msg_status)
-        self._iniciar_thread_carregamento(series[0]["Files"], series[0]["SeriesID"], slice_index=series[0].get("SliceIndex"))
+        self._iniciar_thread_carregamento(serie_ini["Files"], serie_ini["SeriesID"], slice_index=serie_ini.get("SliceIndex"))
 
     def carregar_diretorio_dicom(self, diretorio: str) -> None:
         if not diretorio:
@@ -163,8 +171,7 @@ class GerenciadorEventosArquivos(QObject):
 
         def _on_ok(series: Any) -> None:
             if not series:
-                self.sinal_status_mensagem.emit("Nenhuma série DICOM válida encontrada no diretório.")
-                return
+                self.sinal_status_mensagem.emit("Nenhuma série DICOM válida encontrada no diretório."); return
             self.main_window.diretorio_ativo, self.main_window.series_carregadas = diretorio, series
             self.store.set_series_list(diretorio, series)
             self._iniciar_carregamento_primeira_serie(series, "Carregando série DICOM em alta velocidade...")
@@ -176,8 +183,7 @@ class GerenciadorEventosArquivos(QObject):
         )
 
     def carregar_arquivo_zip(self, caminho_zip: str) -> None:
-        if not caminho_zip or not os.path.exists(caminho_zip):
-            return
+        if not caminho_zip or not os.path.exists(caminho_zip): return
         self._cancelar_operacao = False
         self.sinal_status_mensagem.emit(f"Extraindo e escaneando arquivo ZIP: {caminho_zip}...")
         self.sinal_progresso_escanear.emit(0, 100)
@@ -187,16 +193,13 @@ class GerenciadorEventosArquivos(QObject):
                 caminho_zip, progress_callback=lambda a, t: False if ctx.is_cancelled else ctx.report_progress(a, max(1, t)),
                 check_cancel=lambda: ctx.is_cancelled,
             )
-            ctx.check_cancelled()
-            return res
+            ctx.check_cancelled(); return res
 
         def _on_ok(resultado: Any) -> None:
             series, temp_dir = resultado
             if not series or not temp_dir:
-                self.sinal_status_mensagem.emit("Nenhuma série DICOM válida encontrada no arquivo ZIP.")
-                return
-            if not hasattr(self.main_window, "temp_dirs"):
-                self.main_window.temp_dirs = []
+                self.sinal_status_mensagem.emit("Nenhuma série DICOM válida encontrada no arquivo ZIP."); return
+            if not hasattr(self.main_window, "temp_dirs"): self.main_window.temp_dirs = []
             self.main_window.temp_dirs.append(temp_dir)
             self.main_window.diretorio_ativo, self.main_window.series_carregadas = temp_dir.name, series
             self.sinal_cursor_espera.emit(True)
@@ -209,14 +212,12 @@ class GerenciadorEventosArquivos(QObject):
         )
 
     def carregar_arquivo_nrrd(self, caminho_nrrd: str) -> None:
-        if not caminho_nrrd or not os.path.exists(caminho_nrrd):
-            return
+        if not caminho_nrrd or not os.path.exists(caminho_nrrd): return
         self.sinal_status_mensagem.emit(f"Carregando volume: {caminho_nrrd}...")
         self.sinal_cursor_espera.emit(True)
 
         def _worker(ctx: TaskContext) -> Any:
-            ctx.check_cancelled()
-            return self.controlador_arquivos.carregar_nrrd(caminho_nrrd)
+            ctx.check_cancelled(); return self.controlador_arquivos.carregar_nrrd(caminho_nrrd)
 
         def _on_ok(sitk_img: Any) -> None:
             self.main_window.gerenciador_processamento.on_subtracao_concluida(sitk_img)
@@ -233,24 +234,20 @@ class GerenciadorEventosArquivos(QObject):
     ) -> None:
         total_arquivos = sum(len(s["Files"]) for s in series_alvo if s and "Files" in s)
         if total_arquivos == 0:
-            self.sinal_status_mensagem.emit("Nenhum arquivo DICOM encontrado para anonimizar.")
-            return
+            self.sinal_status_mensagem.emit("Nenhum arquivo DICOM encontrado para anonimizar."); return
         self._cancelar_operacao = False
         diretorio_ativo = getattr(self.main_window, "diretorio_ativo", "")
         self.sinal_progresso_exportar.emit(0, total_arquivos)
 
         def _worker(ctx: TaskContext) -> bool:
-            def _prog(v: int) -> None:
-                ctx.report_progress(v, total_arquivos)
+            def _prog(v: int) -> None: ctx.report_progress(v, total_arquivos)
 
             sucesso = self.controlador_arquivos.anonimizar_e_exportar(
                 series_alvo=series_alvo, diretorio_ativo=diretorio_ativo,
                 diretorio_destino=diretorio_destino, exportar_todas=exportar_todas,
-                progress_callback=_prog,
-                check_canceled=lambda: ctx.is_cancelled, preservar_uids=preservar_uids,
+                progress_callback=_prog, check_canceled=lambda: ctx.is_cancelled, preservar_uids=preservar_uids,
             )
-            if ctx.is_cancelled:
-                raise TaskCancelledError("Anonimização cancelada.")
+            if ctx.is_cancelled: raise TaskCancelledError("Anonimização cancelada.")
             return sucesso
 
         self._submeter_tarefa_io(
@@ -272,6 +269,7 @@ class GerenciadorEventosArquivos(QObject):
         self.prefetch.carregar_serie_no_quadrante(dados_serie, quadrante)
 
     def on_carregamento_erro(self, msg: str) -> None:
+        self._series_id_carregando = ""
         self._finalizar_carga_foreground()
         self.sinal_cursor_espera.emit(False)
         logger.error("Falha no carregamento de série DICOM: %s", msg)
@@ -284,12 +282,11 @@ class GerenciadorEventosArquivos(QObject):
 
             if prop_dicom.get("Modality", "") == "MR":
                 msg = f"Série: {series_id} | Ressonância (MR) detectada."
-                logger.info(msg); self.sinal_status_mensagem.emit(msg)
-                return
+                logger.info(msg); self.sinal_status_mensagem.emit(msg); return
             media_hu = calcular_densidade_central_hu(vtk_image, raio=5) or 0.0
             msg = f"Série: {series_id} | Densidade central estimada: {media_hu:.2f} HU"
             logger.info(msg); self.sinal_status_mensagem.emit(msg)
-            nome_fase = "Pré-Contraste" if "_PRE" in series_id or "PRE" in series_id.upper() else "Outra"
+            nome_fase = "Pré-Contraste" if "PRE" in series_id.upper() else "Outra"
             alerta = verificar_integridade_fase(vtk_image, nome_fase, series_id)
             if alerta:
                 logger.warning(alerta); self.sinal_status_mensagem.emit(f"⚠️ {alerta}")
@@ -298,22 +295,17 @@ class GerenciadorEventosArquivos(QObject):
             logger.debug("Auditoria rápida de fase ignorada: %s", exc)
 
     def on_carregamento_concluido(
-        self,
-        resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]],
-        series_id: str,
-        trace_id: Optional[str] = None,
+        self, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]], series_id: str, trace_id: Optional[str] = None,
     ) -> None:
+        self._series_id_carregando = ""
         profiler = get_load_profiler()
-        if trace_id is not None:
-            profiler.mark_main_thread_entered(trace_id)
+        if trace_id is not None: profiler.mark_main_thread_entered(trace_id)
 
         self.sinal_cursor_espera.emit(False)
         vtk_image, sitk_image, np_view, prop_dicom = resultado_tupla
-
         self.main_window._sitk_img_ref, self.main_window._np_view_ref = sitk_image, np_view
         self.main_window.vtk_image_ativa, self.main_window._prop_dicom_ref = vtk_image, prop_dicom
-        if not hasattr(self.main_window, "buffers_vivos"):
-            self.main_window.buffers_vivos = {}
+        if not hasattr(self.main_window, "buffers_vivos"): self.main_window.buffers_vivos = {}
         self.main_window.buffers_vivos[series_id] = (sitk_image, np_view, vtk_image)
 
         t_setup = time.perf_counter()
@@ -390,6 +382,15 @@ class GerenciadorEventosArquivos(QObject):
         if not series_id or not diretorio_serie:
             self.sinal_status_mensagem.emit("Erro: Dados da série inválidos no item.")
             return
+        agora = time.monotonic()
+        th_cur = getattr(self.main_window, "thread_carregamento", None)
+        if series_id == self._series_id_carregando and th_cur is not None and th_cur.isRunning(): return
+        if series_id == self.store.active_series_id and (agora - self._ultimo_clique_serie[1]) < 0.45 and self._ultimo_clique_serie[0] == series_id: return
+        self._ultimo_clique_serie = (str(series_id), agora)
+        tmr_def = getattr(self.main_window, "_deferred_render_timer", None)
+        if tmr_def is not None:
+            try: tmr_def.stop()
+            except Exception: pass
 
         if series_id in getattr(self.main_window, "cache_series", {}):
             self.sinal_status_mensagem.emit("⚡ Série em CACHE! Troca instantânea.")

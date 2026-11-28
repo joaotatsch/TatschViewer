@@ -19,6 +19,11 @@ from vtkmodules.vtkRenderingImage import vtkImageResliceMapper
 
 from core.volume_bridge import obter_scalar_range_rapido
 from exibicao.hardware_profile import HardwareTier, get_active_hardware_profile
+from navegacao.camera_watchdog import (
+    configurar_camera_padrao_visao as _configurar_camera_padrao_visao,
+    extrair_assinatura_volume,
+    validar_e_corrigir_camera_2d,
+)
 from navegacao.hud_2d import GerenciadorHud2D
 
 
@@ -85,54 +90,6 @@ def _modalidade_de_volume_ou_ctx(vtk_image: Any, ctx: Dict[str, Any]) -> str:
     return "CT"
 
 
-def _configurar_camera_padrao_visao(
-    renderers_2d: Dict[str, Any],
-    escala_inicial: Dict[str, float],
-    nome_plano: str,
-    vtk_image: vtkImageData,
-) -> None:
-    renderer = renderers_2d.get(nome_plano)
-    if renderer is None:
-        return
-    cx, cy, cz = vtk_image.GetCenter()
-    cam = renderer.GetActiveCamera()
-    cam.SetFocalPoint(cx, cy, cz)
-    if nome_plano == "Coronal":
-        cam.SetPosition(cx, cy + 500, cz); cam.SetViewUp(0, 0, 1)
-    elif nome_plano == "Sagital":
-        cam.SetPosition(cx - 500, cy, cz); cam.SetViewUp(0, 0, 1)
-    else:
-        cam.SetPosition(cx, cy, cz - 500); cam.SetViewUp(0, 1, 0)
-
-    cam.ParallelProjectionOn()
-    renderer.ResetCamera()
-    bounds = vtk_image.GetBounds()
-    span_x = max(1.0, bounds[1] - bounds[0])
-    span_y = max(1.0, bounds[3] - bounds[2])
-    span_z = max(1.0, bounds[5] - bounds[4])
-    if nome_plano == "Coronal":
-        half_h_mm, half_w_mm = span_z / 2.0, span_x / 2.0
-    elif nome_plano == "Sagital":
-        half_h_mm, half_w_mm = span_z / 2.0, span_y / 2.0
-    else:
-        half_h_mm, half_w_mm = span_y / 2.0, span_x / 2.0
-
-    half_fit_mm = max(half_h_mm, half_w_mm)
-    rw = renderer.GetRenderWindow()
-    if rw is not None:
-        try:
-            w_px, h_px = rw.GetSize()
-            if w_px > 0 and h_px > 0:
-                half_fit_mm = max(half_h_mm, half_w_mm / max(0.25, float(w_px) / float(h_px)))
-        except Exception:
-            pass
-
-    escala_base = max(1.0, half_fit_mm * 1.10)
-    cam.SetParallelScale(escala_base)
-    escala_inicial[nome_plano] = escala_base
-    renderer.ResetCameraClippingRange()
-
-
 class Navegador2D(QObject):
     """Coordena visualização 2D (MPR/Multitelas), reslice, câmera, HU/SI e delega HUD para `self.hud`."""
 
@@ -159,6 +116,8 @@ class Navegador2D(QObject):
         self._observadores = []
         self._escala_inicial_por_visao: Dict[str, float] = {}
         self._render_cfg_por_visao: Dict[str, Tuple[int, str]] = {}
+        self._volume_sig_por_visao: Dict[str, Any] = {}
+        self._init_size_provisional: Dict[str, bool] = {}
 
         self.hud = GerenciadorHud2D(self)
         self.meta_actors = self.hud.meta_actors
@@ -244,7 +203,10 @@ class Navegador2D(QObject):
         renderer.AddActor(ator)
 
         mapper.Update()
-        _configurar_camera_padrao_visao(self.renderers_2d, self._escala_inicial_por_visao, nome_plano, vtk_image)
+        _configurar_camera_padrao_visao(
+            self.renderers_2d, self._escala_inicial_por_visao, nome_plano, vtk_image, init_provisional_map=self._init_size_provisional
+        )
+        self._volume_sig_por_visao[nome_plano] = extrair_assinatura_volume(vtk_image, ctx)
         indicador = IndicadorJanelamento2D(renderer)
         indicador.text_actor.SetVisibility(False)
         self.indicadores[nome_plano] = indicador
@@ -269,7 +231,12 @@ class Navegador2D(QObject):
                     mapper, self.atores[visao], novo_vtk_image, modalidade=_modalidade_de_volume_ou_ctx(novo_vtk_image, ctx)
                 )
             mapper.Update()
-            _configurar_camera_padrao_visao(self.renderers_2d, self._escala_inicial_por_visao, visao, novo_vtk_image)
+            _configurar_camera_padrao_visao(
+                self.renderers_2d, self._escala_inicial_por_visao, visao, novo_vtk_image, init_provisional_map=self._init_size_provisional
+            )
+            self._volume_sig_por_visao[visao] = extrair_assinatura_volume(
+                novo_vtk_image, self.hud._contexto_por_visao.get(visao, self.hud._contexto_serie)
+            )
             self.hud.atualizar_overlays_viewport(visao)
 
     def resetar_camera_visao(self, visao: str) -> None:
@@ -278,15 +245,19 @@ class Navegador2D(QObject):
             return
         plane = self.planos.get(visao)
         if plane is not None:
-            if visao == "Coronal":
-                plane.SetNormal(0, 1, 0)
-            elif visao == "Sagital":
-                plane.SetNormal(1, 0, 0)
-            else:
-                plane.SetNormal(0, 0, 1)
-        _configurar_camera_padrao_visao(self.renderers_2d, self._escala_inicial_por_visao, visao, vol)
-        self.hud.atualizar_bussola()
-        self.hud.atualizar_overlays_viewport(visao)
+            plane.SetNormal((0, 1, 0) if visao == "Coronal" else ((1, 0, 0) if visao == "Sagital" else (0, 0, 1)))
+        _configurar_camera_padrao_visao(
+            self.renderers_2d, self._escala_inicial_por_visao, visao, vol, init_provisional_map=self._init_size_provisional
+        )
+        self._volume_sig_por_visao[visao] = extrair_assinatura_volume(
+            vol, self.hud._contexto_por_visao.get(visao, self.hud._contexto_serie)
+        )
+        self.hud.atualizar_bussola(); self.hud.atualizar_overlays_viewport(visao)
+
+    def validar_e_corrigir_camera(
+        self, visao: Optional[str] = None, *, contexto: str = "", forcar_mudanca_volume: bool = False
+    ) -> List[str]:
+        return validar_e_corrigir_camera_2d(self, visao=visao, contexto=contexto, forcar_mudanca_volume=forcar_mudanca_volume)
 
     def configurar_mpr(self, vtk_image: vtkImageData, renderers_2d: Dict[str, Any]) -> Dict[str, Any]:
         """Instancia `vtkImageResliceMapper`, `vtkImageSlice` e HUD nos 4 cantos para os renderers 2D."""
@@ -305,6 +276,7 @@ class Navegador2D(QObject):
         for d in (
             self.mappers, self.planos, self.atores, self.indicadores,
             self._escala_inicial_por_visao, self._volumes_por_visao, self._render_cfg_por_visao,
+            self._volume_sig_por_visao, self._init_size_provisional,
         ):
             d.clear()
         self.hud.limpar_atores_dicionarios()
@@ -321,7 +293,10 @@ class Navegador2D(QObject):
 
     def adicionar_visao_independente(self, nome_visao: str, vtk_image: vtkImageData, renderer: Any) -> None:
         renderer.RemoveAllViewProps()
-        for d in (self.mappers, self.planos, self.atores, self.indicadores, self._escala_inicial_por_visao):
+        for d in (
+            self.mappers, self.planos, self.atores, self.indicadores,
+            self._escala_inicial_por_visao, self._volume_sig_por_visao, self._init_size_provisional,
+        ):
             d.pop(nome_visao, None)
         self.hud.pop_visao(nome_visao)
         self.renderers_2d[nome_visao] = renderer
@@ -431,16 +406,25 @@ class Navegador2D(QObject):
             self.operador_reslice.dados = novo_vtk_image
         center = novo_vtk_image.GetCenter()
         for visao, mapper in self.mappers.items():
+            prev_sig = self._volume_sig_por_visao.get(visao)
             self._volumes_por_visao[visao] = novo_vtk_image
             mapper.SetInputData(novo_vtk_image)
             plane = self.planos[visao]
             plane.SetOrigin(center)
             mapper.SetSlicePlane(plane)
             try:
-                if visao in self.renderers_2d and self.renderers_2d[visao]:
-                    cam = self.renderers_2d[visao].GetActiveCamera()
-                    if cam:
+                rnd = self.renderers_2d.get(visao)
+                if rnd is not None:
+                    cam = rnd.GetActiveCamera()
+                    if cam is not None and prev_sig is not None:
+                        dx, dy, dz = (center[i] - prev_sig.center[i] for i in range(3))
+                        fp, pos = cam.GetFocalPoint(), cam.GetPosition()
+                        cam.SetFocalPoint(fp[0] + dx, fp[1] + dy, fp[2] + dz)
+                        cam.SetPosition(pos[0] + dx, pos[1] + dy, pos[2] + dz)
+                    elif cam is not None:
                         cam.SetFocalPoint(center)
+                    rnd.ResetCameraClippingRange()
             except RuntimeError:
                 continue
+        self.validar_e_corrigir_camera(contexto="troca_serie", forcar_mudanca_volume=True)
         self.hud.atualizar_todos_overlays()

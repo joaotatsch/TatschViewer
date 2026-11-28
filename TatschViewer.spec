@@ -88,6 +88,7 @@ HIDDEN_IMPORTS = [
     'navegacao',
     'navegacao.acoes_diretas_2d',
     'navegacao.atlas_overlay',
+    'navegacao.camera_watchdog',
     'navegacao.coordenador',
     'navegacao.disseccao_3d',
     'navegacao.ferramentas_base',
@@ -145,6 +146,7 @@ HIDDEN_IMPORTS = [
     'controladores.gerenciador_prefetch',
     'controladores.gerenciador_processamento',
     'controladores.presets_e_camera',
+    'controladores.sincronizacao_exibicao',
     'controladores.utils_disco',
 ]
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QDockWidget,
     QHBoxLayout,
@@ -102,6 +102,7 @@ class UIBuilder:
 
         runner = getattr(main_window, "task_runner", None)
         main_window.list_series = StudyBrowserWidget(main_window, task_runner=runner)
+        main_window.list_series.itemClicked.connect(main_window.gerenciador_arquivos.carregar_serie_selecionada)
         main_window.list_series.itemDoubleClicked.connect(main_window.gerenciador_arquivos.carregar_serie_selecionada)
 
         container_lateral = QWidget(main_window)
@@ -113,9 +114,22 @@ class UIBuilder:
         main_window.dock_series.setWidget(container_lateral)
         main_window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, main_window.dock_series)
         main_window.dock_series.visibilityChanged.connect(
-            lambda vis: main_window.btn_expandir_dock.setVisible(not vis)
-            if hasattr(main_window, "btn_expandir_dock")
-            else None
+            lambda vis: UIBuilder._on_painel_lateral_alterado(main_window, vis, atualizar_expandir=True)
+        )
+
+    @staticmethod
+    def _on_painel_lateral_alterado(
+        main_window: Any, visivel: bool, *, atualizar_expandir: bool = False
+    ) -> None:
+        if atualizar_expandir and hasattr(main_window, "btn_expandir_dock"):
+            main_window.btn_expandir_dock.setVisible(not visivel)
+        QTimer.singleShot(
+            0,
+            lambda: (
+                main_window.gerenciador_layouts.validar_cameras_visiveis(contexto="painel_lateral", render=True)
+                if (not getattr(main_window, "_fechando", False) and hasattr(main_window, "gerenciador_layouts"))
+                else None
+            ),
         )
 
     @staticmethod
@@ -168,6 +182,9 @@ class UIBuilder:
         dock.setWidget(sidebar)
         main_window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
         dock.hide()
+        dock.visibilityChanged.connect(
+            lambda vis: UIBuilder._on_painel_lateral_alterado(main_window, vis, atualizar_expandir=False)
+        )
         main_window.dock_atlas = dock
         main_window.atlas_sidebar = sidebar
 
