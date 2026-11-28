@@ -328,6 +328,9 @@ class UIBuilder:
         main_window.action_atalhos = main_window.menu_mais.addAction(tr("btn_atalhos"))
         main_window.action_atalhos.triggered.connect(main_window.mostrar_atalhos_clinicos)
 
+        main_window.action_config_mouse = main_window.menu_mais.addAction(tr("menu_config_mouse"))
+        main_window.action_config_mouse.triggered.connect(main_window.mostrar_configuracao_navegacao)
+
         main_window.action_dicas = main_window.menu_mais.addAction(tr("lbl_dicas_btn"))
         main_window.action_dicas.triggered.connect(main_window.mostrar_dicas_navegacao)
 
@@ -579,6 +582,8 @@ class UIBuilder:
             main_window.btn_mais.setToolTip(tr("tip_mais"))
         if hasattr(main_window, "action_atalhos"):
             main_window.action_atalhos.setText(tr("btn_atalhos"))
+        if hasattr(main_window, "action_config_mouse"):
+            main_window.action_config_mouse.setText(tr("menu_config_mouse"))
         if hasattr(main_window, "action_dicas"):
             main_window.action_dicas.setText(tr("lbl_dicas_btn"))
         if hasattr(main_window, "action_diag_hw"):

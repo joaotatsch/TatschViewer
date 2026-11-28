@@ -16,6 +16,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from core.navigation_bindings import (
+    MouseNavigationConfig,
+    preset_config,
+    save_navigation_config,
+)
+
 
 @dataclass(frozen=True)
 class ViewerStateSnapshot:
@@ -33,6 +39,7 @@ class ViewerStateSnapshot:
     window_level: float
     series_count: int
     active_jobs_count: int
+    navigation_profile: str = "ohif"
 
 
 class ViewerStore(QObject):
@@ -48,10 +55,15 @@ class ViewerStore(QObject):
     sync_scroll_changed = pyqtSignal(bool)
     overlays_visibility_changed = pyqtSignal(bool)
     window_level_changed = pyqtSignal(float, float)
+    navigation_config_changed = pyqtSignal(object)
     status_message_changed = pyqtSignal(str)
     jobs_changed = pyqtSignal(int)
 
-    def __init__(self, parent: Optional[QObject] = None) -> None:
+    def __init__(
+        self,
+        parent: Optional[QObject] = None,
+        navigation_config: Optional[MouseNavigationConfig] = None,
+    ) -> None:
         super().__init__(parent if isinstance(parent, QObject) else None)
         self.active_directory: str = ""
         self.series_list: List[Dict[str, Any]] = []
@@ -75,6 +87,9 @@ class ViewerStore(QObject):
 
         self.window_width: float = 2000.0
         self.window_level: float = 400.0
+        self.navigation_config: MouseNavigationConfig = (
+            navigation_config if navigation_config is not None else preset_config("ohif")
+        )
 
         self.active_jobs: Dict[str, str] = {}
 
@@ -159,6 +174,23 @@ class ViewerStore(QObject):
             self.window_level = wl_f
             self.window_level_changed.emit(ww_f, wl_f)
 
+    def get_navigation_config(self) -> MouseNavigationConfig:
+        return self.navigation_config
+
+    def set_navigation_config(
+        self,
+        config: MouseNavigationConfig,
+        *,
+        persist: bool = False,
+        config_path: Optional[str] = None,
+    ) -> None:
+        mudou = config != self.navigation_config
+        self.navigation_config = config
+        if persist:
+            save_navigation_config(config, config_path)
+        if mudou or persist:
+            self.navigation_config_changed.emit(config)
+
     def set_status_message(self, message: str) -> None:
         self.status_message_changed.emit(message)
 
@@ -190,4 +222,5 @@ class ViewerStore(QObject):
             window_level=self.window_level,
             series_count=len(self.series_list),
             active_jobs_count=len(self.active_jobs),
+            navigation_profile=self.navigation_config.profile,
         )

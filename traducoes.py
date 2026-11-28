@@ -510,6 +510,164 @@ class Tradutor:
             "preset_grupo_outros": {
                 "pt": "[Outros]",
                 "en": "[Other]"
+            },
+
+            # --- Configuração de Mouse e Navegação (navigation_settings_dialog.py) ---
+            "menu_config_mouse": {
+                "pt": "🖱️ Configurar Mouse e Navegação...",
+                "en": "🖱️ Configure Mouse & Navigation..."
+            },
+            "nav_dlg_titulo": {
+                "pt": "Configurar Mouse e Navegação",
+                "en": "Configure Mouse & Navigation"
+            },
+            "nav_grupo_perfil": {
+                "pt": "Perfil Rápido",
+                "en": "Quick Profile"
+            },
+            "nav_perfil_ohif": {
+                "pt": "OHIF (Padrão)",
+                "en": "OHIF (Default)"
+            },
+            "nav_perfil_radiant": {
+                "pt": "RadiAnt",
+                "en": "RadiAnt"
+            },
+            "nav_perfil_horos": {
+                "pt": "Horos / OsiriX",
+                "en": "Horos / OsiriX"
+            },
+            "nav_perfil_notebook": {
+                "pt": "Notebook / Trackpad",
+                "en": "Notebook / Trackpad"
+            },
+            "nav_perfil_custom": {
+                "pt": "Personalizado",
+                "en": "Custom"
+            },
+            "nav_desc_ohif": {
+                "pt": "Esq = Ferramenta Ativa · Dir = Zoom · Meio = Pan · Roda = Fatias · Ctrl+Roda = Zoom",
+                "en": "Left = Active Tool · Right = Zoom · Middle = Pan · Wheel = Slices · Ctrl+Wheel = Zoom"
+            },
+            "nav_desc_radiant": {
+                "pt": "Esq = Janelamento (W/L) · Dir = Zoom · Meio = Pan · Shift+Esq = Ferramenta · Roda = Fatias",
+                "en": "Left = Window/Level · Right = Zoom · Middle = Pan · Shift+Left = Active Tool · Wheel = Slices"
+            },
+            "nav_desc_horos": {
+                "pt": "Esq = Ferramenta Ativa · Dir = Pan · Shift+Esq = Janelamento · Ctrl+Esq = Zoom · Roda = Fatias",
+                "en": "Left = Active Tool · Right = Pan · Shift+Left = Window/Level · Ctrl+Left = Zoom · Wheel = Slices"
+            },
+            "nav_desc_notebook": {
+                "pt": "Esq = Ferramenta Ativa · Dir = Janelamento · Shift+Esq = Zoom · Ctrl+Esq = Pan · Roda = Fatias",
+                "en": "Left = Active Tool · Right = Window/Level · Shift+Left = Zoom · Ctrl+Left = Pan · Wheel = Slices"
+            },
+            "nav_desc_custom": {
+                "pt": "Mapeamento personalizado pelo usuário.",
+                "en": "Custom user mouse mapping."
+            },
+            "nav_grupo_botoes": {
+                "pt": "Mapeamento de Botões e Roda (2D)",
+                "en": "Mouse Buttons & Wheel Mapping (2D)"
+            },
+            "nav_trig_left_drag": {
+                "pt": "Botão Esquerdo (Arrastar):",
+                "en": "Left Button (Drag):"
+            },
+            "nav_trig_right_drag": {
+                "pt": "Botão Direito (Arrastar):",
+                "en": "Right Button (Drag):"
+            },
+            "nav_trig_middle_drag": {
+                "pt": "Botão do Meio (Arrastar):",
+                "en": "Middle Button (Drag):"
+            },
+            "nav_trig_shift_left_drag": {
+                "pt": "Shift + Botão Esquerdo:",
+                "en": "Shift + Left Button:"
+            },
+            "nav_trig_ctrl_left_drag": {
+                "pt": "Ctrl + Botão Esquerdo:",
+                "en": "Ctrl + Left Button:"
+            },
+            "nav_trig_wheel": {
+                "pt": "Roda do Mouse (Scroll):",
+                "en": "Mouse Wheel (Scroll):"
+            },
+            "nav_trig_ctrl_wheel": {
+                "pt": "Ctrl + Roda do Mouse:",
+                "en": "Ctrl + Mouse Wheel:"
+            },
+            "nav_act_active_tool": {
+                "pt": "Ferramenta Ativa (Normal / Régua / Elipse / Mira / Bisturi)",
+                "en": "Active Tool (Normal / Ruler / Ellipse / Crosshair / Scalpel)"
+            },
+            "nav_act_window_level": {
+                "pt": "Janelamento Direto (WW/WL)",
+                "en": "Direct Window/Level (WW/WL)"
+            },
+            "nav_act_zoom": {
+                "pt": "Zoom Contínuo",
+                "en": "Continuous Zoom"
+            },
+            "nav_act_pan": {
+                "pt": "Pan (Mover Imagem)",
+                "en": "Pan (Move Viewport)"
+            },
+            "nav_act_stack_scroll": {
+                "pt": "Navegar Fatias (Arrastar Vertical)",
+                "en": "Stack Scroll (Vertical Drag)"
+            },
+            "nav_whl_scroll_slices": {
+                "pt": "Navegar Fatias",
+                "en": "Scroll Slices"
+            },
+            "nav_whl_zoom": {
+                "pt": "Zoom In / Out",
+                "en": "Zoom In / Out"
+            },
+            "nav_whl_slab_thickness": {
+                "pt": "Espessura MIP / Slab",
+                "en": "MIP / Slab Thickness"
+            },
+            "nav_aviso_sem_active_tool": {
+                "pt": "⚠️ Atenção: nenhuma combinação está vinculada a \"Ferramenta Ativa\". Ferramentas da barra (Régua, Elipse, Crosshair, Reslice, Bisturi e Semente) não poderão ser acionadas até que você vincule ao menos um botão.",
+                "en": "⚠️ Warning: no mouse binding is assigned to \"Active Tool\". Toolbar tools (Ruler, Ellipse, Crosshair, Reslice, Scalpel, Seed) cannot be used until at least one button is bound to it."
+            },
+            "nav_grupo_ergonomia": {
+                "pt": "Sensibilidade e Ergonomia",
+                "en": "Sensitivity & Ergonomics"
+            },
+            "nav_lbl_wl_sens": {
+                "pt": "Sensibilidade Janelamento (W/L):",
+                "en": "Window/Level Sensitivity:"
+            },
+            "nav_lbl_zoom_sens": {
+                "pt": "Sensibilidade Zoom:",
+                "en": "Zoom Sensitivity:"
+            },
+            "nav_lbl_drag_thresh": {
+                "pt": "Limiar de Arraste (clique vs arraste):",
+                "en": "Drag Threshold (click vs drag):"
+            },
+            "nav_chk_invert_wheel": {
+                "pt": "Inverter direção da Roda do Mouse",
+                "en": "Invert Mouse Wheel direction"
+            },
+            "nav_chk_invert_zoom": {
+                "pt": "Inverter direção do Zoom",
+                "en": "Invert Zoom direction"
+            },
+            "nav_btn_restaurar": {
+                "pt": "Restaurar Padrão",
+                "en": "Restore Defaults"
+            },
+            "nav_btn_aplicar": {
+                "pt": "Aplicar",
+                "en": "Apply"
+            },
+            "nav_msg_aplicado": {
+                "pt": "Configuração de mouse aplicada ({perfil}).",
+                "en": "Mouse navigation settings applied ({perfil})."
             }
         }
 

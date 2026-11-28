@@ -270,26 +270,26 @@ class FerramentaNormal(FerramentaBase):
         if getattr(filtro, "arrastando_janelamento", False):
             dx = event.position().x() - filtro.ultimo_pos_x
             dy = event.position().y() - filtro.ultimo_pos_y
-            ator = filtro.navegador_2d.atores.get(filtro.nome_visao)
-            if ator:
-                ww_atual = ator.GetProperty().GetColorWindow()
-                wl_atual = ator.GetProperty().GetColorLevel()
-                sensibilidade = 2.0
-                novo_ww = max(1.0, ww_atual + dx * sensibilidade)
-                novo_wl = wl_atual - dy * sensibilidade
-
-                shift_ativo = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-                if filtro.nome_visao in _VISOES_MPR and not shift_ativo:
-                    for v_mpr in ("Axial", "Coronal", "Sagital"):
-                        if v_mpr in filtro.navegador_2d.atores:
-                            filtro.navegador_2d.atualizar_janelamento(v_mpr, novo_ww, novo_wl)
-                    filtro._renderizar_seguro()
-                else:
-                    filtro.navegador_2d.atualizar_janelamento(filtro.nome_visao, novo_ww, novo_wl)
-                    _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
-
-                if filtro.janelamento_callback:
-                    filtro.janelamento_callback(novo_ww, novo_wl)
+            shift_ativo = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            if hasattr(filtro, "_executar_janelamento_direto"):
+                filtro._executar_janelamento_direto(dx, dy, shift_individual=shift_ativo)
+            else:
+                ator = filtro.navegador_2d.atores.get(filtro.nome_visao)
+                if ator:
+                    ww_atual = ator.GetProperty().GetColorWindow()
+                    wl_atual = ator.GetProperty().GetColorLevel()
+                    novo_ww = max(1.0, ww_atual + dx * 2.0)
+                    novo_wl = wl_atual - dy * 2.0
+                    if filtro.nome_visao in _VISOES_MPR and not shift_ativo:
+                        for v_mpr in ("Axial", "Coronal", "Sagital"):
+                            if v_mpr in filtro.navegador_2d.atores:
+                                filtro.navegador_2d.atualizar_janelamento(v_mpr, novo_ww, novo_wl)
+                        filtro._renderizar_seguro()
+                    else:
+                        filtro.navegador_2d.atualizar_janelamento(filtro.nome_visao, novo_ww, novo_wl)
+                        _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
+                    if filtro.janelamento_callback:
+                        filtro.janelamento_callback(novo_ww, novo_wl)
             filtro.ultimo_pos_x = event.position().x()
             filtro.ultimo_pos_y = event.position().y()
             return True
@@ -297,16 +297,19 @@ class FerramentaNormal(FerramentaBase):
         # Zoom pelo botão esquerdo (atalho Z)
         if getattr(filtro, "arrastando_zoom", False):
             dy = event.position().y() - filtro.ultimo_pos_y
-            renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
-            if renderer:
-                cam = renderer.GetActiveCamera()
-                if cam:
-                    fator = max(0.25, min(4.0, 1.0 + dy * 0.008))
-                    cam.SetParallelScale(max(1.0, cam.GetParallelScale() * fator))
-                    renderer.ResetCameraClippingRange()
-                    if hasattr(filtro.navegador_2d, "atualizar_overlays_viewport"):
-                        filtro.navegador_2d.atualizar_overlays_viewport(filtro.nome_visao)
-                    _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
+            if hasattr(filtro, "_executar_zoom_direto"):
+                filtro._executar_zoom_direto(dy)
+            else:
+                renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
+                if renderer:
+                    cam = renderer.GetActiveCamera()
+                    if cam:
+                        fator = max(0.25, min(4.0, 1.0 + dy * 0.008))
+                        cam.SetParallelScale(max(1.0, cam.GetParallelScale() * fator))
+                        renderer.ResetCameraClippingRange()
+                        if hasattr(filtro.navegador_2d, "atualizar_overlays_viewport"):
+                            filtro.navegador_2d.atualizar_overlays_viewport(filtro.nome_visao)
+                        _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
             filtro.ultimo_pos_x = event.position().x()
             filtro.ultimo_pos_y = event.position().y()
             return True
@@ -315,36 +318,39 @@ class FerramentaNormal(FerramentaBase):
         if getattr(filtro, "arrastando_pan", False):
             dx = event.position().x() - filtro.ultimo_pos_x
             dy = event.position().y() - filtro.ultimo_pos_y
-            renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
-            if renderer:
-                cam = renderer.GetActiveCamera()
-                h = max(1, filtro.interactor.height())
-                if cam:
-                    mm_por_px = (2.0 * cam.GetParallelScale()) / float(h)
-                    pos_c = cam.GetPosition()
-                    foc = cam.GetFocalPoint()
-                    up = cam.GetViewUp()
-                    proj_v = (foc[0] - pos_c[0], foc[1] - pos_c[1], foc[2] - pos_c[2])
-                    p_mag = max(1e-9, (proj_v[0] ** 2 + proj_v[1] ** 2 + proj_v[2] ** 2) ** 0.5)
-                    u_mag = max(1e-9, (up[0] ** 2 + up[1] ** 2 + up[2] ** 2) ** 0.5)
-                    pn = (proj_v[0] / p_mag, proj_v[1] / p_mag, proj_v[2] / p_mag)
-                    un = (up[0] / u_mag, up[1] / u_mag, up[2] / u_mag)
-                    right = (
-                        pn[1] * un[2] - pn[2] * un[1],
-                        pn[2] * un[0] - pn[0] * un[2],
-                        pn[0] * un[1] - pn[1] * un[0],
-                    )
-                    shift_x = -dx * mm_por_px
-                    shift_y = dy * mm_por_px
-                    delta = (
-                        right[0] * shift_x + un[0] * shift_y,
-                        right[1] * shift_x + un[1] * shift_y,
-                        right[2] * shift_x + un[2] * shift_y,
-                    )
-                    cam.SetPosition(pos_c[0] + delta[0], pos_c[1] + delta[1], pos_c[2] + delta[2])
-                    cam.SetFocalPoint(foc[0] + delta[0], foc[1] + delta[1], foc[2] + delta[2])
-                    renderer.ResetCameraClippingRange()
-                    _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
+            if hasattr(filtro, "_executar_pan_direto"):
+                filtro._executar_pan_direto(dx, dy)
+            else:
+                renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
+                if renderer:
+                    cam = renderer.GetActiveCamera()
+                    h = max(1, filtro.interactor.height())
+                    if cam:
+                        mm_por_px = (2.0 * cam.GetParallelScale()) / float(h)
+                        pos_c = cam.GetPosition()
+                        foc = cam.GetFocalPoint()
+                        up = cam.GetViewUp()
+                        proj_v = (foc[0] - pos_c[0], foc[1] - pos_c[1], foc[2] - pos_c[2])
+                        p_mag = max(1e-9, (proj_v[0] ** 2 + proj_v[1] ** 2 + proj_v[2] ** 2) ** 0.5)
+                        u_mag = max(1e-9, (up[0] ** 2 + up[1] ** 2 + up[2] ** 2) ** 0.5)
+                        pn = (proj_v[0] / p_mag, proj_v[1] / p_mag, proj_v[2] / p_mag)
+                        un = (up[0] / u_mag, up[1] / u_mag, up[2] / u_mag)
+                        right = (
+                            pn[1] * un[2] - pn[2] * un[1],
+                            pn[2] * un[0] - pn[0] * un[2],
+                            pn[0] * un[1] - pn[1] * un[0],
+                        )
+                        shift_x = -dx * mm_por_px
+                        shift_y = dy * mm_por_px
+                        delta = (
+                            right[0] * shift_x + un[0] * shift_y,
+                            right[1] * shift_x + un[1] * shift_y,
+                            right[2] * shift_x + un[2] * shift_y,
+                        )
+                        cam.SetPosition(pos_c[0] + delta[0], pos_c[1] + delta[1], pos_c[2] + delta[2])
+                        cam.SetFocalPoint(foc[0] + delta[0], foc[1] + delta[1], foc[2] + delta[2])
+                        renderer.ResetCameraClippingRange()
+                        _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
             filtro.ultimo_pos_x = event.position().x()
             filtro.ultimo_pos_y = event.position().y()
             return True

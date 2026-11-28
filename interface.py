@@ -53,8 +53,10 @@ class MainWindow(QMainWindow):
         self.resize(1200, 800)
         self.setAcceptDrops(True)
 
-        # Inicializa store central e gerenciadores com injeção explícita
-        self.store = ViewerStore(self)
+        # Inicializa store central (carregando mapeamento de mouse salvo) e gerenciadores com injeção explícita
+        from core.navigation_bindings import load_navigation_config
+
+        self.store = ViewerStore(self, navigation_config=load_navigation_config())
         self.store.status_message_changed.connect(self.on_status_mensagem)
         self.render_scheduler = RenderScheduler(interval_ms=16, parent=self)
         self.thread_manager = ThreadManager(self)
@@ -215,12 +217,19 @@ class MainWindow(QMainWindow):
 
         dialog.exec()
 
+    def mostrar_configuracao_navegacao(self) -> None:
+        from ui.navigation_settings_dialog import NavigationSettingsDialog
+
+        dialog = NavigationSettingsDialog(self.store, parent=self)
+        dialog.exec()
+
     def mostrar_atalhos_clinicos(self) -> None:
+        from PyQt6.QtWidgets import QHBoxLayout, QPushButton
         from ui.textos_e_estilos import QSS_DIALOGO_CLINICO
 
         dialog = QDialog(self)
         dialog.setWindowTitle(tr("lbl_atalhos_titulo"))
-        dialog.resize(620, 480)
+        dialog.resize(640, 500)
         dialog.setStyleSheet(QSS_DIALOGO_CLINICO)
 
         layout = QVBoxLayout(dialog)
@@ -229,9 +238,16 @@ class MainWindow(QMainWindow):
         label_texto.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(label_texto, 1)
 
+        rodape = QHBoxLayout()
+        btn_mouse = QPushButton(tr("menu_config_mouse"), dialog)
+        btn_mouse.clicked.connect(lambda: (dialog.accept(), self.mostrar_configuracao_navegacao()))
+        rodape.addWidget(btn_mouse)
+        rodape.addStretch(1)
+
         button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
         button_box.accepted.connect(dialog.accept)
-        layout.addWidget(button_box)
+        rodape.addWidget(button_box)
+        layout.addLayout(rodape)
         dialog.exec()
 
     def mostrar_diagnostico_hardware(self) -> None:
