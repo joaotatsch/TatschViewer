@@ -237,7 +237,7 @@ class GerenciadorLayouts:
         else:
             self.store.set_status_message(f"Layout alterado para: {modo_destino}")
 
-    def on_visualizacao_changed(self, modo: str) -> None:
+    def on_visualizacao_changed(self, modo: str, *, render: bool = True) -> None:
         coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
         if coord_exib is None:
             return
@@ -263,12 +263,13 @@ class GerenciadorLayouts:
                 if not quadrante.isHidden():
                     if primeiro_visivel is None:
                         primeiro_visivel = quadrante
-                    inter = getattr(quadrante, "interactor", None)
-                    if inter is not None and inter.GetRenderWindow():
-                        try:
-                            inter.GetRenderWindow().Render()
-                        except Exception:
-                            pass
+                    if render:
+                        inter = getattr(quadrante, "interactor", None)
+                        if inter is not None and inter.GetRenderWindow():
+                            try:
+                                inter.GetRenderWindow().Render()
+                            except Exception:
+                                pass
         if primeiro_visivel is not None and (
             getattr(self.main_window, "active_quadrante", None) is None
             or getattr(self.main_window.active_quadrante, "isHidden", lambda: True)()
@@ -320,13 +321,15 @@ class GerenciadorLayouts:
             if not quad.isHidden() and inter is not None and inter.GetRenderWindow():
                 inter.GetRenderWindow().Render()
 
-    def on_sync_scroll_toggled(self, checked: bool) -> None:
+    def on_sync_scroll_toggled(self, checked: bool, *, render: bool = True) -> None:
         self.sincronizacao_ativa = bool(checked)
         self.store.set_sync_scroll(self.sincronizacao_ativa)
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is not None and hasattr(coord_nav, "navegador_2d"):
             if hasattr(coord_nav.navegador_2d, "set_sync_indicador"):
                 coord_nav.navegador_2d.set_sync_indicador(self.sincronizacao_ativa)
+        if not render:
+            return
         coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
         layout_ativo = getattr(coord_exib, "widget_layout_ativo", None) if coord_exib else None
         for quad in getattr(layout_ativo, "visoes", {}).values():

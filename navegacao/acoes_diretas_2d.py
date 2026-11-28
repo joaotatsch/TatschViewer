@@ -9,6 +9,7 @@ import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.navigation_bindings import MouseNavigationConfig
+from core.volume_bridge import obter_scalar_range_rapido
 
 
 def calcular_sensibilidade_wl_efetiva(
@@ -63,9 +64,9 @@ def _obter_contexto_wl_filtro(filtro: Any, ww_atual: float) -> Tuple[str, Option
             pass
 
     vol = nav.obter_volume_visao(filtro.nome_visao) if (nav is not None and hasattr(nav, "obter_volume_visao")) else getattr(nav, "volume_ativo", None)
-    if vol is not None and hasattr(vol, "GetScalarRange"):
+    if vol is not None:
         try:
-            r_min, r_max = vol.GetScalarRange()
+            r_min, r_max = obter_scalar_range_rapido(vol)
             span = float(r_max) - float(r_min)
             if span > 0.0:
                 return "MR", span

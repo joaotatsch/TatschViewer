@@ -44,6 +44,7 @@ class ThreadCarregamento(QThread):
                 self.series_id,
                 slice_index=self.slice_index,
                 trace_id=self.trace_id if (not self.prefetch and not self.silencioso) else None,
+                is_prefetch=bool(self.prefetch or self.silencioso),
             )
             if self.prefetch:
                 self.prefetch_concluido.emit(resultado, self.series_id)

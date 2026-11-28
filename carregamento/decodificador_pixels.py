@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from carregamento.fast_dicom_io import decodificar_fatia_raw_fast
 from carregamento.mr_dtype_rescale import (
     DECODE_SPECIFIC_TAGS,
     aplicar_rescale_array as _aplicar_rescale_array,
@@ -27,6 +28,7 @@ from carregamento.mr_dtype_rescale import (
     requer_promocao_dtype as _requer_promocao_dtype,
 )
 from carregamento.mr_series_split import extrair_b_value, extrair_echo_time, extrair_temporal_pos
+from core.io_gate import wait_while_foreground_busy
 
 logger = logging.getLogger(__name__)
 
@@ -144,38 +146,38 @@ def decodificar_fatia_sitk_fallback(caminho: str) -> Optional[np.ndarray]:
 
 
 def decodificar_fatia_1pass(
-    caminho: str,
-    out: Optional[np.ndarray] = None,
-    *,
-    decode_stats: Optional[Dict[str, Any]] = None,
+    caminho: str, out: Optional[np.ndarray] = None, *,
+    decode_stats: Optional[Dict[str, Any]] = None, is_mr: Optional[bool] = None, try_raw_fast: bool = True,
 ) -> Tuple[Optional[np.ndarray], bool]:
-    """Decodifica 1 fatia DICOM via fast-path `np.frombuffer` ou fallback pydicom/SimpleITK."""
+    """Decodifica 1 fatia DICOM via fast-path binário `readinto` ou fallback pydicom/SimpleITK."""
+    if try_raw_fast:
+        raw_fast = decodificar_fatia_raw_fast(caminho, out=out, is_mr=is_mr)
+        if raw_fast is not None:
+            if decode_stats is not None:
+                decode_stats["path"] = "fast_path_buffer"
+            return raw_fast, False
+
     import pydicom
 
     try:
-        ds = pydicom.dcmread(caminho, force=True, specific_tags=list(DECODE_SPECIFIC_TAGS))
+        ds = pydicom.dcmread(caminho, force=True, defer_size="1 KB", specific_tags=list(DECODE_SPECIFIC_TAGS))
         tsuid = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
         is_compressed = bool(getattr(tsuid, "is_compressed", False))
-        is_mr = str(getattr(ds, "Modality", "") or "").strip().upper() == "MR"
+        mr_flag = bool(is_mr) if is_mr is not None else (str(getattr(ds, "Modality", "") or "").strip().upper() == "MR")
 
         if not is_compressed:
-            fast = decodificar_fatia_uncompressed_fast(ds, is_mr=is_mr, out=out)
+            fast = decodificar_fatia_uncompressed_fast(ds, is_mr=mr_flag, out=out)
             if fast is not None:
                 if decode_stats is not None:
                     decode_stats["path"] = "fast_path_buffer"
                 return fast, False
-
         try:
             raw = np.asarray(ds.pixel_array)
-            used_fallback = False
             if decode_stats is not None:
                 decode_stats["path"] = "pydicom_compressed" if is_compressed else "pydicom_pixel_array"
         except Exception as exc_dec:
             if is_compressed:
-                logger.debug(
-                    "TransferSyntax comprimida (%s) em '%s'; usando fallback SimpleITK/GDCM: %s",
-                    tsuid, os.path.basename(caminho), exc_dec,
-                )
+                logger.debug("TransferSyntax comprimida (%s) em '%s'; fallback SimpleITK/GDCM: %s", tsuid, os.path.basename(caminho), exc_dec)
             if decode_stats is not None:
                 decode_stats["path"] = "sitk_fallback"
             return decodificar_fatia_sitk_fallback(caminho), True
@@ -183,8 +185,8 @@ def decodificar_fatia_1pass(
         if raw.ndim == 3 and raw.shape[0] == 1:
             raw = raw[0]
         if raw.ndim == 2:
-            raw = _aplicar_rescale_array(raw, ds, is_mr=is_mr)
-        return raw, used_fallback
+            raw = _aplicar_rescale_array(raw, ds, is_mr=mr_flag)
+        return raw, False
     except Exception:
         if decode_stats is not None:
             decode_stats["path"] = "sitk_fallback"
@@ -192,9 +194,7 @@ def decodificar_fatia_1pass(
 
 
 def carregar_arquivo_unico_ou_multiframe(
-    caminho: str,
-    *,
-    decode_stats: Optional[Dict[str, Any]] = None,
+    caminho: str, *, decode_stats: Optional[Dict[str, Any]] = None,
 ) -> Tuple[np.ndarray, List[float], Tuple[float, ...], Tuple[float, ...], bool]:
     """Carrega DICOM único (Enhanced/Multi-frame ou single-slice 2D) com fallback comprimido."""
     import pydicom
@@ -237,9 +237,7 @@ def carregar_arquivo_unico_ou_multiframe(
         img_sitk = sitk.ReadImage(caminho)
         arr = _normalizar_multiframe_array(sitk.GetArrayFromImage(img_sitk), num_frames, dtype_rgb=np.int16)
         if arr.ndim == 3 and (num_frames == 1 or arr.shape[0] == num_frames):
-            spacing = list(img_sitk.GetSpacing())
-            origin = tuple(float(v) for v in img_sitk.GetOrigin())
-            direction = tuple(float(v) for v in img_sitk.GetDirection())
+            spacing, origin, direction = list(img_sitk.GetSpacing()), tuple(float(v) for v in img_sitk.GetOrigin()), tuple(float(v) for v in img_sitk.GetDirection())
             if len(spacing) < 3:
                 spacing.extend([1.0] * (3 - len(spacing)))
             if len(origin) < 3:
@@ -253,8 +251,7 @@ def carregar_arquivo_unico_ou_multiframe(
         logger.warning("SimpleITK falhou em arquivo único/multi-frame (%s); usando pydicom.", exc)
 
     ds = pydicom.dcmread(caminho, force=True)
-    arr = _normalizar_multiframe_array(np.asarray(ds.pixel_array), num_frames, dtype_rgb=np.float32)
-    arr = _aplicar_rescale_array(arr, ds, is_mr=is_mr)
+    arr = _aplicar_rescale_array(_normalizar_multiframe_array(np.asarray(ds.pixel_array), num_frames, dtype_rgb=np.float32), ds, is_mr=is_mr)
     sp, orig, dir_lps = extrair_geometria_pydicom(ds)
     if decode_stats is not None:
         decode_stats["decode_path"] = "multiframe" if num_frames > 1 else ("pydicom_compressed" if is_compressed else "pydicom_pixel_array")
@@ -307,27 +304,24 @@ def isolar_subgrupo_volumetrico(
 
 
 def decodificar_pilha_1pass(
-    arquivos_limpos: List[str],
-    ds_ref: Any,
-    is_mr: bool,
-    z_pos_por_arquivo: Dict[str, float],
-    *,
-    decode_stats: Optional[Dict[str, Any]] = None,
+    arquivos_limpos: List[str], ds_ref: Any, is_mr: bool, z_pos_por_arquivo: Dict[str, float],
+    *, decode_stats: Optional[Dict[str, Any]] = None, is_prefetch: bool = False,
 ) -> Tuple[np.ndarray, List[float], Tuple[float, ...], Tuple[float, ...], List[str], bool]:
     """Lê fatias em 1 passagem em buffer pré-alocado preservando dtype preciso (`float32`/`uint16`/`int32`) em RM."""
     import pydicom
 
-    used_compressed = False
-    path_counts: Counter[str] = Counter()
-    fb_lock = threading.Lock()
-    n_slices = len(arquivos_limpos)
+    used_compressed, path_counts, fb_lock, n_slices = False, Counter[str](), threading.Lock(), len(arquivos_limpos)
+    ref_tsuid = getattr(getattr(ds_ref, "file_meta", None), "TransferSyntaxUID", None)
+    try_raw_fast = not bool(getattr(ref_tsuid, "is_compressed", False))
+    n_workers = 2 if is_prefetch else min(6, max(2, (os.cpu_count() or 4) // 2))
 
     def _dec(arq: str, out_buf: Optional[np.ndarray] = None) -> Tuple[Optional[np.ndarray], bool]:
+        if is_prefetch:
+            wait_while_foreground_busy()
         st: Dict[str, Any] = {}
-        arr_r, fb_r = decodificar_fatia_1pass(arq, out=out_buf, decode_stats=st)
-        p_tag = str(st.get("path") or ("sitk_fallback" if fb_r else "fast_path_buffer"))
+        arr_r, fb_r = decodificar_fatia_1pass(arq, out=out_buf, decode_stats=st, is_mr=is_mr, try_raw_fast=try_raw_fast)
         with fb_lock:
-            path_counts[p_tag] += 1
+            path_counts[str(st.get("path") or ("sitk_fallback" if fb_r else "fast_path_buffer"))] += 1
         return arr_r, fb_r
 
     fatia0, fb0 = _dec(arquivos_limpos[0])
@@ -387,7 +381,7 @@ def decodificar_pilha_1pass(
                     mismatches.append((idx, arq, arr_sl))
 
         if restantes:
-            with concurrent.futures.ThreadPoolExecutor() as executor:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=n_workers) as executor:
                 list(executor.map(_preencher_fatia, restantes))
 
         if promoted:
@@ -422,7 +416,7 @@ def decodificar_pilha_1pass(
                     used_compressed = True
             return arq, arr_sl
 
-        with concurrent.futures.ThreadPoolExecutor() as executor:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=n_workers) as executor:
             resultados_fb = list(executor.map(_ler_fallback, arquivos_limpos))
         arquivos_limpos, fatias_fb = isolar_subgrupo_volumetrico(resultados_fb)
         np_array = np.ascontiguousarray(normalizar_volume_dtype(np.stack(fatias_fb, axis=0), is_mr=is_mr))

@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from carregamento.thumbnails import gerar_thumbnail_bytes_dicom, gerar_thumbnail_bytes_sitk
+from core.io_gate import is_foreground_load_active
 from core.load_profiler import get_load_profiler
 from core.study_grouping import agrupar_series_por_estudo, numero_serie_sort_key
 from core.task_runner import TaskContext, TaskRunner
@@ -200,7 +201,7 @@ class StudyBrowserWidget(QTreeWidget):
         self._thumb_queue: List[Tuple[str, str]] = []
         self._thumb_in_flight = self._thumb_generation = self._thumb_total = 0
         self._thumb_max_concurrent: int = 2
-        self._thumb_started = self._thumb_bg_marked = False
+        self._thumb_started = self._thumb_bg_marked = self._thumb_paused = False
         self._thumb_t0: float = 0.0
         self._thumb_fallback_timer = QTimer(self)
         self._thumb_fallback_timer.setSingleShot(True)
@@ -224,7 +225,7 @@ class StudyBrowserWidget(QTreeWidget):
         self._thumb_generation += 1
         self._thumb_queue.clear()
         self._thumb_in_flight = self._thumb_total = 0
-        self._thumb_started = False
+        self._thumb_started = self._thumb_paused = False
         if self._thumb_bg_marked:
             self._thumb_bg_marked = False
             get_load_profiler().mark_background_end("thumbnails")
@@ -295,22 +296,22 @@ class StudyBrowserWidget(QTreeWidget):
         if self._series_items:
             self.setCurrentRow(0)
         if self._thumb_queue and self._task_runner is not None:
-            # Aguarda renderização da 1ª série (`iniciar_fila_thumbnails`); fallback de segurança 1.5s
             self._thumb_fallback_timer.start(1500)
 
+    def pausar_fila_thumbnails(self) -> None:
+        self._thumb_paused = True; self._thumb_fallback_timer.stop()
+
     def iniciar_fila_thumbnails(self, max_concurrent: int = 2) -> None:
-        """Libera a fila de thumbnails após o primeiro render com concorrência controlada."""
         self._thumb_fallback_timer.stop()
-        self._thumb_max_concurrent = max(1, int(max_concurrent))
+        self._thumb_paused, self._thumb_max_concurrent = False, max(1, int(max_concurrent))
         if not self._thumb_queue or self._task_runner is None:
             return
         if not self._thumb_started:
-            self._thumb_started = True
-            self._thumb_t0 = time.perf_counter()
+            self._thumb_started, self._thumb_t0 = True, time.perf_counter()
         self._drenar_fila_thumbnails()
 
     def _drenar_fila_thumbnails(self) -> None:
-        if self._task_runner is None:
+        if self._task_runner is None or self._thumb_paused or is_foreground_load_active():
             return
         gen = self._thumb_generation
         thumb_fn = self._dicom_thumb_fn

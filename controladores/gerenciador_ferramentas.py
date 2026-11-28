@@ -103,6 +103,8 @@ class GerenciadorFerramentas:
         for nome_visao, quadrante in visoes.items():
             if ignorar_3d and is_4up and nome_visao == "3D":
                 continue
+            if hasattr(quadrante, "isHidden") and quadrante.isHidden():
+                continue
             inter = getattr(quadrante, "interactor", None)
             if inter is not None and inter.GetRenderWindow():
                 try:
@@ -179,18 +181,24 @@ class GerenciadorFerramentas:
             nav2d.set_modo_esquerdo_indicador(modo_esq)
         self._renderizar_visoes_ativas(ignorar_3d=True)
 
-    def on_preset_changed(self, chave_preset: Any) -> None:
-        aplicar_preset_clinico_ou_mr(self.main_window, self.store, chave_preset, self.aplicar_ww_wl)
+    def on_preset_changed(self, chave_preset: Any, *, render: bool = True) -> None:
+        aplicar_preset_clinico_ou_mr(
+            self.main_window,
+            self.store,
+            chave_preset,
+            lambda ww, wl: self.aplicar_ww_wl(ww, wl, render=render),
+        )
 
     aplicar_preset_por_nome = on_preset_changed
 
-    def aplicar_ww_wl(self, ww: float, wl: float) -> None:
+    def aplicar_ww_wl(self, ww: float, wl: float, *, render: bool = True) -> None:
         try:
             self.store.set_window_level(ww, wl)
             coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
             if coord_nav is not None and getattr(coord_nav, "navegador_2d", None):
                 coord_nav.navegador_2d.aplicar_preset(ww, wl)
-            self._renderizar_visoes_ativas(ignorar_3d=True)
+            if render:
+                self._renderizar_visoes_ativas(ignorar_3d=True)
         except Exception:
             logger.exception("Falha ao propagar WW/WL nas telas ativas")
             self.store.set_status_message("Falha ao propagar preset nas telas ativas.")

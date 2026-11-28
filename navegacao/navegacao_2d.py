@@ -17,6 +17,7 @@ from vtkmodules.vtkImagingCore import vtkImageInterpolator
 from vtkmodules.vtkRenderingCore import vtkImageSlice
 from vtkmodules.vtkRenderingImage import vtkImageResliceMapper
 
+from core.volume_bridge import obter_scalar_range_rapido
 from exibicao.hardware_profile import HardwareTier, get_active_hardware_profile
 from navegacao.hud_2d import GerenciadorHud2D
 
@@ -38,9 +39,9 @@ def configurar_renderizacao_2d_modalidade(
     interp = vtkImageInterpolator()
     if is_mr:
         r_min = 0.0
-        if vtk_image is not None and hasattr(vtk_image, "GetScalarRange"):
+        if vtk_image is not None:
             try:
-                r_min = float(vtk_image.GetScalarRange()[0])
+                r_min = float(obter_scalar_range_rapido(vtk_image)[0])
             except Exception:
                 r_min = 0.0
         interp.SetOutValue(min(0.0, r_min))
@@ -145,6 +146,7 @@ class Navegador2D(QObject):
         self.renderers_2d: Dict[str, Any] = {}
         self._observadores = []
         self._escala_inicial_por_visao: Dict[str, float] = {}
+        self._render_cfg_por_visao: Dict[str, Tuple[int, str]] = {}
 
         self.hud = GerenciadorHud2D(self)
         self.meta_actors = self.hud.meta_actors
@@ -167,13 +169,17 @@ class Navegador2D(QObject):
     def definir_contexto_serie(self, prop_dicom: Dict[str, Any], visao: Optional[str] = None) -> None:
         """Atualiza contexto de série no HUD e recalibra `OutValue`/interpolação 2D (CT vs MR)."""
         self.hud.definir_contexto_serie(prop_dicom, visao=visao)
-        mod = str((prop_dicom or {}).get("Modality", "CT") or "CT")
+        mod = str((prop_dicom or {}).get("Modality", "CT") or "CT").strip().upper()
         alvos = [visao] if visao is not None else list(self.mappers.keys())
         for nome_v in alvos:
             if nome_v in self.mappers and nome_v in self.atores:
-                configurar_renderizacao_2d_modalidade(
-                    self.mappers[nome_v], self.atores[nome_v], self.obter_volume_visao(nome_v), modalidade=mod
-                )
+                vol = self.obter_volume_visao(nome_v)
+                chave_cfg = (id(vol), mod)
+                if self._render_cfg_por_visao.get(nome_v) != chave_cfg:
+                    configurar_renderizacao_2d_modalidade(
+                        self.mappers[nome_v], self.atores[nome_v], vol, modalidade=mod
+                    )
+                    self._render_cfg_por_visao[nome_v] = chave_cfg
 
     def obter_volume_visao(self, visao: str) -> Any:
         return self._volumes_por_visao.get(visao, self.volume_ativo)
@@ -218,7 +224,9 @@ class Navegador2D(QObject):
         ator.GetProperty().SetColorWindow(2000)
         ator.GetProperty().SetColorLevel(400)
         ctx = self.hud._contexto_por_visao.get(nome_plano, self.hud._contexto_serie)
-        configurar_renderizacao_2d_modalidade(mapper, ator, vtk_image, modalidade=_modalidade_de_volume_ou_ctx(vtk_image, ctx))
+        mod_inicial = _modalidade_de_volume_ou_ctx(vtk_image, ctx)
+        configurar_renderizacao_2d_modalidade(mapper, ator, vtk_image, modalidade=mod_inicial)
+        self._render_cfg_por_visao[nome_plano] = (id(vtk_image), mod_inicial)
         self.atores[nome_plano] = ator
         renderer.AddActor(ator)
 
@@ -281,7 +289,10 @@ class Navegador2D(QObject):
             self._remover_atores_visao(nome_plano, renderer)
 
         self.renderers_2d = renderers_2d
-        for d in (self.mappers, self.planos, self.atores, self.indicadores, self._escala_inicial_por_visao, self._volumes_por_visao):
+        for d in (
+            self.mappers, self.planos, self.atores, self.indicadores,
+            self._escala_inicial_por_visao, self._volumes_por_visao, self._render_cfg_por_visao,
+        ):
             d.clear()
         self.hud.limpar_atores_dicionarios()
 

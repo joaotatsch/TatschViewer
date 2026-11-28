@@ -95,8 +95,23 @@ class Layout4Up(QWidget):
             self.aplicar_modo_visualizacao(self.modo_atual)
 
     def aplicar_modo_visualizacao(self, modo: str) -> None:
+        modo_norm = "4-up" if modo not in ("1-up", "3-up", "3-up-1plus2", "3d") else modo
+        if self.quadrante_maximizado is None and self.modo_atual == modo_norm:
+            esperados = (
+                ("Axial",) if modo_norm == "1-up" else
+                ("Axial", "Coronal", "Sagital") if modo_norm in ("3-up", "3-up-1plus2") else
+                ("3D",) if modo_norm == "3d" else
+                ("Axial", "Coronal", "Sagital", "3D")
+            )
+            if all(not self.visoes[k].isHidden() for k in esperados) and all(
+                self.visoes[k].isHidden() for k in self.visoes if k not in esperados
+            ):
+                for k in esperados:
+                    self.visoes[k].garantir_interactor_inicializado()
+                return
+
         self.quadrante_maximizado = None
-        self.modo_atual = modo
+        self.modo_atual = modo_norm
         self._limpar_grade()
 
         if modo == "1-up":

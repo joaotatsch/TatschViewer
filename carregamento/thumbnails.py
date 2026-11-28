@@ -11,6 +11,7 @@ from typing import Any, Optional, Tuple
 
 import numpy as np
 
+from carregamento.fast_dicom_io import decodificar_fatia_raw_fast
 from carregamento.mr_dtype_rescale import DECODE_SPECIFIC_TAGS, decodificar_fatia_uncompressed_fast
 
 logger = logging.getLogger(__name__)
@@ -44,10 +45,13 @@ def _normalizar_thumbnail_2d(
 
 
 def _ler_fatia_rapida_pydicom(caminho_arquivo: str) -> Optional[np.ndarray]:
+    raw_fast = decodificar_fatia_raw_fast(caminho_arquivo, is_mr=False)
+    if raw_fast is not None:
+        return raw_fast
     try:
         import pydicom
 
-        ds = pydicom.dcmread(caminho_arquivo, force=True, specific_tags=list(DECODE_SPECIFIC_TAGS))
+        ds = pydicom.dcmread(caminho_arquivo, force=True, defer_size="1 KB", specific_tags=list(DECODE_SPECIFIC_TAGS))
         tsuid = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
         if not bool(getattr(tsuid, "is_compressed", False)):
             fast = decodificar_fatia_uncompressed_fast(ds, is_mr=False)

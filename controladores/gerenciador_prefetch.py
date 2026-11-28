@@ -16,6 +16,7 @@ from PyQt6.QtCore import QObject, Qt, QThread, QTimer
 
 from carregamento import CoordenadorCarregamento
 from carregamento.threads_carregamento import ThreadCarregamento
+from core.io_gate import is_foreground_load_active
 from core.load_profiler import get_load_profiler
 from core.memory_cache import MemoryBudgetCache
 from core.protocols import ViewerShellProtocol, as_qobject
@@ -66,6 +67,29 @@ class GerenciadorPrefetchECache:
     ) -> None:
         self.main_window, self.store = main_window, store
         self._on_cursor_espera, self._on_erro_carregamento = on_cursor_espera, on_erro_carregamento
+        self._prefetch_pending_id: Optional[str] = None
+        self._prefetch_timer = QTimer(as_qobject(main_window))
+        self._prefetch_timer.setSingleShot(True)
+        self._prefetch_timer.timeout.connect(self._disparar_prefetch_agendado)
+
+    def cancelar_prefetch_agendado(self) -> None:
+        self._prefetch_pending_id = None
+        self._prefetch_timer.stop()
+
+    def agendar_cache_preditivo(self, series_id_atual: str, delay_ms: int = 1200) -> None:
+        """Adia o prefetch preditivo para evitar disputa de disco/CPU durante troca ativa de séries."""
+        self._prefetch_pending_id = series_id_atual
+        self._prefetch_timer.start(max(100, int(delay_ms)))
+
+    def _disparar_prefetch_agendado(self) -> None:
+        sid = self._prefetch_pending_id
+        self._prefetch_pending_id = None
+        if not sid:
+            return
+        if is_foreground_load_active():
+            self.agendar_cache_preditivo(sid, delay_ms=600)
+            return
+        self.iniciar_cache_preditivo(sid)
 
     def sincronizar_buffers_vivos(self, active_series_id: str = "") -> None:
         buffers = getattr(self.main_window, "buffers_vivos", None)
@@ -83,18 +107,14 @@ class GerenciadorPrefetchECache:
                 buffers.pop(k, None)
 
     def registrar_cache_serie(
-        self,
-        series_id: str,
-        resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]],
-        is_active: bool = False,
-        pin_owner: Optional[str] = None,
+        self, series_id: str, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]],
+        is_active: bool = False, pin_owner: Optional[str] = None,
     ) -> None:
         cache = getattr(self.main_window, "cache_series", None)
         if isinstance(cache, MemoryBudgetCache):
             np_arr = resultado_tupla[2] if len(resultado_tupla) > 2 else None
             nbytes = int(np_arr.nbytes) if hasattr(np_arr, "nbytes") else None
-            owner = pin_owner if pin_owner is not None else ("active" if is_active else None)
-            cache.put(series_id, resultado_tupla, nbytes=nbytes, pin_owner=owner)
+            cache.put(series_id, resultado_tupla, nbytes=nbytes, pin_owner=pin_owner if pin_owner is not None else ("active" if is_active else None))
         else:
             if not isinstance(cache, dict):
                 self.main_window.cache_series = {}
@@ -110,10 +130,9 @@ class GerenciadorPrefetchECache:
         self.sincronizar_buffers_vivos(active_series_id=series_id if is_active else "")
 
     def iniciar_cache_preditivo(self, series_id_atual: str) -> None:
-        if not hasattr(self.main_window, "list_series") or self.main_window.list_series is None:
+        if is_foreground_load_active() or not getattr(self.main_window, "list_series", None):
             return
-        prox_item = None
-        total_itens = self.main_window.list_series.count()
+        prox_item, total_itens = None, self.main_window.list_series.count()
         for i in range(total_itens):
             dados = self.main_window.list_series.item(i).data(Qt.ItemDataRole.UserRole)
             if dados and dados.get("id") == series_id_atual:
@@ -125,8 +144,7 @@ class GerenciadorPrefetchECache:
             return
         prox_id, arquivos = dados_prox.get("id"), dados_prox.get("files")
         if (
-            not prox_id
-            or not arquivos
+            not prox_id or not arquivos
             or prox_id in getattr(self.main_window, "cache_series", {})
             or prox_id in self.main_window.thread_manager.threads_prefetch
         ):
@@ -135,9 +153,7 @@ class GerenciadorPrefetchECache:
         if isinstance(cache, MemoryBudgetCache) and not cache.can_prefetch(estimated_bytes=len(arquivos) * 512 * 512 * 2):
             logger.info("Prefetch adiado para '%s' por orçamento de memória RAM.", prox_id)
             return
-        thread = ThreadCarregamento(
-            CoordenadorCarregamento(), arquivos, prox_id, prefetch=True, slice_index=dados_prox.get("slice_index")
-        )
+        thread = ThreadCarregamento(CoordenadorCarregamento(), arquivos, prox_id, prefetch=True, slice_index=dados_prox.get("slice_index"))
         profiler = get_load_profiler()
         profiler.mark_background_start("prefetch")
         thread.prefetch_concluido.connect(self.on_prefetch_concluido)
@@ -145,7 +161,6 @@ class GerenciadorPrefetchECache:
         thread.finished.connect(lambda: profiler.mark_background_end("prefetch"))
         thread.finished.connect(lambda t=thread: self.main_window.thread_manager.cleanup_thread(t))
         thread.finished.connect(thread.deleteLater)
-
         self.main_window.thread_manager.threads_prefetch[prox_id] = thread
         thread.start(QThread.Priority.IdlePriority)
 
@@ -154,9 +169,7 @@ class GerenciadorPrefetchECache:
         self.main_window.thread_manager.threads_prefetch.pop(series_id, None)
 
     def on_prefetch_promovido(
-        self,
-        resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]],
-        series_id: str,
+        self, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]], series_id: str,
         on_concluido: Callable[[Tuple[Any, Any, Any, Dict[str, Any]], str], None],
     ) -> None:
         self._on_cursor_espera(False)
@@ -164,21 +177,13 @@ class GerenciadorPrefetchECache:
         on_concluido(resultado_tupla, series_id)
 
     def _montar_volume_no_quadrante(
-        self,
-        quadrante: Any,
-        series_id: str,
-        resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]],
-        from_cache: bool,
+        self, quadrante: Any, series_id: str, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]], from_cache: bool,
     ) -> None:
         if not _quadrante_ativo_no_layout(self.main_window, quadrante):
-            logger.debug(
-                "Quadrante alvo já destruído ou fora do layout ativo; resultado de '%s' preservado apenas em cache.",
-                series_id,
-            )
+            logger.debug("Quadrante alvo fora do layout ativo; resultado de '%s' preservado em cache.", series_id)
             if series_id and not from_cache:
                 self.registrar_cache_serie(series_id, resultado_tupla, is_active=False)
             return
-
         try:
             nome_visao = quadrante.label.text()
         except RuntimeError:
@@ -186,7 +191,6 @@ class GerenciadorPrefetchECache:
                 self.registrar_cache_serie(series_id, resultado_tupla, is_active=False)
             return
         vtk_image, sitk_image, np_view, prop_dicom = resultado_tupla
-
         if series_id:
             self.store.set_viewport_series(nome_visao, series_id)
             if from_cache:
@@ -194,19 +198,14 @@ class GerenciadorPrefetchECache:
                     self.main_window.cache_series.pin(series_id, nome_visao)
             else:
                 self.registrar_cache_serie(series_id, resultado_tupla, is_active=False, pin_owner=nome_visao)
-
         if not hasattr(self.main_window, "buffers_vivos"):
             self.main_window.buffers_vivos = {}
-
         if getattr(self.main_window, "coordenador_navegacao", None) is None:
             from navegacao import CoordenadorNavegacao
 
-            self.main_window.coordenador_navegacao = CoordenadorNavegacao(
-                as_qobject(self.main_window), viewer_host=self.main_window
-            )
+            self.main_window.coordenador_navegacao = CoordenadorNavegacao(as_qobject(self.main_window), viewer_host=self.main_window)
             self.main_window.coordenador_navegacao.inicializar_visualizacao(
-                vtk_image,
-                self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,
+                vtk_image, self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,
                 janelamento_callback=self.main_window.gerenciador_ferramentas.on_mouse_janelamento_changed,
                 espessura_callback=self.main_window.gerenciador_ferramentas.on_mouse_espessura_changed,
             )
@@ -214,16 +213,12 @@ class GerenciadorPrefetchECache:
                 self.main_window.coordenador_navegacao.navegador_3d.atualizar_transfer_functions(500.0, 150.0)
             self.main_window.buffers_vivos[nome_visao] = (sitk_image, np_view, vtk_image)
             return
-
         try:
             self.main_window.coordenador_navegacao.inicializar_tela_dinamica(
-                nome_visao,
-                vtk_image,
-                quadrante,
+                nome_visao, vtk_image, quadrante,
                 self.main_window.gerenciador_ferramentas.on_mouse_janelamento_changed,
                 self.main_window.gerenciador_ferramentas.on_mouse_espessura_changed,
             )
-
             from exibicao.formatador_hud import formatar_texto_hud
 
             nav2d_dyn = self.main_window.coordenador_navegacao.navegador_2d
@@ -232,9 +227,7 @@ class GerenciadorPrefetchECache:
                 nav2d_dyn.definir_contexto_serie(prop_dicom, visao=nome_visao)
             if "WindowWidth" in prop_dicom and "WindowCenter" in prop_dicom:
                 try:
-                    nav2d_dyn.atualizar_janelamento(
-                        nome_visao, float(prop_dicom["WindowWidth"]), float(prop_dicom["WindowCenter"])
-                    )
+                    nav2d_dyn.atualizar_janelamento(nome_visao, float(prop_dicom["WindowWidth"]), float(prop_dicom["WindowCenter"]))
                 except (TypeError, ValueError):
                     pass
             if hasattr(nav2d_dyn, "atualizar_overlays_viewport"):
@@ -245,7 +238,6 @@ class GerenciadorPrefetchECache:
         except RuntimeError:
             logger.debug("Quadrante '%s' destruído durante montagem de '%s'.", nome_visao, series_id)
             return
-
         self.main_window.buffers_vivos[nome_visao] = (sitk_image, np_view, vtk_image)
         QTimer.singleShot(100, gc.collect)
 
@@ -254,24 +246,14 @@ class GerenciadorPrefetchECache:
             return
         series_id = str(dados_serie.get("id") or "")
         if series_id and series_id in getattr(self.main_window, "cache_series", {}):
-            self._montar_volume_no_quadrante(
-                quadrante, series_id, self.main_window.cache_series[series_id], from_cache=True
-            )
+            self._montar_volume_no_quadrante(quadrante, series_id, self.main_window.cache_series[series_id], from_cache=True)
             return
-
         arquivos = dados_serie.get("files")
         if not arquivos:
             return
-
-        thread_isolada = ThreadCarregamento(
-            CoordenadorCarregamento(), arquivos, series_id, slice_index=dados_serie.get("slice_index")
-        )
+        thread_isolada = ThreadCarregamento(CoordenadorCarregamento(), arquivos, series_id, slice_index=dados_serie.get("slice_index"))
         self.main_window.thread_manager.threads_isoladas.append(thread_isolada)
-
-        def on_loaded(res: Tuple[Any, Any, Any, Dict[str, Any]], q: Any = quadrante) -> None:
-            self._montar_volume_no_quadrante(q, series_id, res, from_cache=False)
-
-        thread_isolada.resultado.connect(on_loaded)
+        thread_isolada.resultado.connect(lambda res, q=quadrante: self._montar_volume_no_quadrante(q, series_id, res, from_cache=False))
         thread_isolada.erro_carregamento.connect(self._on_erro_carregamento)
         self.main_window.thread_manager.active_threads.append(thread_isolada)
         thread_isolada.finished.connect(lambda t=thread_isolada: self.main_window.thread_manager.cleanup_thread(t))
@@ -340,24 +322,33 @@ def enriquecer_hud_e_aplicar_protocolo(
     protocolo = HangingProtocolEngine().select_protocol(series_carregadas, meta_enriquecida)
     modo_layout_alvo = protocolo.layout_mode if meta_enriquecida.get("virtual") else "3-up-1plus2"
 
+    def _call_no_render(fn: Any, *args: Any) -> None:
+        try:
+            fn(*args, render=False)
+        except TypeError:
+            fn(*args)
+
     if hasattr(main_window, "coordenador_exibicao") and hasattr(main_window.coordenador_exibicao, "widget_layout_ativo"):
         main_window.coordenador_exibicao.show()
-        main_window.setCentralWidget(main_window.coordenador_exibicao)
+        if not hasattr(main_window, "centralWidget") or main_window.centralWidget() is not main_window.coordenador_exibicao:
+            main_window.setCentralWidget(main_window.coordenador_exibicao)
         if not getattr(main_window, "_layout_explicitamente_escolhido", False):
             logger.info("Hanging Protocol selecionado: %s -> %s", protocolo.id, modo_layout_alvo)
             if modo_layout_alvo in ("1-up", "3-up", "3-up-1plus2", "4-up", "3d"):
-                main_window.gerenciador_layouts.on_visualizacao_changed(modo_layout_alvo)
+                _call_no_render(main_window.gerenciador_layouts.on_visualizacao_changed, modo_layout_alvo)
             else:
                 main_window.gerenciador_layouts.alterar_layout_modo(modo_layout_alvo)
-            if getattr(main_window, "btn_sync_scroll", None) is not None:
-                main_window.btn_sync_scroll.setChecked(protocolo.sync_scroll)
+            btn_sync = getattr(main_window, "btn_sync_scroll", None)
+            if btn_sync is not None:
+                if bool(btn_sync.isChecked()) != bool(protocolo.sync_scroll):
+                    btn_sync.setChecked(protocolo.sync_scroll)
             else:
-                main_window.gerenciador_layouts.on_sync_scroll_toggled(protocolo.sync_scroll)
+                _call_no_render(main_window.gerenciador_layouts.on_sync_scroll_toggled, protocolo.sync_scroll)
 
     is_mr_ui = meta_enriquecida.get("Modality", "") == "MR"
     ww_3d, wl_3d = 500.0, 150.0
     if protocolo.default_preset and not is_mr_ui:
-        main_window.gerenciador_ferramentas.aplicar_preset_por_nome(protocolo.default_preset)
+        _call_no_render(main_window.gerenciador_ferramentas.aplicar_preset_por_nome, protocolo.default_preset)
         from ui.config_presets import obter_preset_clinico
 
         p_cfg = obter_preset_clinico(protocolo.default_preset)
@@ -365,9 +356,9 @@ def enriquecer_hud_e_aplicar_protocolo(
             ww_3d, wl_3d = float(p_cfg["ww"]), float(p_cfg["wl"])
     elif "WindowWidth" in meta_enriquecida and "WindowCenter" in meta_enriquecida:
         ww_3d, wl_3d = float(meta_enriquecida["WindowWidth"]), float(meta_enriquecida["WindowCenter"])
-        main_window.gerenciador_ferramentas.aplicar_ww_wl(ww_3d, wl_3d)
+        _call_no_render(main_window.gerenciador_ferramentas.aplicar_ww_wl, ww_3d, wl_3d)
     elif not is_mr_ui:
-        main_window.gerenciador_ferramentas.aplicar_preset_por_nome("angio_tc")
+        _call_no_render(main_window.gerenciador_ferramentas.aplicar_preset_por_nome, "angio_tc")
 
     coord_nav_atual = main_window.coordenador_navegacao
     if coord_nav_atual is not None:
@@ -380,9 +371,8 @@ def enriquecer_hud_e_aplicar_protocolo(
                     coord_nav_atual.definir_preset_3d(None)
                 if hasattr(coord_nav_atual, "definir_transfer_3d"):
                     coord_nav_atual.definir_transfer_3d(ww_3d, wl_3d, is_mr=True)
-        elif protocolo.preset_3d in ("angio", "dsa", "anatomico"):
-            if hasattr(coord_nav_atual, "definir_preset_3d"):
-                coord_nav_atual.definir_preset_3d(protocolo.preset_3d)
+        elif protocolo.preset_3d in ("angio", "dsa", "anatomico") and hasattr(coord_nav_atual, "definir_preset_3d"):
+            coord_nav_atual.definir_preset_3d(protocolo.preset_3d)
         elif hasattr(coord_nav_atual, "definir_transfer_3d"):
             coord_nav_atual.definir_transfer_3d(ww_3d, wl_3d, is_mr=False)
         if hasattr(coord_nav_atual, "navegador_2d") and hasattr(coord_nav_atual.navegador_2d, "atualizar_todos_overlays"):
@@ -399,10 +389,12 @@ def enriquecer_hud_e_aplicar_protocolo(
     if hasattr(main_window.coordenador_exibicao.widget_layout_ativo, "visoes"):
         primeiro_visivel, primeiro_rw_renderizado = None, None
         for quadrante in main_window.coordenador_exibicao.widget_layout_ativo.visoes.values():
-            if not quadrante.isHidden() and primeiro_visivel is None:
+            if quadrante.isHidden():
+                continue
+            if primeiro_visivel is None:
                 primeiro_visivel = quadrante
             interactor = getattr(quadrante, "interactor", None)
-            if not quadrante.isHidden() and interactor is not None and interactor.GetRenderWindow():
+            if interactor is not None and interactor.GetRenderWindow():
                 rw = interactor.GetRenderWindow()
                 rw.Render()
                 n_vp_render += 1
@@ -421,7 +413,7 @@ def enriquecer_hud_e_aplicar_protocolo(
         profiler.finish_series_load(trace_id, log_summary=True, modality=str(meta_enriquecida.get("Modality", "") or ""))
 
     list_series_w = getattr(main_window, "list_series", None)
-    if list_series_w is not None and hasattr(list_series_w, "iniciar_fila_thumbnails"):
+    if not is_foreground_load_active() and list_series_w is not None and hasattr(list_series_w, "iniciar_fila_thumbnails"):
         list_series_w.iniciar_fila_thumbnails(max_concurrent=2)
 
     def _deferred_update_3d() -> None:

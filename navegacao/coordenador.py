@@ -184,6 +184,7 @@ class CoordenadorNavegacao(QObject):
         janelamento_callback: Optional[Callable[[float, float], None]] = None,
         espessura_callback: Optional[Callable[[float], None]] = None,
         trace_id: Optional[str] = None,
+        render_inicial: bool = True,
     ) -> None:
         """
         Distribui o volume para os quadrantes 2D e configura o 3D apenas quando visível
@@ -214,7 +215,7 @@ class CoordenadorNavegacao(QObject):
                 if primeiro_rw is None and hasattr(quadrante, "interactor") and quadrante.interactor:
                     primeiro_rw = quadrante.interactor.GetRenderWindow()
 
-        if primeiro_rw is not None:
+        if render_inicial and primeiro_rw is not None and is_profile_pending(get_active_hardware_profile()):
             detect_hardware_profile(primeiro_rw)
 
         self.navegador_2d.configurar_mpr(vtk_image, renderers_2d)
@@ -263,6 +264,9 @@ class CoordenadorNavegacao(QObject):
                 f"MPR setup ({len(renderers_2d)} viewports 2D)",
                 accumulate=True,
             )
+
+        if not render_inicial:
+            return
 
         t_render_ini = time.perf_counter()
         n_rend = 0

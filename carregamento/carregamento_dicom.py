@@ -99,6 +99,7 @@ class CarregadorDicom:
         ignorar_cache: bool = False,
         slice_index: Optional[Dict[str, Dict[str, Any]]] = None,
         trace_id: Optional[str] = None,
+        is_prefetch: bool = False,
     ) -> Tuple[Any, Any, Any, Dict[str, Any]]:
         """Carrega uma série DICOM em 1 passagem (buffer pré-alocado + zero cópia VTK + SimpleITK lazy)."""
         if not isinstance(diretorio_ou_arquivos, list) or not diretorio_ou_arquivos:
@@ -108,8 +109,8 @@ class CarregadorDicom:
         self._last_reused_scan_index = False
 
         profiler = get_load_profiler()
-        owns_trace = trace_id is None
-        tid = profiler.begin_series_load(series_id or "serie") if owns_trace else trace_id
+        owns_trace = (trace_id is None) and (not is_prefetch)
+        tid = profiler.begin_series_load(series_id or "serie") if owns_trace else (trace_id or "")
 
         prefixo = self._caminho_cache_raw(diretorio_ou_arquivos, series_id)
         t_cache = time.perf_counter()
@@ -230,7 +231,12 @@ class CarregadorDicom:
             np_array = normalizar_volume_dtype(np_array, is_mr=is_mr, ds_ref=ds_ref)
         else:
             np_array, spacing, origin, direction, arquivos_limpos, used_fb = decodificar_pilha_1pass(
-                arquivos_limpos, ds_ref, is_mr, z_pos_por_arquivo, decode_stats=decode_stats
+                arquivos_limpos,
+                ds_ref,
+                is_mr,
+                z_pos_por_arquivo,
+                decode_stats=decode_stats,
+                is_prefetch=is_prefetch,
             )
             self._last_used_compressed_fallback = used_fb
 

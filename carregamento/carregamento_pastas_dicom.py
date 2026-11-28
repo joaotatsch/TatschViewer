@@ -13,6 +13,7 @@ import numpy as np
 import pydicom
 from pydicom.tag import Tag
 
+from carregamento.fast_dicom_io import ler_meta_dicom_rapido
 from carregamento.mr_series_split import (
     TAG_B_VALUE_STD,
     TAG_GE_B_VALUE,
@@ -78,11 +79,16 @@ def _parse_int_safe(val: Any, default: int = 0) -> int:
 
 @profiler_time
 def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
+    fast_meta = ler_meta_dicom_rapido(caminho)
+    if fast_meta is not None:
+        fast_meta["_fast_bin"] = True
+        return fast_meta
     try:
         ds = pydicom.dcmread(
             caminho,
             stop_before_pixels=True,
             force=True,
+            defer_size="1 KB",
             specific_tags=list(SCAN_SPECIFIC_TAGS),
         )
         uid = getattr(ds, "SeriesInstanceUID", "")
@@ -265,9 +271,9 @@ class CarregadorPastasDicom:
         grupos: Dict[Tuple[str, Any, bool], List[Dict[str, Any]]] = {}
 
         t_hdr = time.perf_counter()
-        n_workers = 1
-        with concurrent.futures.ThreadPoolExecutor() as executor:
-            n_workers = int(getattr(executor, "_max_workers", os.cpu_count() or 1))
+        n_workers = min(8, max(4, os.cpu_count() or 4))
+        fast_bin_hits = 0
+        with concurrent.futures.ThreadPoolExecutor(max_workers=n_workers) as executor:
             futures = [executor.submit(_ler_meta_rapido, f) for f in arquivos]
             total = len(futures)
             processados = 0
@@ -279,6 +285,8 @@ class CarregadorPastasDicom:
 
                 processados += 1
                 if res:
+                    if res.pop("_fast_bin", False):
+                        fast_bin_hits += 1
                     grupos.setdefault((res["uid"], res["iop"], res["scout"]), []).append(res)
                 if progress_callback and processados % 25 == 0:
                     if not progress_callback(processados, total):
@@ -293,7 +301,7 @@ class CarregadorPastasDicom:
             trace_id,
             "header_scan",
             hdr_ms,
-            f"{len(arquivos)} arq · {avg_ms:.2f} ms/arq · {n_workers} workers",
+            f"{len(arquivos)} arq · {avg_ms:.2f} ms/arq · {n_workers} workers · bin={fast_bin_hits}/{len(arquivos)}",
             workers=n_workers,
             index_cache_hit=False,
         )
