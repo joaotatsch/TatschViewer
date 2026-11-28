@@ -139,7 +139,22 @@ class MultiButtonToolButton(QToolButton):
     def retraduzir(self) -> None:
         self.setText(tr(self._label_key))
         self._atualizar_tooltip()
+        self.updateGeometry()
         self.update()
+
+    def sizeHint(self) -> QSize:
+        sz = super().sizeHint()
+        n = len(self._bound_buttons)
+        extra_badges = (n * 15 + max(0, n - 1) * 2 + 4) if n > 0 else 0
+        extra_menu = 16 if (self._split_menu and self.menu() is not None) else 0
+        min_text = 0
+        if self.toolButtonStyle() != Qt.ToolButtonStyle.ToolButtonIconOnly and self.text():
+            min_text = self.fontMetrics().horizontalAdvance(self.text()) + 6
+        base_min = 28 + min_text + extra_badges + extra_menu
+        return QSize(max(sz.width(), base_min), max(sz.height(), 30))
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
 
     def _atualizar_tooltip(self) -> None:
         titulo = str(tr(self._tooltip_key))
@@ -191,7 +206,7 @@ class MultiButtonToolButton(QToolButton):
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-            right_limit = float(self.width()) - 2.0
+            right_limit = float(self.width()) - 3.0
             if self._split_menu and self.menu() is not None:
                 opt = QStyleOptionToolButton()
                 self.initStyleOption(opt)
@@ -204,7 +219,7 @@ class MultiButtonToolButton(QToolButton):
                         self,
                     )
                     if mrect.isValid():
-                        right_limit = float(mrect.left()) - 2.0
+                        right_limit = float(mrect.left()) - 3.0
                         cx = float(mrect.center().x()) + 0.5
                         cy = float(mrect.center().y()) + 0.5
                         tri = QPolygonF(
@@ -219,21 +234,22 @@ class MultiButtonToolButton(QToolButton):
                         painter.drawPolygon(tri)
 
             if self._bound_buttons:
-                badge_w = 13.0
-                badge_h = 16.0
-                gap = 1.5
+                badge_w = 14.0
+                badge_h = 18.0
+                gap = 2.0
                 n = len(self._bound_buttons)
                 total_w = n * badge_w + max(0, n - 1) * gap
                 start_x = max(1.0, right_limit - total_w - 1.0)
                 y = max(1.0, (float(self.height()) - badge_h) * 0.5)
+                border_cols = {"left": "#00a8ff", "middle": "#10b981", "right": "#f59e0b"}
 
                 for idx, b_id in enumerate(self._bound_buttons):
                     svg_key = _MOUSE_SVG_KEYS.get(b_id, "mouse_left")
                     rect = QRectF(start_x + idx * (badge_w + gap), y, badge_w, badge_h)
-                    painter.setPen(QPen(QColor("#243044"), 0.7))
-                    painter.setBrush(QBrush(QColor(11, 15, 23, 215)))
+                    painter.setPen(QPen(QColor(border_cols.get(b_id, "#334155")), 0.85))
+                    painter.setBrush(QBrush(QColor(11, 15, 23, 235)))
                     painter.drawRoundedRect(rect, 3.5, 3.5)
-                    svg_rect = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+                    svg_rect = rect.adjusted(1.0, 0.8, -1.0, -0.8)
                     svg_renderer = obter_svg_renderer_toolbar(svg_key)
                     if svg_renderer is not None:
                         svg_renderer.render(painter, svg_rect)

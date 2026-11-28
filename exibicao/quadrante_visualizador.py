@@ -132,7 +132,7 @@ class QuadranteVisualizador(QFrame):
 
     def _posicionar_widgets_flutuantes(self) -> None:
         self.label.adjustSize()
-        self.label.move(12, max(8, self.height() - self.label.height() - 64))
+        self.label.move(12, max(8, self.height() - self.label.height() - 72))
         self.label.raise_()
 
         self._hover_controls.adjustSize()

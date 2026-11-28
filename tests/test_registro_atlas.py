@@ -450,3 +450,67 @@ def test_fase_b_bspline_elastico_limites_seguros_recorte_e_cancelamento() -> Non
 
     with pytest.raises(TaskCancelledError):
         registrar_atlas_rigido_afim(ct, geom, modality="CT", include_bspline=True, token=token, progress_cb=_cancel_bspline)
+
+
+def test_registro_ct_realista_com_pescoco_e_rinofaringe_sem_vazamento_base_cranio() -> None:
+    """
+    Usa o template CT MNI152 real (`scct` em HU) estendido inferiormente com pescoço, partes
+    moles faríngeas, via aérea (-950 HU), mesa (170 HU) e rotação/translação:
+    - Valida registro CT-to-CT Rígido+Afim e Elástico B-Spline (`Dice >= 0.88`).
+    - Garante ZERO vazamento abaixo da base do crânio / rinofaringe (`z_pat < z_foramen_gt - 4 mm`),
+      em osso (`> 300 HU`) ou em seios aéreos (`< -500 HU`).
+    """
+    import SimpleITK as sitk
+    from core.atlas_mni_builder import carregar_brain_mask_mni152, carregar_template_ct_hu_mni152
+
+    ct_real = carregar_template_ct_hu_mni152().astype(np.float32)
+    bm_real = carregar_brain_mask_mni152() > 0
+    masks = carregar_mascaras_mni152()
+
+    # Estende inferiormente 32 mm (16 fatias) com pescoço + rinofaringe + mesa
+    ct_ext = np.pad(ct_real, ((16, 0), (0, 0), (0, 0)), constant_values=-1024.0)
+    bm_ext = np.pad(bm_real, ((16, 0), (0, 0), (0, 0)), constant_values=False)
+    yy, xx = np.ogrid[:109, :91]
+    for kz in range(20):
+        neck = ((yy - 44) ** 2 / 24 ** 2 + (xx - 45) ** 2 / 22 ** 2) <= 1.0
+        air_bg = ct_ext[kz] < -500.0
+        ct_ext[kz][neck & air_bg] = 42.0
+        ct_ext[kz][((yy - 54) ** 2 / 4 ** 2 + (xx - 45) ** 2 / 5 ** 2) <= 1.0] = -950.0
+    ct_ext[:, 10:15, 10:80] = 170.0  # mesa posterior
+
+    img_src = sitk.GetImageFromArray(ct_ext)
+    img_src.SetSpacing((2.0, 2.0, 2.0))
+    img_src.SetOrigin((90.0, 126.0, -104.0))
+    img_src.SetDirection((-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0))
+    bm_src = sitk.GetImageFromArray(bm_ext.astype(np.uint8))
+    bm_src.CopyInformation(img_src)
+
+    tx = sitk.Euler3DTransform()
+    tx.SetCenter((0.0, 14.0, 12.0))
+    tx.SetRotation(np.deg2rad(5.0), 0.0, np.deg2rad(10.0))
+    tx.SetTranslation((-8.0, 6.0, -4.0))
+
+    ref_size, ref_sp = (112, 120, 104), (2.0, 2.0, 2.0)
+    ref_orig, ref_dir = (-112.0, -120.0, -110.0), (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    pat_ct = np.rint(
+        sitk.GetArrayFromImage(sitk.Resample(img_src, ref_size, tx, sitk.sitkLinear, ref_orig, ref_sp, ref_dir, -1024.0, sitk.sitkFloat32))
+    ).astype(np.int16)
+    gt_brain = sitk.GetArrayFromImage(
+        sitk.Resample(bm_src, ref_size, tx, sitk.sitkNearestNeighbor, ref_orig, ref_sp, ref_dir, 0, sitk.sitkUInt8)
+    ) > 0
+    geom = VolumeGeometry.create(ref_sp, ref_orig, ref_dir)
+
+    mni_bm = carregar_brain_mask_mni152()
+    res_lin = registrar_atlas_rigido_afim(pat_ct, geom, modality="CT", include_bspline=False)
+    res_el = registrar_atlas_rigido_afim(pat_ct, geom, modality="CT", include_bspline=True)
+    dice_lin = _dice(res_lin.get_or_project_mask("_bm", mni_bm) > 0, gt_brain)
+    dice_el = _dice(res_el.get_or_project_mask("_bm", mni_bm) > 0, gt_brain)
+    assert dice_lin >= 0.88, f"Dice CT-to-CT Rígido+Afim baixo: {dice_lin:.4f}"
+    assert dice_el >= 0.88, f"Dice CT-to-CT Elástico baixo: {dice_el:.4f}"
+
+    gt_min_z = int(np.min(np.where(gt_brain)[0]))
+    for layer_id in (LAYER_NEURO_PENFIELD, LAYER_ASPECTS, LAYER_ARTERIAL):
+        proj = res_el.get_or_project_mask(layer_id, masks[layer_id])
+        assert int(np.count_nonzero(proj[: max(0, gt_min_z - 3)])) == 0, f"{layer_id} vazou abaixo do forame magno"
+        assert int(np.count_nonzero((proj > 0) & (pat_ct > 300))) == 0, f"{layer_id} vazou sobre osso"
+        assert int(np.count_nonzero((proj > 0) & (pat_ct < -500))) == 0, f"{layer_id} vazou sobre ar/seios"

@@ -1,18 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
-  <defs>
-    <clipPath id="mouse-body-l">
-      <rect x="5" y="2.5" width="14" height="19" rx="7" ry="7"/>
-    </clipPath>
-  </defs>
-  <!-- Corpo base sutil -->
+  <!-- Corpo do mouse clínico sem clipPath para evitar vazamento em TinySVG -->
   <rect x="5" y="2.5" width="14" height="19" rx="7" ry="7" fill="#18212e"/>
-  <!-- Botão esquerdo preenchido em azul #00a8ff -->
-  <rect x="5" y="2.5" width="7" height="9" fill="#00a8ff" clip-path="url(#mouse-body-l)"/>
-  <!-- Divisórias -->
-  <line x1="12" y1="2.5" x2="12" y2="11.5" stroke="#dbe4f0" stroke-width="1.5"/>
-  <line x1="5" y1="11.5" x2="19" y2="11.5" stroke="#dbe4f0" stroke-width="1.5"/>
+  <!-- Botão esquerdo preenchido em azul #00a8ff seguindo exatamente o arco superior esquerdo -->
+  <path d="M 12 2.5 A 7 7 0 0 0 5 9.5 L 5 11.5 L 12 11.5 Z" fill="#00a8ff"/>
+  <!-- Divisórias entre botões esquerdo/direito e corpo -->
+  <line x1="12" y1="2.5" x2="12" y2="11.5" stroke="#e2e8f0" stroke-width="1.5"/>
+  <line x1="5" y1="11.5" x2="19" y2="11.5" stroke="#e2e8f0" stroke-width="1.5"/>
   <!-- Rodinha central discreta -->
-  <rect x="10.7" y="5.2" width="2.6" height="4.6" rx="1.3" fill="#0f1520" stroke="#dbe4f0" stroke-width="1.2"/>
+  <rect x="10.7" y="5.0" width="2.6" height="4.8" rx="1.3" fill="#0f1520" stroke="#e2e8f0" stroke-width="1.2"/>
   <!-- Contorno externo nítido -->
-  <rect x="5" y="2.5" width="14" height="19" rx="7" ry="7" fill="none" stroke="#dbe4f0" stroke-width="1.7"/>
+  <rect x="5" y="2.5" width="14" height="19" rx="7" ry="7" fill="none" stroke="#e2e8f0" stroke-width="1.7"/>
 </svg>

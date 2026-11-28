@@ -110,7 +110,7 @@ def criar_ator_bussola(
     tp.ShadowOn()
     tp.SetShadowOffset(1, -1)
     tp.SetBackgroundColor(0.0, 0.0, 0.0)
-    tp.SetBackgroundOpacity(0.45)
+    tp.SetBackgroundOpacity(0.65)
     if h_align == "left":
         tp.SetJustificationToLeft()
     elif h_align == "right":
@@ -185,14 +185,14 @@ class GerenciadorHud2D:
             renderer, 1.0, 1.0, -12, -38, align_right=True, align_top=True, cor=(0.68, 0.85, 0.98), font_size=11
         )
         self.bottom_left_actors[nome_plano] = criar_ator_hud_canto(
-            renderer, 0.0, 0.0, +12, +18, align_right=False, align_top=False, cor=(0.86, 0.88, 0.92), font_size=11
+            renderer, 0.0, 0.0, +12, +26, align_right=False, align_top=False, cor=(0.86, 0.88, 0.92), font_size=11
         )
         self.bottom_right_actors[nome_plano] = criar_ator_hud_canto(
-            renderer, 1.0, 0.0, -12, +18, align_right=True, align_top=False, cor=(0.56, 0.86, 1.0), font_size=11
+            renderer, 1.0, 0.0, -12, +26, align_right=True, align_top=False, cor=(0.56, 0.86, 1.0), font_size=11
         )
         self.bussola_actors[nome_plano] = {
             "topo": criar_ator_bussola(renderer, 0.5, 1.0, 0, -10, "center", "top"),
-            "base": criar_ator_bussola(renderer, 0.5, 0.0, 0, +18, "center", "bottom"),
+            "base": criar_ator_bussola(renderer, 0.5, 0.0, 0, +4, "center", "bottom"),
             "esq": criar_ator_bussola(renderer, 0.0, 0.5, +10, 0, "left", "center"),
             "dir": criar_ator_bussola(renderer, 1.0, 0.5, -10, 0, "right", "center"),
         }

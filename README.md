@@ -76,9 +76,18 @@ python compilar_tatschviewer.py
 
 ---
 
-## ⚖️ Termos de Uso e Licença
+## ⚖️ Termos de Uso, Fontes do Atlas MNI152 e Licença
 
 Este software é distribuído sob a **Licença MIT** — consulte [LICENSE](LICENSE) para mais detalhes.
+
+### Atlas Anatômicos e Vasculares Empacotados Offline (`assets/atlas_mni152.npz`)
+O modo **Atlas Educativo** integra máscaras e templates reais em espaço estereotáxico **MNI152 2 mm** empacotados offline via [`scripts/build_mni152_atlas.py`](scripts/build_mni152_atlas.py):
+* **Clinical Toolbox CT Template (`scct`):** Chris Rorden et al. — *BSD-2-Clause*.
+* **TemplateFlow `MNI152NLin6Asym` (T1w & Brain Mask):** Ciric et al. — *CC0-1.0*.
+* **Harvard-Oxford Cortical & Subcortical Structural Atlases:** CMA / FMRIB (FSL) — *FSL Open Academic*.
+* **JHU-ICBM-DTI-81 White-Matter Labels:** Mori et al., Johns Hopkins University (FSL) — *FSL Open Academic*.
+* **Probabilistic Cerebellar Atlas (`Cerebellum-MNIfnirt`):** Diedrichsen et al. (FSL) — *FSL Open Academic*.
+* **Digital 3D Brain MRI Arterial Territories Atlas:** Liu et al., *Scientific Data* (2023), Johns Hopkins University — *CC BY-SA 4.0*.
 
 > [!IMPORTANT]
 > O TatschViewer é uma ferramenta auxiliar de visualização, estudo, discussão científica e ensino médico. O uso para diagnósticos clínicos oficiais permanece sob responsabilidade técnica exclusiva do profissional médico assistente.

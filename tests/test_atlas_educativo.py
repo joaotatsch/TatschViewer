@@ -122,12 +122,25 @@ class _StubInteractor(QObject):
 
 
 def test_atlas_catalog_completo_e_mascaras_mni152_npz() -> None:
-    """Valida as 3 camadas, os 38 itens clínicos (Penfield, ASPECTS, Artérias) e o arquivo `.npz`."""
+    """Valida as 3 camadas, os 38 itens clínicos e o ativo real offline `assets/atlas_mni152.npz`."""
     npz_str = resolver_caminho_atlas_npz()
     assert npz_str is not None
     npz_path = Path(npz_str)
     assert npz_path.exists()
-    assert npz_path.stat().st_size < 250_000  # compacto (< 250 KB)
+    assert npz_path.name == "atlas_mni152.npz"
+    assert 400_000 <= npz_path.stat().st_size <= 3_500_000
+
+    meta = atlas_builder.carregar_metadados_atlas_mni152()
+    assert meta["atlas_version"] == "mni152_real_v2"
+    assert len(meta["sources"]) >= 5
+
+    ct_hu = atlas_builder.carregar_template_ct_hu_mni152()
+    t1_u8 = atlas_builder.carregar_template_t1_mni152()
+    brain_mask = atlas_builder.carregar_brain_mask_mni152()
+    assert ct_hu.shape == MNI_SHAPE_ZYX and ct_hu.dtype == np.int16
+    assert float(np.max(ct_hu)) >= 400.0 and float(np.min(ct_hu)) <= -800.0
+    assert t1_u8.shape == MNI_SHAPE_ZYX and t1_u8.dtype == np.uint8
+    assert brain_mask.shape == MNI_SHAPE_ZYX and int(np.count_nonzero(brain_mask)) > 150_000
 
     limpar_cache_atlas_mni()
     masks = carregar_mascaras_mni152()
@@ -136,6 +149,8 @@ def test_atlas_catalog_completo_e_mascaras_mni152_npz() -> None:
         assert arr.shape == MNI_SHAPE_ZYX
         assert arr.dtype == np.uint8
         assert int(np.count_nonzero(arr)) > 5000, f"Camada {layer_id} vazia"
+        # Nenhum rótulo abaixo do forame magno (iz < 8 -> z < -56 mm)
+        assert int(np.count_nonzero(arr[:8])) == 0, f"Vazamento abaixo do forame magno em {layer_id}"
 
     codigos_neuro = {s.code for s in list_layer_structures(LAYER_NEURO_PENFIELD)}
     assert {

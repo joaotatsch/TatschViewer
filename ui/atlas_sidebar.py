@@ -303,7 +303,10 @@ class AtlasEducationalSidebar(QWidget):
         self.lista_estruturas.itemClicked.connect(self._on_lista_item_clicked)
         root.addWidget(self.lista_estruturas, stretch=2)
 
-        lbl_ref = QLabel("Atlas de referência (MNI152) para fins educacionais — não substitui avaliação diagnóstica.", self)
+        lbl_ref = QLabel(
+            "Atlas MNI152 real (Harvard-Oxford · JHU-DTI · Diedrichsen · Rorden CT BSD-2 · Liu Arterial CC BY-SA 4.0) — uso educacional.",
+            self,
+        )
         lbl_ref.setWordWrap(True)
         lbl_ref.setStyleSheet("color: #607089; font-size: 9px;")
         root.addWidget(lbl_ref)

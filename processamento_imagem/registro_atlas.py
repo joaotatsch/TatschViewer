@@ -22,13 +22,18 @@ from typing import Any, Callable, Dict, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from core.atlas_mni_builder import gerar_template_intracraniano_mni152
+from core.atlas_mni_builder import (
+    carregar_brain_mask_mni152,
+    carregar_template_ct_hu_mni152,
+    gerar_template_intracraniano_mni152,
+)
 from core.task_runner import CancellationToken, TaskCancelledError
 from core.volume_bridge import VolumeGeometry, numpy_to_sitk_image
 from processamento_imagem.mascara_intracraniana import (
     aplicar_recorte_intracraniano,
     construir_mascara_recorte_paciente,
     isolar_conteudo_intracraniano,
+    mapear_ct_para_registro,
     mni_array_para_sitk,
     reamostrar_isotropico,
 )
@@ -331,7 +336,18 @@ def registrar_atlas_rigido_afim(
         clip_packed = construir_mascara_recorte_paciente(np_array, geometry, modality, brain_mask)
         fixed_metric_mask = sitk.BinaryDilate(brain_mask, (2 if include_bspline else 3,) * 3)
         brain_mask = None
-        moving_sitk = mni_array_para_sitk(gerar_template_intracraniano_mni152())
+        if str(modality or "CT").strip().upper() == "CT":
+            has_skull = bool(np.any(sitk.GetArrayViewFromImage(fixed_brain) > 0.74))
+            mni_bm = carregar_brain_mask_mni152() > 0
+            halo_mni: Optional[np.ndarray] = None
+            if has_skull:
+                halo_mni = sitk.GetArrayFromImage(sitk.BinaryDilate(mni_array_para_sitk(mni_bm.astype(np.uint8)), (2, 2, 2))) > 0
+            mni_tpl = mapear_ct_para_registro(
+                carregar_template_ct_hu_mni152().astype(np.float32), mni_bm, include_inner_table=has_skull, halo_mask=halo_mni,
+            )
+            moving_sitk = mni_array_para_sitk(mni_tpl)
+        else:
+            moving_sitk = mni_array_para_sitk(gerar_template_intracraniano_mni152("MR"))
         moving_iso = reamostrar_isotropico(moving_sitk, iso, default_value=0.0)
         moving_sitk = None
         _check_cancel()

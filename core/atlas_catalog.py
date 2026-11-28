@@ -75,7 +75,7 @@ _NEURO_PENFIELD_ITEMS: Tuple[AtlasStructureInfo, ...] = (
         "Controle motor voluntário contralateral do membro inferior (quadril, perna, pé) e tronco.",
         "Artéria Cerebral Anterior (ACA — ramos calosomarginais e pericalosos).",
         "Fraqueza predominante crural contralateral (perna > braço) sugere AVC de ACA; pode cursar com incontinência urinária e abulia.",
-        (239, 68, 68), (-8.0, -24.0, 64.0), penfield_zone="Homúnculo de Penfield: Membro Inferior e Tronco",
+        (239, 68, 68), (-8.0, -24.0, 62.0), penfield_zone="Homúnculo de Penfield: Membro Inferior e Tronco",
     ),
     _S(
         LAYER_NEURO_PENFIELD, 2, "M1-MS", "Área Motora Primária (M1)",
@@ -187,7 +187,7 @@ _NEURO_PENFIELD_ITEMS: Tuple[AtlasStructureInfo, ...] = (
         "Tratos corticoespinais, núcleos do III e IV nervos cranianos, substância negra e sistema reticular ativador ascendente.",
         "Artéria Basilar (topo da basilar), segmento P1 da ACP e Artéria Cerebelar Superior (SCA).",
         "Síndrome de Weber (paralisia do III NC ipsilateral + hemiparesia contralateral) ou coma súbito na oclusão do topo da basilar.",
-        (244, 63, 94), (0.0, -22.0, -12.0), bilateral=False,
+        (244, 63, 94), (0.0, -32.0, -12.0), bilateral=False,
     ),
     _S(
         LAYER_NEURO_PENFIELD, 16, "PONTE", "Ponte",
@@ -240,7 +240,7 @@ _ASPECTS_ITEMS: Tuple[AtlasStructureInfo, ...] = (
        "Córtex opercular frontal anterior (no hemisfério dominante inclui área de Broca).",
        "Divisão superior da Artéria Cerebral Média (ACM).",
        "Avaliado no plano dos núcleos da base, anterior à extremidade anterior da ínsula. Perda da interface substância cinzenta-branca = -1 ponto.",
-       (239, 68, 68), (-44.0, 32.0, 6.0)),
+       (239, 68, 68), (-40.0, 40.0, 0.0)),
     _S(LAYER_ASPECTS, 6, "M2", "ASPECTS — M2 (Córtex Lateral à Ínsula)", "Nível Ganglionar · Cortical (-1 pt)",
        "Córtex temporal lateral e opercular adjacente à fissura silviana.",
        "Divisões superior/inferior da Artéria Cerebral Média (ACM).",
@@ -298,7 +298,7 @@ _ARTERIAL_ITEMS: Tuple[AtlasStructureInfo, ...] = (
        "Condução piramidal (braço posterior da cápsula interna), trato óptico e globo pálido medial.",
        "Artéria Coroideia Anterior (ramo direto da Artéria Carótida Interna supraclinoidea).",
        "Síndrome clássica: hemiparesia contralateral + hemi-hipoestesia + hemianopsia homônima sem afasia/negligência cortical proeminente.",
-       (234, 179, 8), (-22.0, -18.0, -2.0)),
+       (234, 179, 8), (-26.0, -26.0, -14.0)),
     _S(LAYER_ARTERIAL, 6, "VB-BAS", "Circulação Vertebrobasilar (Basilar / Pontinas)",
        "Circulação Posterior · Mesencéfalo e Ponte",
        "Consciência (SRAA), vias motoras bilaterais, motricidade ocular e nervos cranianos III–VIII.",
@@ -316,7 +316,7 @@ _ARTERIAL_ITEMS: Tuple[AtlasStructureInfo, ...] = (
        "Audição/equilíbrio (artéria labiríntica), mímica facial ipsilateral e sensibilidade facial.",
        "Artéria Cerebelar Anteroinferior (ramo do terço inferior da Artéria Basilar).",
        "Vertigem aguda + perda auditiva ipsilateral súbita + paralisia facial periférica + ataxia ('Wallenberg com surdez e VII NC').",
-       (14, 165, 233), (-24.0, -44.0, -34.0)),
+       (14, 165, 233), (-34.0, -46.0, -40.0)),
     _S(LAYER_ARTERIAL, 9, "PICA", "Território da Artéria Cerebelar Posteroinferior (PICA)",
        "Circulação Posterior · Cerebelo posteroinferior e bulbo dorsolateral",
        "Equilíbrio, coordenação cerebelar inferior e núcleos bulbares da deglutição/vias simpáticas.",
@@ -328,7 +328,7 @@ _ARTERIAL_ITEMS: Tuple[AtlasStructureInfo, ...] = (
        "Zonas terminais de transição entre os grandes territórios corticais e centro semioval profundo.",
        "Fronteira distal entre ACA–ACM (anterior/superior) e ACM–ACP (posterior).",
        "Infarto em 'colar de contas' ou faixa parasagital sugere hipoperfusão sistêmica (choque/PCR) ou estenose crítica da artéria carótida interna ipsilateral!",
-       (251, 146, 60), (-24.0, -12.0, 48.0)),
+       (251, 146, 60), (-24.0, -22.0, 34.0)),
 )
 
 CATALOG_BY_LAYER: Dict[str, Dict[int, AtlasStructureInfo]] = {

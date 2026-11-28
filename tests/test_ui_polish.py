@@ -529,20 +529,25 @@ def test_consistencia_hud_3up_contraste_leave_hu_e_enquadramento_10pct(qapp: QAp
         tl = coord.navegador_2d.meta_actors[plano]
         tr_act = coord.navegador_2d.top_right_actors[plano]
 
-        for ator in (tl, tr_act, bl, br, *coord.navegador_2d.bussola_actors[plano].values()):
+        for ator in (tl, tr_act, bl, br):
             tp = ator.GetTextProperty()
             assert tp.GetShadow() == 1
             assert tuple(tp.GetBackgroundColor()) == (0.0, 0.0, 0.0)
             assert tp.GetBackgroundOpacity() == pytest.approx(0.45)
+        for ator in coord.navegador_2d.bussola_actors[plano].values():
+            tp = ator.GetTextProperty()
+            assert tp.GetShadow() == 1
+            assert tuple(tp.GetBackgroundColor()) == (0.0, 0.0, 0.0)
+            assert tp.GetBackgroundOpacity() == pytest.approx(0.65)
 
         assert bl.GetVisibility() == 1
         assert br.GetVisibility() == 1
         assert "Im " in (bl.GetInput() or "")
         assert "W:" in (bl.GetInput() or "")
         assert "Zoom:" in (br.GetInput() or "")
-        assert tuple(bl.GetPositionCoordinate().GetValue()[:2]) == (12.0, 18.0)
-        assert tuple(br.GetPositionCoordinate().GetValue()[:2]) == (-12.0, 18.0)
-        assert tuple(coord.navegador_2d.bussola_actors[plano]["base"].GetPositionCoordinate().GetValue()[:2]) == (0.0, 18.0)
+        assert tuple(bl.GetPositionCoordinate().GetValue()[:2]) == (12.0, 26.0)
+        assert tuple(br.GetPositionCoordinate().GetValue()[:2]) == (-12.0, 26.0)
+        assert tuple(coord.navegador_2d.bussola_actors[plano]["base"].GetPositionCoordinate().GetValue()[:2]) == (0.0, 4.0)
 
         max_c = calcular_max_chars_hud(480)
         for linha in (tl.GetInput() or "").splitlines():

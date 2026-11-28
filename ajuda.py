@@ -190,7 +190,16 @@ class GerenciadorAjuda:
         ),
         "Entre em contato": (
             "Dúvidas, sugestões ou parcerias? Entre em contato diretamente com o desenvolvedor:\n\n📧 E-mail: neurologistajoao@gmail.com"
-        )
+        ),
+        "Atlas e Licenças": (
+            "Atlas Educativo em espaço MNI152 2 mm (offline):\n"
+            "• Clinical Toolbox CT Template (Rorden et al. — BSD-2-Clause)\n"
+            "• TemplateFlow MNI152NLin6Asym T1w & Mask (CC0-1.0)\n"
+            "• Harvard-Oxford Cortical & Subcortical Atlases (CMA / FMRIB — FSL)\n"
+            "• JHU-ICBM-DTI-81 White-Matter Labels (Mori et al. / JHU — FSL)\n"
+            "• Probabilistic Cerebellar Atlas MNIfnirt (Diedrichsen et al. — FSL)\n"
+            "• Digital 3D Arterial Territories Atlas (Liu et al., Sci. Data 2023 — CC BY-SA 4.0)"
+        ),
     }
 
     @staticmethod
@@ -205,7 +214,8 @@ class GerenciadorAjuda:
             "Site Oficial": ("sobre_site_lbl", "sobre_site_val"),
             "Site": ("sobre_site_lbl", "sobre_site_val"),
             "Entre em Contato": ("sobre_contato_lbl", "sobre_contato_val"),
-            "Entre em contato": ("sobre_contato_lbl", "sobre_contato_val")
+            "Entre em contato": ("sobre_contato_lbl", "sobre_contato_val"),
+            "Atlas e Licenças": ("sobre_atlas_lbl", "sobre_atlas_val"),
         }
         
         chaves = mapeamento.get(topico)

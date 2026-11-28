@@ -202,11 +202,11 @@ def test_janelamento_inicial_primeira_exibicao_3up_e_hud_sagital(qapp: QApplicat
             assert "W: 80  L: 40" in bl_txt
             assert "Loc:" in bl_txt
 
-        # Margem inferior segura no Sagital (não encosta/colide na borda inferior)
+        # Separação vertical estrita entre bússola 'I' inferior e HUD 'Im.../Loc:' no Sagital
         sag_bl_pos = nav2d.bottom_left_actors["Sagital"].GetPositionCoordinate().GetValue()
-        assert float(sag_bl_pos[1]) >= 16.0
         sag_base_pos = nav2d.bussola_actors["Sagital"]["base"].GetPositionCoordinate().GetValue()
-        assert float(sag_base_pos[1]) >= 16.0
+        assert float(sag_base_pos[1]) >= 4.0
+        assert float(sag_bl_pos[1]) >= float(sag_base_pos[1]) + 18.0
     finally:
         for q in win.coordenador_exibicao.widget_layout_ativo.visoes.values():
             try:
@@ -238,6 +238,7 @@ def test_toolbar_icones_svg_mouse_pintado_substituem_selos_letras(qapp: QApplica
         assert ctrl.btn_window_level.bound_mouse_svg_keys == ("mouse_left",)
         assert ctrl.btn_zoom.bound_mouse_svg_keys == ("mouse_right",)
         assert ctrl.btn_pan.bound_mouse_svg_keys == ("mouse_middle",)
+        assert ctrl.btn_window_level.width() >= 95  # espaço confortável para ícone, texto 'Janela', mouse SVG e seta '▾'
 
         # Renderiza os 3 botões e confirma presença dos pixels coloridos dos botões do mouse
         for btn, rgb_alvo in (

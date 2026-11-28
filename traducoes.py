@@ -381,6 +381,14 @@ class Tradutor:
                 "pt": "Dúvidas, sugestões ou parcerias? Entre em contato diretamente com o desenvolvedor:\n\n📧 E-mail: neurologistajoao@gmail.com",
                 "en": "Questions, suggestions, or partnerships? Contact the developer directly:\n\n📧 E-mail: neurologistajoao@gmail.com"
             },
+            "sobre_atlas_lbl": {
+                "pt": "Atlas e Licenças",
+                "en": "Atlas & Licenses"
+            },
+            "sobre_atlas_val": {
+                "pt": "Atlas Educativo MNI152 (2 mm, offline):\n• Clinical Toolbox CT Template (Rorden et al. — BSD-2-Clause)\n• TemplateFlow MNI152NLin6Asym (CC0-1.0)\n• Harvard-Oxford Cortical & Subcortical (CMA / FMRIB — FSL)\n• JHU-ICBM-DTI-81 White-Matter Labels (Mori et al. — FSL)\n• Probabilistic Cerebellar Atlas (Diedrichsen et al. — FSL)\n• Digital 3D Arterial Territories Atlas (Liu et al., Sci. Data 2023 — CC BY-SA 4.0)",
+                "en": "Educational MNI152 Atlas (2 mm, offline):\n• Clinical Toolbox CT Template (Rorden et al. — BSD-2-Clause)\n• TemplateFlow MNI152NLin6Asym (CC0-1.0)\n• Harvard-Oxford Cortical & Subcortical (CMA / FMRIB — FSL)\n• JHU-ICBM-DTI-81 White-Matter Labels (Mori et al. — FSL)\n• Probabilistic Cerebellar Atlas (Diedrichsen et al. — FSL)\n• Digital 3D Arterial Territories Atlas (Liu et al., Sci. Data 2023 — CC BY-SA 4.0)"
+            },
 
             # --- Fase 2: Toolbar enxuta, pílulas contextuais e atalhos clínicos ---
             "btn_abrir_menu": {

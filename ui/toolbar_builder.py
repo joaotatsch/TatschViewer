@@ -33,6 +33,7 @@ def popular_menu_sobre(main_window: Any) -> None:
         (tr("sobre_autor_lbl"), "Sobre o Autor"),
         (tr("sobre_site_lbl"), "Site Oficial"),
         (tr("sobre_contato_lbl"), "Entre em Contato"),
+        (tr("sobre_atlas_lbl"), "Atlas e Licenças"),
     ):
         act = main_window.menu_sobre.addAction(label)
         act.triggered.connect(lambda _c=False, t=topico: GerenciadorAjuda.mostrar_sobre(t, main_window))
