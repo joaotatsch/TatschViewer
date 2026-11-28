@@ -37,6 +37,8 @@ from navegacao.presets_3d import (
     aplicar_tf_anatomico,
     aplicar_tf_angio,
     aplicar_tf_dsa,
+    aplicar_tf_mr_anatomico,
+    aplicar_tf_mr_tof,
     aplicar_tf_ww_wl,
 )
 
@@ -230,6 +232,22 @@ class Navegador3D(QObject):
         if not self.volume_ator:
             return
         aplicar_tf_angio(self._opacity_tf, self._color_tf, self.volume_ator.GetProperty())
+        self._renderizar()
+
+    def aplicar_preset_mr_3d(self, seq_type: str = "GENERIC") -> None:
+        """Calibra Transfer Functions 3D de RM (ex.: Angio-RM TOF) usando percentis reais do volume."""
+        if not self.volume_ator:
+            return
+        mapper = self.volume_ator.GetMapper()
+        vol_input = mapper.GetInput() if mapper is not None else None
+        if vol_input is None:
+            return
+        if str(seq_type or "").strip().upper() == "TOF":
+            aplicar_tf_mr_tof(self._opacity_tf, self._color_tf, self.volume_ator.GetProperty(), vol_input)
+        else:
+            aplicar_tf_mr_anatomico(
+                self._opacity_tf, self._color_tf, self.volume_ator.GetProperty(), vol_input, seq_type=seq_type
+            )
         self._renderizar()
 
     def atualizar_transfer_functions(

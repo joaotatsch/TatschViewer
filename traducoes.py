@@ -172,20 +172,20 @@ class Tradutor:
                 "en": "View"
             },
             "layout_1up": {
-                "pt": "1-Up (Apenas Axial)",
-                "en": "1-Up (Axial Only)"
+                "pt": "Só Axial",
+                "en": "Axial Only"
             },
             "layout_3up": {
-                "pt": "3-Up (MPR)",
-                "en": "3-Up (MPR)"
+                "pt": "Ax, Sag e Cor (Padrão)",
+                "en": "Ax, Sag & Cor (Default)"
             },
             "layout_3d": {
-                "pt": "Apenas 3D",
+                "pt": "Só 3D",
                 "en": "3D Only"
             },
             "layout_4up": {
-                "pt": "4-Up (Padrão)",
-                "en": "4-Up (Standard)"
+                "pt": "Ax, Sag, Cor + 3D",
+                "en": "Ax, Sag, Cor + 3D"
             },
             
             # --- Submenus (interface.py) ---
@@ -456,20 +456,20 @@ class Tradutor:
                 "en": "Clinical Shortcuts — TatschViewer"
             },
             "layout_1x2": {
-                "pt": "Comparação Lado a Lado (1×2)",
-                "en": "Side-by-Side Comparison (1×2)"
+                "pt": "Lado a Lado (1×2)",
+                "en": "Side by Side (1×2)"
             },
             "layout_1x3": {
-                "pt": "Comparação Tripla (1×3)",
-                "en": "Triple Comparison (1×3)"
+                "pt": "Tripla (1×3)",
+                "en": "Triple (1×3)"
             },
             "layout_2x2": {
-                "pt": "Grade Comparativa (2×2)",
-                "en": "Comparison Grid (2×2)"
+                "pt": "Grade 2×2",
+                "en": "2×2 Grid"
             },
             "layout_2x3": {
-                "pt": "Grade Ampla (2×3)",
-                "en": "Wide Grid (2×3)"
+                "pt": "Grade 2×3",
+                "en": "2×3 Grid"
             },
             "pill_projecao": {
                 "pt": "Projeção:",
@@ -506,6 +506,38 @@ class Tradutor:
             "preset_grupo_outros": {
                 "pt": "[Outros]",
                 "en": "[Other]"
+            },
+            "preset_grupo_mr": {
+                "pt": "[Ressonância Magnética]",
+                "en": "[Magnetic Resonance]"
+            },
+            "preset_mr_auto": {
+                "pt": "Auto RM",
+                "en": "Auto MR"
+            },
+            "preset_mr_alto_contraste": {
+                "pt": "Alto Contraste",
+                "en": "High Contrast"
+            },
+            "preset_mr_parenquima_suave": {
+                "pt": "Parênquima Suave",
+                "en": "Soft Parenchyma"
+            },
+            "preset_mr_dwi": {
+                "pt": "DWI / Destaque",
+                "en": "DWI / Highlight"
+            },
+            "preset_mr_swi": {
+                "pt": "SWI / Suscetibilidade",
+                "en": "SWI / Susceptibility"
+            },
+            "preset_mr_tof": {
+                "pt": "Angio-RM TOF",
+                "en": "TOF MRA"
+            },
+            "preset_customizado": {
+                "pt": "Customizado",
+                "en": "Custom"
             },
 
             # --- Configuração de Mouse e Navegação (navigation_settings_dialog.py) ---

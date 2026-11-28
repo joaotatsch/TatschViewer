@@ -187,6 +187,8 @@ def carregar_cache_raw_disco(prefixo: str) -> Optional[Tuple[Any, Any, Dict[str,
         np_array = np_array.reshape(shape)
         if not np_array.flags["C_CONTIGUOUS"]:
             np_array = np.ascontiguousarray(np_array)
+        if isinstance(meta.get("propriedades"), dict):
+            meta["propriedades"].setdefault("ScalarDtype", str(np_array.dtype))
 
         if origin_lps and len(origin_lps) >= 3:
             geom = VolumeGeometry.create(spacing=spacing, origin_lps=origin_lps, direction_lps=direction)

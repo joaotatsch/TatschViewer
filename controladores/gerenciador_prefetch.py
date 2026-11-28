@@ -250,11 +250,26 @@ def enriquecer_hud_e_aplicar_protocolo(
     meta_enriquecida: Dict[str, Any] = dict(prop_dicom or {})
     meta_enriquecida.setdefault("SeriesID", series_id)
     if serie_meta is not None:
-        for campo in ("Description", "Modality", "SliceThickness", "StudyDescription", "Number"):
-            if not meta_enriquecida.get(campo) and serie_meta.get(campo):
+        for campo in (
+            "Description",
+            "Modality",
+            "SliceThickness",
+            "StudyDescription",
+            "Number",
+            "DiffusionBValue",
+            "EchoNumber",
+            "EchoTime",
+            "TemporalPosition",
+        ):
+            if not meta_enriquecida.get(campo) and serie_meta.get(campo) is not None:
                 meta_enriquecida[campo] = serie_meta[campo]
     main_window._prop_dicom_ref = meta_enriquecida
     store.set_active_series(series_id, meta_enriquecida)
+
+    if hasattr(main_window, "menu_presets"):
+        from ui.toolbar_builder import atualizar_menu_presets_modalidade
+
+        atualizar_menu_presets_modalidade(main_window, str(meta_enriquecida.get("Modality", "CT") or "CT"))
 
     hud_texto = formatar_texto_hud(meta_enriquecida)
     coord_nav_ini = main_window.coordenador_navegacao
@@ -294,7 +309,7 @@ def enriquecer_hud_e_aplicar_protocolo(
         main_window.setCentralWidget(main_window.coordenador_exibicao)
         if not getattr(main_window, "_layout_explicitamente_escolhido", False):
             logger.info("Hanging Protocol selecionado: %s -> %s", protocolo.id, protocolo.layout_mode)
-            if protocolo.layout_mode in ("1-up", "3-up", "4-up", "3d"):
+            if protocolo.layout_mode in ("1-up", "3-up", "3-up-1plus2", "4-up", "3d"):
                 main_window.gerenciador_layouts.on_visualizacao_changed(protocolo.layout_mode)
             else:
                 main_window.gerenciador_layouts.alterar_layout_modo(protocolo.layout_mode)
@@ -335,11 +350,20 @@ def enriquecer_hud_e_aplicar_protocolo(
 
     coord_nav_atual = main_window.coordenador_navegacao
     if coord_nav_atual is not None:
-        if protocolo.preset_3d in ("angio", "dsa", "anatomico"):
+        if is_mr_ui:
+            seq_mr = str(meta_enriquecida.get("SequenceType", "") or "").upper()
+            if seq_mr == "TOF" and hasattr(coord_nav_atual, "definir_preset_3d"):
+                coord_nav_atual.definir_preset_3d("mr_tof")
+            else:
+                if hasattr(coord_nav_atual, "definir_preset_3d"):
+                    coord_nav_atual.definir_preset_3d(None)
+                if hasattr(coord_nav_atual, "definir_transfer_3d"):
+                    coord_nav_atual.definir_transfer_3d(ww_3d, wl_3d, is_mr=True)
+        elif protocolo.preset_3d in ("angio", "dsa", "anatomico"):
             if hasattr(coord_nav_atual, "definir_preset_3d"):
                 coord_nav_atual.definir_preset_3d(protocolo.preset_3d)
         elif hasattr(coord_nav_atual, "definir_transfer_3d"):
-            coord_nav_atual.definir_transfer_3d(ww_3d, wl_3d, is_mr=is_mr_ui)
+            coord_nav_atual.definir_transfer_3d(ww_3d, wl_3d, is_mr=False)
         if hasattr(coord_nav_atual, "navegador_2d") and hasattr(coord_nav_atual.navegador_2d, "atualizar_todos_overlays"):
             coord_nav_atual.navegador_2d.atualizar_todos_overlays()
 
@@ -349,10 +373,10 @@ def enriquecer_hud_e_aplicar_protocolo(
             if not quadrante.isHidden() and primeiro_visivel is None:
                 primeiro_visivel = quadrante
             interactor = getattr(quadrante, "interactor", None)
-            if interactor is not None and interactor.GetRenderWindow():
+            if not quadrante.isHidden() and interactor is not None and interactor.GetRenderWindow():
                 rw = interactor.GetRenderWindow()
                 rw.Render()
-                if not quadrante.isHidden() and primeiro_rw_renderizado is None:
+                if primeiro_rw_renderizado is None:
                     primeiro_rw_renderizado = rw
         if primeiro_rw_renderizado is not None and is_profile_pending(get_active_hardware_profile()):
             detect_hardware_profile(primeiro_rw_renderizado)
@@ -367,7 +391,7 @@ def enriquecer_hud_e_aplicar_protocolo(
                 mapper_3d.Update()
         lay = getattr(getattr(main_window, "coordenador_exibicao", None), "widget_layout_ativo", None)
         vis = getattr(lay, "visoes", {}) if lay is not None else {}
-        if "3D" in vis:
+        if "3D" in vis and not vis["3D"].isHidden():
             inter_3d = getattr(vis["3D"], "interactor", None)
             if inter_3d is not None and inter_3d.GetRenderWindow():
                 inter_3d.GetRenderWindow().Render()

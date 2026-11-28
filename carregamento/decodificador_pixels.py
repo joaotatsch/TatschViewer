@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Decodificação 1-pass de pixels DICOM para buffer pré-alocado `np.empty((Z, Y, X), int16)`,
+Decodificação 1-pass de pixels DICOM para buffer pré-alocado (`int16` em CT; `float32` /
+`uint16` / `int32` / `int16` preservando precisão em RM/ADC/Philips ScaleSlope),
 extração de geometria/propriedades pydicom e fallback comprimido via SimpleITK/GDCM.
 """
 from __future__ import annotations
@@ -14,36 +15,17 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from carregamento.mr_dtype_rescale import (
+    aplicar_rescale_array as _aplicar_rescale_array,
+    converter_fatia_para_dtype,
+    converter_fatia_para_int16,  # noqa: F401 (re-export)
+    escolher_dtype_volume,
+    normalizar_volume_dtype,
+    requer_promocao_dtype as _requer_promocao_dtype,
+)
+from carregamento.mr_series_split import extrair_b_value, extrair_echo_time, extrair_temporal_pos
+
 logger = logging.getLogger(__name__)
-
-
-def converter_fatia_para_int16(
-    arr: np.ndarray,
-    is_mr: bool,
-    scale_mr_float: bool = False,
-    shift_mr_u16: bool = False,
-) -> np.ndarray:
-    """Converte fatia 2D escalar para int16 com np.clip seguro contra overflow."""
-    if not is_mr:
-        if arr.dtype == np.int16:
-            return arr
-        out: np.ndarray = np.clip(arr, -32768, 32767).astype(np.int16, copy=False)
-        return out
-
-    if np.issubdtype(arr.dtype, np.floating):
-        work = arr * 1000.0 if scale_mr_float else arr
-        out = np.clip(work, -32768, 32767).astype(np.int16)
-        return out
-    if arr.dtype == np.uint16:
-        if shift_mr_u16:
-            out = (arr.astype(np.int32) >> 1).astype(np.int16)
-            return out
-        out = np.clip(arr, 0, 32767).astype(np.int16)
-        return out
-    if arr.dtype == np.int16:
-        return arr
-    out = np.clip(arr, -32768, 32767).astype(np.int16)
-    return out
 
 
 def extrair_geometria_pydicom(ds: Any) -> Tuple[List[float], List[float], Tuple[float, ...]]:
@@ -139,6 +121,26 @@ def extrair_propriedades_pydicom(ds: Any) -> Dict[str, Any]:
         props["Modality"] = str(ds.Modality).strip().upper()
     if getattr(ds, "SeriesDescription", None):
         props["Description"] = str(ds.SeriesDescription).strip()
+    if getattr(ds, "ProtocolName", None):
+        props["ProtocolName"] = str(ds.ProtocolName).strip()
+
+    for tag_w in ("WindowWidth", "WindowCenter"):
+        w_val = getattr(ds, tag_w, None)
+        if w_val not in (None, ""):
+            try:
+                props[tag_w] = float(w_val[0] if hasattr(w_val, "__iter__") and not isinstance(w_val, str) else w_val)
+            except (TypeError, ValueError, IndexError):
+                pass
+
+    b_val = extrair_b_value(ds)
+    if b_val is not None:
+        props["DiffusionBValue"] = b_val
+    te_val = extrair_echo_time(ds)
+    if te_val is not None:
+        props["EchoTime"] = te_val
+    tp_val = extrair_temporal_pos(ds)
+    if tp_val is not None:
+        props["TemporalPosition"] = tp_val
     return props
 
 
@@ -167,6 +169,7 @@ def decodificar_fatia_1pass(caminho: str) -> Tuple[Optional[np.ndarray], bool]:
         ds = pydicom.dcmread(caminho, force=True)
         tsuid = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
         is_compressed = bool(getattr(tsuid, "is_compressed", False))
+        is_mr = str(getattr(ds, "Modality", "") or "").strip().upper() == "MR"
 
         try:
             raw = np.asarray(ds.pixel_array)
@@ -175,23 +178,14 @@ def decodificar_fatia_1pass(caminho: str) -> Tuple[Optional[np.ndarray], bool]:
             if is_compressed:
                 logger.debug(
                     "TransferSyntax comprimida (%s) em '%s'; usando fallback SimpleITK/GDCM: %s",
-                    tsuid,
-                    os.path.basename(caminho),
-                    exc_dec,
+                    tsuid, os.path.basename(caminho), exc_dec,
                 )
             return decodificar_fatia_sitk_fallback(caminho), True
 
         if raw.ndim == 3 and raw.shape[0] == 1:
             raw = raw[0]
-
         if raw.ndim == 2:
-            slope_raw = getattr(ds, "RescaleSlope", None)
-            intercept_raw = getattr(ds, "RescaleIntercept", None)
-            slope = float(slope_raw) if slope_raw not in (None, "") else 1.0
-            intercept = float(intercept_raw) if intercept_raw not in (None, "") else 0.0
-            if slope != 1.0 or intercept != 0.0:
-                raw = raw.astype(np.float32) * slope + intercept
-
+            raw = _aplicar_rescale_array(raw, ds, is_mr=is_mr)
         return raw, used_fallback
     except Exception:
         return decodificar_fatia_sitk_fallback(caminho), True
@@ -204,6 +198,7 @@ def carregar_arquivo_unico_ou_multiframe(
     import pydicom
 
     ds_hdr = pydicom.dcmread(caminho, stop_before_pixels=True, force=True)
+    is_mr = str(getattr(ds_hdr, "Modality", "") or "").strip().upper() == "MR"
     num_frames = 1
     try:
         nf_raw = getattr(ds_hdr, "NumberOfFrames", 1)
@@ -220,10 +215,7 @@ def carregar_arquivo_unico_ou_multiframe(
             ds = pydicom.dcmread(caminho, force=True)
             arr = _normalizar_multiframe_array(np.asarray(ds.pixel_array), num_frames, dtype_rgb=np.float32)
             if arr.ndim == 3 and (num_frames == 1 or arr.shape[0] == num_frames):
-                slope = float(getattr(ds, "RescaleSlope", 1.0) or 1.0)
-                intercept = float(getattr(ds, "RescaleIntercept", 0.0) or 0.0)
-                if slope != 1.0 or intercept != 0.0:
-                    arr = arr.astype(np.float32) * slope + intercept
+                arr = _aplicar_rescale_array(arr, ds, is_mr=is_mr)
                 sp, orig, dir_lps = extrair_geometria_pydicom(ds)
                 return arr, sp, tuple(orig), dir_lps, False
         except Exception as exc:
@@ -250,10 +242,7 @@ def carregar_arquivo_unico_ou_multiframe(
 
     ds = pydicom.dcmread(caminho, force=True)
     arr = _normalizar_multiframe_array(np.asarray(ds.pixel_array), num_frames, dtype_rgb=np.float32)
-    slope = float(getattr(ds, "RescaleSlope", 1.0) or 1.0)
-    intercept = float(getattr(ds, "RescaleIntercept", 0.0) or 0.0)
-    if slope != 1.0 or intercept != 0.0:
-        arr = arr.astype(np.float32) * slope + intercept
+    arr = _aplicar_rescale_array(arr, ds, is_mr=is_mr)
     sp, orig, dir_lps = extrair_geometria_pydicom(ds)
     return arr, sp, tuple(orig), dir_lps, True
 
@@ -295,11 +284,8 @@ def isolar_subgrupo_volumetrico(
         descartadas = (len(validas_2d) - qtd_principal) + len(fallback_rgb) + ignoradas_erro
         if descartadas > 0:
             logger.warning(
-                "Série heterogênea detectada: isolado subgrupo volumétrico principal shape=%s (%d fatias); "
-                "%d fatia(s) incompatível(is)/RGB ignorada(s).",
-                shape_principal,
-                qtd_principal,
-                descartadas,
+                "Série heterogênea detectada: isolado subgrupo volumétrico principal shape=%s (%d fatias); %d ignorada(s).",
+                shape_principal, qtd_principal, descartadas,
             )
         return [c for c, _ in filtradas], [a for _, a in filtradas]
 
@@ -307,10 +293,8 @@ def isolar_subgrupo_volumetrico(
         shape_rgb, _ = Counter(arr.shape for _, arr in fallback_rgb).most_common(1)[0]
         filtradas_rgb = [
             (c, (0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]).astype(np.int16))
-            for c, a in fallback_rgb
-            if a.shape == shape_rgb
+            for c, a in fallback_rgb if a.shape == shape_rgb
         ]
-        logger.warning("Série composta apenas por imagens RGB (%s); convertida para escala de cinza.", shape_rgb)
         return [c for c, _ in filtradas_rgb], [a for _, a in filtradas_rgb]
 
     raise ValueError("Nenhuma fatia DICOM válida pôde ser decodificada para a série solicitada.")
@@ -322,32 +306,48 @@ def decodificar_pilha_1pass(
     is_mr: bool,
     z_pos_por_arquivo: Dict[str, float],
 ) -> Tuple[np.ndarray, List[float], Tuple[float, ...], Tuple[float, ...], List[str], bool]:
-    """Lê todas as fatias em 1 passagem escrevendo direto em `np.empty((Z, Y, X), int16)`."""
+    """Lê fatias em 1 passagem em buffer pré-alocado preservando dtype preciso (`float32`/`uint16`/`int32`) em RM."""
     import pydicom
 
     used_compressed = False
+    n_slices = len(arquivos_limpos)
     fatia0, fb0 = decodificar_fatia_1pass(arquivos_limpos[0])
     if fb0:
         used_compressed = True
 
+    mid_idx = n_slices // 2 if n_slices > 2 else -1
+    fatia_mid: Optional[np.ndarray] = None
+    if mid_idx > 0:
+        fatia_mid, fb_mid = decodificar_fatia_1pass(arquivos_limpos[mid_idx])
+        if fb_mid:
+            used_compressed = True
+
     spacing_ref, origin_ref, direction = extrair_geometria_pydicom(ds_ref)
-    spacing = list(spacing_ref)
-    origin = tuple(origin_ref)
+    spacing, origin = list(spacing_ref), tuple(origin_ref)
 
     if fatia0 is not None and fatia0.ndim == 2 and fatia0.size > 0:
         rows0, cols0 = int(fatia0.shape[0]), int(fatia0.shape[1])
-        scale_mr_float = bool(is_mr and np.issubdtype(fatia0.dtype, np.floating) and float(fatia0.max()) <= 10.0)
-        shift_mr_u16 = bool(is_mr and fatia0.dtype == np.uint16 and int(fatia0.max()) > 32767)
+        amostras_dtype = [fatia0]
+        if fatia_mid is not None and fatia_mid.ndim == 2 and fatia_mid.shape == (rows0, cols0):
+            amostras_dtype.append(fatia_mid)
+        target_dtype = escolher_dtype_volume(amostras_dtype, is_mr=is_mr, ds_ref=ds_ref)
 
-        n_slices = len(arquivos_limpos)
-        volume_pre = np.empty((n_slices, rows0, cols0), dtype=np.int16)
-        volume_pre[0] = converter_fatia_para_int16(
-            fatia0, is_mr=is_mr, scale_mr_float=scale_mr_float, shift_mr_u16=shift_mr_u16
-        )
+        volume_pre = np.empty((n_slices, rows0, cols0), dtype=target_dtype)
+        volume_pre[0] = converter_fatia_para_dtype(fatia0, target_dtype)
         valid_mask = np.zeros(n_slices, dtype=bool)
         valid_mask[0] = True
         mismatches: List[Tuple[int, str, Optional[np.ndarray]]] = []
+        promoted: List[Tuple[int, np.ndarray]] = []
         fb_lock = threading.Lock()
+
+        if mid_idx > 0:
+            if fatia_mid is not None and fatia_mid.ndim == 2 and fatia_mid.shape == (rows0, cols0):
+                volume_pre[mid_idx] = converter_fatia_para_dtype(fatia_mid, target_dtype)
+                valid_mask[mid_idx] = True
+            else:
+                mismatches.append((mid_idx, arquivos_limpos[mid_idx], fatia_mid))
+
+        restantes = [(i, a) for i, a in enumerate(arquivos_limpos) if i not in (0, mid_idx)]
 
         def _preencher_fatia(idx_arq: Tuple[int, str]) -> None:
             nonlocal used_compressed
@@ -357,29 +357,32 @@ def decodificar_pilha_1pass(
                 with fb_lock:
                     used_compressed = True
             if arr_sl is not None and arr_sl.ndim == 2 and arr_sl.shape == (rows0, cols0):
-                volume_pre[idx] = converter_fatia_para_int16(
-                    arr_sl, is_mr=is_mr, scale_mr_float=scale_mr_float, shift_mr_u16=shift_mr_u16
-                )
-                valid_mask[idx] = True
+                if _requer_promocao_dtype(arr_sl, target_dtype, is_mr=is_mr):
+                    with fb_lock:
+                        promoted.append((idx, arr_sl))
+                else:
+                    volume_pre[idx] = converter_fatia_para_dtype(arr_sl, target_dtype)
+                    valid_mask[idx] = True
             else:
                 with fb_lock:
                     mismatches.append((idx, arq, arr_sl))
 
-        with concurrent.futures.ThreadPoolExecutor() as executor:
-            list(executor.map(_preencher_fatia, enumerate(arquivos_limpos[1:], start=1)))
+        if restantes:
+            with concurrent.futures.ThreadPoolExecutor() as executor:
+                list(executor.map(_preencher_fatia, restantes))
+
+        if promoted:
+            novo_dtype = escolher_dtype_volume([volume_pre[valid_mask], *(a for _, a in promoted)], is_mr=True)
+            volume_pre = volume_pre.astype(novo_dtype, copy=True)
+            for idx_p, arr_p in promoted:
+                volume_pre[idx_p] = converter_fatia_para_dtype(arr_p, novo_dtype)
+                valid_mask[idx_p] = True
 
         if not mismatches:
             np_array = volume_pre
         else:
             n_valid = int(np.sum(valid_mask))
             if n_valid >= len(mismatches):
-                logger.warning(
-                    "Série heterogênea detectada (1-pass): mantidas %d fatias (%dx%d); %d fatia(s) incompatível(is)/RGB ignorada(s).",
-                    n_valid,
-                    rows0,
-                    cols0,
-                    len(mismatches),
-                )
                 arquivos_limpos = [a for i, a in enumerate(arquivos_limpos) if valid_mask[i]]
                 np_array = np.ascontiguousarray(volume_pre[valid_mask])
             else:
@@ -387,7 +390,7 @@ def decodificar_pilha_1pass(
                     (arquivos_limpos[i], volume_pre[i]) for i in range(n_slices) if valid_mask[i]
                 ] + [(arq, arr) for _i, arq, arr in mismatches]
                 arquivos_limpos, fatias_iso = isolar_subgrupo_volumetrico(resultados_all)
-                np_array = np.ascontiguousarray(converter_fatia_para_int16(np.stack(fatias_iso, axis=0), is_mr=is_mr))
+                np_array = np.ascontiguousarray(normalizar_volume_dtype(np.stack(fatias_iso, axis=0), is_mr=is_mr))
                 ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
                 sp_n, orig_n, direction = extrair_geometria_pydicom(ds_ref)
                 spacing, origin = list(sp_n), tuple(orig_n)
@@ -402,7 +405,7 @@ def decodificar_pilha_1pass(
         with concurrent.futures.ThreadPoolExecutor() as executor:
             resultados_fb = list(executor.map(_ler_fallback, arquivos_limpos))
         arquivos_limpos, fatias_fb = isolar_subgrupo_volumetrico(resultados_fb)
-        np_array = np.ascontiguousarray(converter_fatia_para_int16(np.stack(fatias_fb, axis=0), is_mr=is_mr))
+        np_array = np.ascontiguousarray(normalizar_volume_dtype(np.stack(fatias_fb, axis=0), is_mr=is_mr))
         ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
         sp_n, orig_n, direction = extrair_geometria_pydicom(ds_ref)
         spacing, origin = list(sp_n), tuple(orig_n)

@@ -385,7 +385,12 @@ class GerenciadorProcessamento:
             self.main_window._prop_dicom_ref = prop_ref
 
         if prop_ref.get("Modality", "") == "MR":
-            res_ww_wl = calcular_auto_window_mr(np_array)
+            res_ww_wl = calcular_auto_window_mr(
+                np_array,
+                descricao=str(prop_ref.get("Description", "") or ""),
+                metadata=prop_ref,
+                validar_dicom=False,
+            )
             if res_ww_wl is not None:
                 ww, wl = res_ww_wl
                 prop_ref["WindowWidth"] = str(ww)

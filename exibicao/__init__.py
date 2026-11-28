@@ -61,11 +61,11 @@ class CoordenadorExibicao(QWidget):
             self.widget_layout_ativo.deleteLater()
             self.widget_layout_ativo = None
 
-        if tipo_layout in ("MPR", "Normal", "4-Up", "4-up", "3-up", "1-up", "3d"):
+        if tipo_layout in ("MPR", "Normal", "4-Up", "4-up", "3-up", "3-up-1plus2", "1-up", "3d"):
             from .layout_4_up import Layout4Up
 
             self.widget_layout_ativo = Layout4Up(self)
-            if tipo_layout in ("1-up", "3-up", "4-up", "3d"):
+            if tipo_layout in ("1-up", "3-up", "3-up-1plus2", "4-up", "3d"):
                 self.widget_layout_ativo.aplicar_modo_visualizacao(tipo_layout)
         elif tipo_layout in ("1x2", "1x3", "2x2", "2x3"):
             from .multiplas_telas import LayoutDinamico

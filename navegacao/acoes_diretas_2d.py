@@ -6,9 +6,72 @@ rolagem de fatias, ajuste de espessura MIP/MinIP/Avg e hit-test de projeção).
 from __future__ import annotations
 
 import math
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.navigation_bindings import MouseNavigationConfig
+
+
+def calcular_sensibilidade_wl_efetiva(
+    base_sensitivity: float,
+    modalidade: str = "CT",
+    dynamic_range: Optional[float] = None,
+    ww_atual: float = 2000.0,
+) -> Tuple[float, float]:
+    """
+    Calcula `(sens_por_px, min_ww)`.
+    Em `MR`, escala a sensibilidade proporcionalmente ao range dinâmico real do volume
+    (ex.: `0–3` em ADC até `0–65000` em RM de 16 bits), mantendo `base_sensitivity / 2.0`
+    como fator de ajuste do usuário. Em `CT`, preserva a sensibilidade absoluta em HU/px.
+    """
+    base = max(0.05, float(base_sensitivity))
+    if str(modalidade or "").strip().upper() != "MR":
+        return base, 1.0
+    rng = float(dynamic_range) if (dynamic_range is not None and dynamic_range > 0.0) else max(1e-6, float(ww_atual))
+    sens = max(1e-6, (rng / 300.0) * (base / 2.0))
+    min_ww = max(1e-6, rng * 0.005)
+    return sens, min_ww
+
+
+def _obter_contexto_wl_filtro(filtro: Any, ww_atual: float) -> Tuple[str, Optional[float]]:
+    nav = getattr(filtro, "navegador_2d", None)
+    hud = getattr(nav, "hud", None) if nav is not None else None
+    prop: Dict[str, Any] = {}
+    if hud is not None:
+        prop = (
+            getattr(hud, "_contexto_por_visao", {}).get(filtro.nome_visao)
+            or getattr(hud, "_contexto_serie", None)
+            or {}
+        )
+    if not prop:
+        win = filtro._obter_viewer_host() if hasattr(filtro, "_obter_viewer_host") else None
+        prop = getattr(win, "_prop_dicom_ref", None) or {}
+    if not prop:
+        store = getattr(filtro, "store", None)
+        prop = getattr(store, "active_metadata", None) or {}
+
+    mod = str(prop.get("Modality", "CT") or "CT").strip().upper()
+    if mod != "MR":
+        return mod, None
+
+    dyn_raw = prop.get("MrDynamicRange")
+    if dyn_raw not in (None, ""):
+        try:
+            dyn_f = float(dyn_raw)
+            if dyn_f > 0.0:
+                return "MR", dyn_f
+        except (TypeError, ValueError):
+            pass
+
+    vol = nav.obter_volume_visao(filtro.nome_visao) if (nav is not None and hasattr(nav, "obter_volume_visao")) else getattr(nav, "volume_ativo", None)
+    if vol is not None and hasattr(vol, "GetScalarRange"):
+        try:
+            r_min, r_max = vol.GetScalarRange()
+            span = float(r_max) - float(r_min)
+            if span > 0.0:
+                return "MR", span
+        except Exception:
+            pass
+    return "MR", max(1e-6, float(ww_atual))
 
 
 def hit_test_projecao(filtro: Any, pos: Any) -> Optional[str]:
@@ -139,8 +202,14 @@ def executar_janelamento_direto(
         return
     ww_atual = float(ator.GetProperty().GetColorWindow())
     wl_atual = float(ator.GetProperty().GetColorLevel())
-    sens = float(nav_cfg.wl_sensitivity)
-    novo_ww = max(1.0, ww_atual + dx * sens)
+    modalidade, dyn_range = _obter_contexto_wl_filtro(filtro, ww_atual)
+    sens, min_ww = calcular_sensibilidade_wl_efetiva(
+        float(nav_cfg.wl_sensitivity),
+        modalidade=modalidade,
+        dynamic_range=dyn_range,
+        ww_atual=ww_atual,
+    )
+    novo_ww = max(min_ww, ww_atual + dx * sens)
     novo_wl = wl_atual - dy * sens
 
     if filtro.nome_visao in ("Axial", "Coronal", "Sagital") and not shift_individual:

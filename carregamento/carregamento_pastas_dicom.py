@@ -12,12 +12,20 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 import pydicom
 
+from carregamento.mr_series_split import (
+    MR_SCAN_EXTRA_TAGS,
+    dividir_subseries_mr,
+    extrair_b_value,
+    extrair_echo_time,
+    extrair_temporal_pos,
+)
 from core.session_cache import get_session_index_dir
 from core.utils_profiling import profiler_time
 
 logger = logging.getLogger(__name__)
 
 _MODALIDADES_2D_SINGLE_SLICE = frozenset({"CR", "DX", "MG", "XA", "RF", "DR"})
+_INDEX_SCHEMA_VERSION = 2
 
 
 def _parse_int_safe(val: Any, default: int = 0) -> int:
@@ -38,7 +46,7 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
         except Exception:
             return None
 
-        specific_tags = [
+        specific_tags: List[Any] = [
             "SeriesInstanceUID",
             "SeriesDescription",
             "SeriesNumber",
@@ -60,6 +68,7 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
             "StudyDescription",
             "StudyDate",
             "SliceThickness",
+            *MR_SCAN_EXTRA_TAGS,
         ]
 
         try:
@@ -70,13 +79,15 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
                 specific_tags=specific_tags,
             )
             uid = getattr(ds, "SeriesInstanceUID", "")
+            mod_fast = str(getattr(ds, "Modality", "") or "").strip().upper()
             if (
                 not uid
+                or mod_fast == "MR"
                 or not hasattr(ds, "ImageOrientationPatient")
                 or not hasattr(ds, "ImagePositionPatient")
                 or not hasattr(ds, "SeriesNumber")
             ):
-                raise ValueError("Tags essenciais ausentes nos primeiros 4KB.")
+                raise ValueError("Lendo cabeçalho completo para MR ou tags ausentes nos primeiros 4KB.")
         except Exception:
             try:
                 ds = pydicom.dcmread(
@@ -135,6 +146,9 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
         is_scout = "SCOUT" in img_type_str.upper() or "LOCALIZER" in img_type_str.upper()
         inst_num = _parse_int_safe(getattr(ds, "InstanceNumber", 0), default=0)
         echo_num = _parse_int_safe(getattr(ds, "EchoNumbers", 1), default=1)
+        b_value = extrair_b_value(ds) if modality == "MR" else None
+        echo_time = extrair_echo_time(ds) if modality == "MR" else None
+        temporal_pos = extrair_temporal_pos(ds) if modality == "MR" else None
 
         parts_type = [p.strip().upper() for p in img_type_str.split("\\")] if img_type_str else []
         is_mag = True
@@ -167,6 +181,9 @@ def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
             "z_pos": z_pos,
             "inst": inst_num,
             "echo": echo_num,
+            "echo_time": echo_time,
+            "b_value": b_value,
+            "temporal_pos": temporal_pos,
             "is_mag": is_mag,
             "scout": is_scout,
             "proto": str(proto).strip(),
@@ -226,7 +243,10 @@ class CarregadorPastasDicom:
             try:
                 with open(caminho_cache, "r", encoding="utf-8") as f:
                     dados = json.load(f)
-                if dados.get("qtd_arquivos") == len(arquivos):
+                if (
+                    dados.get("schema_version") == _INDEX_SCHEMA_VERSION
+                    and dados.get("qtd_arquivos") == len(arquivos)
+                ):
                     series_cache: List[Dict[str, Any]] = list(dados.get("series", []))
                     return series_cache
             except Exception as exc:
@@ -256,59 +276,67 @@ class CarregadorPastasDicom:
                 progress_callback(total, total)
 
         series_encontradas: List[Dict[str, Any]] = []
-        for chave, itens in grupos.items():
+        for chave, itens_grupo in grupos.items():
             uid, iop, is_scout = chave
-            item0 = itens[0]
-            eh_multiframe = any(int(x.get("num_frames", 1)) > 1 for x in itens)
-            eh_modalidade_2d = item0.get("modality", "") in _MODALIDADES_2D_SINGLE_SLICE
+            item0_g = itens_grupo[0]
+            eh_multiframe = any(int(x.get("num_frames", 1)) > 1 for x in itens_grupo)
+            eh_modalidade_2d = item0_g.get("modality", "") in _MODALIDADES_2D_SINGLE_SLICE
+            eh_mr = item0_g.get("modality", "") == "MR"
 
-            # Aceita: séries volumétricas (>=2 fatias), Enhanced/Multi-frame (NumberOfFrames > 1)
-            # ou modalidades radiográficas 2D nativas; descarta fatia CT/MR órfã isolada.
-            if len(itens) < 2 and not eh_multiframe and not eh_modalidade_2d:
+            if len(itens_grupo) < 2 and not eh_multiframe and not eh_modalidade_2d:
                 continue
 
-            if iop and len(iop) == 6:
-                normal = np.cross(iop[:3], iop[3:])
-                norm_val = float(np.linalg.norm(normal))
-                if norm_val > 1e-6:
-                    normal = normal / norm_val
-                    itens.sort(key=lambda x: float(np.dot(x["ipp"], normal)))
-                else:
-                    logger.warning("IOP degenerado (norma < 1e-6) na série %s; mantendo ordenação de entrada.", uid)
+            subgrupos = (
+                dividir_subseries_mr(itens_grupo)
+                if (eh_mr and not is_scout and not eh_multiframe)
+                else [("", "", {}, itens_grupo)]
+            )
 
-            arquivos_limpos = [x["file"] for x in itens]
+            for suf_sub_id, suf_sub_desc, meta_extra, itens in subgrupos:
+                item0 = itens[0]
+                if iop and len(iop) == 6:
+                    normal = np.cross(iop[:3], iop[3:])
+                    norm_val = float(np.linalg.norm(normal))
+                    if norm_val > 1e-6:
+                        normal = normal / norm_val
+                        itens.sort(key=lambda x: float(np.dot(x["ipp"], normal)))
+                    else:
+                        logger.warning("IOP degenerado (norma < 1e-6) na série %s; mantendo ordenação de entrada.", uid)
 
-            desc = item0["desc"]
-            proto = item0.get("proto", "")
-            desc_upper = desc.upper()
-            proto_upper = proto.upper()
+                arquivos_limpos = [x["file"] for x in itens]
+                desc = item0["desc"]
+                proto = item0.get("proto", "")
+                desc_upper = desc.upper()
+                proto_upper = proto.upper()
 
-            sufixo_fase = ""
-            for keyword in ["ARTERIAL", "VENOSA", "PRE"]:
-                if keyword in desc_upper or keyword in proto_upper:
-                    sufixo_fase = f"_{keyword}"
-                    break
+                sufixo_fase = ""
+                for keyword in ["ARTERIAL", "VENOSA", "PRE"]:
+                    if keyword in desc_upper or keyword in proto_upper:
+                        sufixo_fase = f"_{keyword}"
+                        break
 
-            iop_hash = hashlib.blake2b(repr(iop).encode("utf-8"), digest_size=4).hexdigest()
-            s_id = f"{uid}_SCOUT" if is_scout else f"{uid}_{iop_hash}{sufixo_fase}"
-            desc_exibicao = desc + (" - SCOUT" if is_scout else "")
-            total_frames = sum(int(x.get("num_frames", 1)) for x in itens)
+                iop_hash = hashlib.blake2b(repr(iop).encode("utf-8"), digest_size=4).hexdigest()
+                s_id = f"{uid}_SCOUT" if is_scout else f"{uid}_{iop_hash}{sufixo_fase}{suf_sub_id}"
+                desc_exibicao = desc + (" - SCOUT" if is_scout else suf_sub_desc)
+                total_frames = sum(int(x.get("num_frames", 1)) for x in itens)
 
-            slice_index: Dict[str, Dict[str, Any]] = {
-                str(x["file"]): {
-                    "echo": int(x.get("echo", 1)),
-                    "z_pos": float(x.get("z_pos", 0.0)),
-                    "inst": int(x.get("inst", 0)),
-                    "is_mag": bool(x.get("is_mag", True)),
-                    "rows": int(x.get("rows", 0)),
-                    "cols": int(x.get("cols", 0)),
-                    "spp": int(x.get("samples_per_pixel", 1)),
+                slice_index: Dict[str, Dict[str, Any]] = {
+                    str(x["file"]): {
+                        "echo": int(x.get("echo", 1)),
+                        "echo_time": x.get("echo_time"),
+                        "b_value": x.get("b_value"),
+                        "temporal_pos": x.get("temporal_pos"),
+                        "z_pos": float(x.get("z_pos", 0.0)),
+                        "inst": int(x.get("inst", 0)),
+                        "is_mag": bool(x.get("is_mag", True)),
+                        "rows": int(x.get("rows", 0)),
+                        "cols": int(x.get("cols", 0)),
+                        "spp": int(x.get("samples_per_pixel", 1)),
+                    }
+                    for x in itens
                 }
-                for x in itens
-            }
 
-            series_encontradas.append(
-                {
+                entrada_serie: Dict[str, Any] = {
                     "SeriesID": s_id,
                     "Files": arquivos_limpos,
                     "SliceIndex": slice_index,
@@ -324,13 +352,22 @@ class CarregadorPastasDicom:
                     "StudyDate": item0.get("study_date", ""),
                     "SliceThickness": item0.get("slice_thickness", ""),
                 }
-            )
+                entrada_serie.update(meta_extra)
+                series_encontradas.append(entrada_serie)
 
         series_encontradas.sort(key=lambda x: x["Description"])
 
         try:
             with open(caminho_cache, "w", encoding="utf-8") as f:
-                json.dump({"qtd_arquivos": len(arquivos), "series": series_encontradas}, f, indent=2)
+                json.dump(
+                    {
+                        "schema_version": _INDEX_SCHEMA_VERSION,
+                        "qtd_arquivos": len(arquivos),
+                        "series": series_encontradas,
+                    },
+                    f,
+                    indent=2,
+                )
         except Exception as exc:
             logger.warning("Erro ao salvar cache de índice DICOM: %s", exc)
 

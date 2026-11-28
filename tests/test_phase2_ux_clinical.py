@@ -110,13 +110,13 @@ def test_hanging_protocols_selecao_completa() -> None:
 
     p_cranio = engine.select_protocol([], {"Modality": "CT", "Description": "TC CRANIO SEM CONTRASTE"})
     assert p_cranio.id == "tc_cranio_rotina_3up"
-    assert p_cranio.layout_mode == "3-up"
+    assert p_cranio.layout_mode == "3-up-1plus2"
     assert p_cranio.default_preset == "cerebro"
     assert p_cranio.preset_3d is None
 
     p_torax = engine.select_protocol([], {"Modality": "CT", "Description": "TC TORAX ALTA RESOLUCAO"})
     assert p_torax.id == "tc_torax_3up"
-    assert p_torax.layout_mode == "3-up"
+    assert p_torax.layout_mode == "3-up-1plus2"
     assert p_torax.default_preset == "pulmao"
 
     mr_series: List[Dict[str, Any]] = [
@@ -137,8 +137,9 @@ def test_hanging_protocols_selecao_completa() -> None:
     assert top4[0]["Description"] == "AX FLAIR"
 
     p_fallback = engine.select_protocol([], {"Modality": "DX", "Description": "RX MAO"})
-    assert p_fallback.id == "fallback_1up"
-    assert p_fallback.layout_mode == "1-up"
+    assert p_fallback.id == "fallback_3up"
+    assert p_fallback.layout_mode == "3-up-1plus2"
+    assert p_fallback.preset_3d is None
 
 
 # ---------------------------------------------------------------------------

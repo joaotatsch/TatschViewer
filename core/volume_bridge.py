@@ -92,6 +92,8 @@ def _garantir_volume_3d_contiguo(np_array: np.ndarray) -> np.ndarray:
         raise ValueError(f"Volume esperado 2D ou 3D escalar (Z, Y, X), recebido shape={arr.shape}")
     if arr.size == 0:
         raise ValueError("Array de volume vazio não pode ser convertido para VTK.")
+    if np.issubdtype(arr.dtype, np.floating) and not np.all(np.isfinite(arr)):
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0).astype(arr.dtype, copy=False)
     if not arr.flags["C_CONTIGUOUS"]:
         arr = np.ascontiguousarray(arr)
     return arr
@@ -183,6 +185,7 @@ class VolumeBundle:
 
     def __post_init__(self) -> None:
         self.np_array = _garantir_volume_3d_contiguo(self.np_array)
+        self.metadata.setdefault("ScalarDtype", str(self.np_array.dtype))
         self.vtk_image = numpy_to_vtk_image(self.np_array, self.geometry)
         setattr(self.vtk_image, "_volume_bundle", self)
         if self.series_uid:

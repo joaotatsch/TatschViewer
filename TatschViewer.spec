@@ -67,6 +67,8 @@ HIDDEN_IMPORTS = [
     'carregamento.controlador_arquivos',
     'carregamento.decodificador_pixels',
     'carregamento.dedup_4d',
+    'carregamento.mr_dtype_rescale',
+    'carregamento.mr_series_split',
     'carregamento.thumbnails',
     'carregamento.threads_carregamento',
     'carregamento.threads_copia_cd',

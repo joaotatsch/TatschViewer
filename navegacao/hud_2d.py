@@ -367,6 +367,9 @@ class GerenciadorHud2D:
             ww = float(ator.GetProperty().GetColorWindow()) if ator is not None else 2000.0
             wl = float(ator.GetProperty().GetColorLevel()) if ator is not None else 400.0
             mod = str(prop.get("Modality", "CT") or "CT")
+            vol_v = self._nav.obter_volume_visao(visao)
+            dtype_str = str(prop.get("ScalarDtype", "") or (vol_v.GetScalarTypeAsString() if vol_v is not None and hasattr(vol_v, "GetScalarTypeAsString") else ""))
+            seq_str = str(prop.get("SequenceType", "") or "")
             bl_act.SetInput(
                 formatar_hud_inferior_esquerdo(
                     indice_fatia=idx,
@@ -376,6 +379,8 @@ class GerenciadorHud2D:
                     wl=wl,
                     cursor_valor=val_cursor,
                     modalidade=mod,
+                    scalar_dtype=dtype_str,
+                    sequence_type=seq_str,
                 )
             )
 

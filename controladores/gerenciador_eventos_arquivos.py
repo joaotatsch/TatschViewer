@@ -394,8 +394,7 @@ class GerenciadorEventosArquivos(QObject):
         if type(lay_ativo).__name__ == "LayoutDinamico":
             self.main_window._layout_explicitamente_escolhido = False
             if hasattr(self.main_window, "gerenciador_layouts"):
-                self.main_window.gerenciador_layouts.on_layout_selecionado("MPR")
-                self.main_window.gerenciador_layouts.on_visualizacao_changed("1-up")
+                self.main_window.gerenciador_layouts.alterar_layout_modo("3-up-1plus2")
 
         if dados.get("virtual"):
             self.sinal_status_mensagem.emit("Carregando Série Virtual instantaneamente...")

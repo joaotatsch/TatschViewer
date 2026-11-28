@@ -16,7 +16,7 @@ from core.viewer_store import ViewerStore
 
 logger = logging.getLogger(__name__)
 
-_MODOS_MPR = frozenset({"1-up", "3-up", "4-up", "3d", "MPR", "Normal", "4-Up"})
+_MODOS_MPR = frozenset({"1-up", "3-up", "3-up-1plus2", "4-up", "3d", "MPR", "Normal", "4-Up"})
 _MODOS_MULTITELAS = frozenset({"1x2", "1x3", "2x2", "2x3"})
 
 
@@ -44,7 +44,7 @@ class GerenciadorLayouts:
             store_attr if isinstance(store_attr, ViewerStore) else ViewerStore()
         )
         self.sincronizacao_ativa: bool = False
-        self.layout_modo_atual: str = "1-up"
+        self.layout_modo_atual: str = "3-up-1plus2"
 
     def definir_quadrante_ativo(self, quadrante: Any) -> None:
         """Atualiza o viewport focado e destaca sua borda visualmente (`2px solid #00a8ff`)."""
@@ -206,7 +206,7 @@ class GerenciadorLayouts:
         # Se já estamos em Layout4Up e o alvo é um submodo MPR (1-up / 3-up / 4-up / 3d),
         # apenas reconfigura a grade sem destruir os contextos OpenGL nem perder o estado!
         if not precisa_trocar_classe and tipo_layout in _MODOS_MPR:
-            modo_mpr = "4-up" if tipo_layout in ("MPR", "Normal", "4-Up") else tipo_layout
+            modo_mpr = "3-up-1plus2" if tipo_layout in ("MPR", "Normal") else ("4-up" if tipo_layout == "4-Up" else tipo_layout)
             self.on_visualizacao_changed(modo_mpr)
             self.layout_modo_atual = modo_mpr
             return
@@ -226,7 +226,7 @@ class GerenciadorLayouts:
                 except Exception:
                     pass
 
-        modo_destino = "4-up" if tipo_layout in ("MPR", "Normal", "4-Up") else tipo_layout
+        modo_destino = "3-up-1plus2" if tipo_layout in ("MPR", "Normal") else ("4-up" if tipo_layout == "4-Up" else tipo_layout)
         coord_exib.definir_layout(modo_destino)
         self.layout_modo_atual = modo_destino
         self.store.set_layout_mode(modo_destino)

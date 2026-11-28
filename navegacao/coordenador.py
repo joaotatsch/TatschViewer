@@ -107,6 +107,10 @@ class CoordenadorNavegacao(QObject):
             self.navegador_3d.aplicar_preset_dsa()
         elif self._preset_3d_pendente == "anatomico":
             self.navegador_3d.aplicar_preset_3d_anatomico()
+        elif self._preset_3d_pendente == "mr_tof":
+            self.navegador_3d.aplicar_preset_mr_3d("TOF")
+        elif self._preset_3d_pendente == "mr_anatomico":
+            self.navegador_3d.aplicar_preset_mr_3d("GENERIC")
         elif self._ww_wl_3d_pendente is not None:
             ww, wl, is_mr = self._ww_wl_3d_pendente
             self.navegador_3d.atualizar_transfer_functions(ww, wl, is_mr=is_mr)
@@ -161,6 +165,10 @@ class CoordenadorNavegacao(QObject):
             self.navegador_3d.aplicar_preset_dsa()
         elif preset_nome == "anatomico":
             self.navegador_3d.aplicar_preset_3d_anatomico()
+        elif preset_nome == "mr_tof":
+            self.navegador_3d.aplicar_preset_mr_3d("TOF")
+        elif preset_nome == "mr_anatomico":
+            self.navegador_3d.aplicar_preset_mr_3d("GENERIC")
 
     def definir_transfer_3d(self, ww: float, wl: float, is_mr: bool = False) -> None:
         self._ww_wl_3d_pendente = (float(ww), float(wl), bool(is_mr))

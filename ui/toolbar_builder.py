@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QMenu, QToolBar, QToolButton
 
 from ajuda import GerenciadorAjuda
 from traducoes import tr
-from ui.config_presets import PRESETS_CLINICOS
+from ui.config_presets import PRESETS_CLINICOS, PRESETS_MR_CLINICOS
 from ui.mouse_toolbar_group import MouseToolbarGroup
 from ui.responsive_top_bar import (
     ICON_SIZE,
@@ -27,15 +27,61 @@ from ui.toolbar_icons import obter_icone_toolbar
 
 def popular_menu_sobre(main_window: Any) -> None:
     main_window.menu_sobre.clear()
-    sobre_acoes = [
+    for label, topico in (
         (tr("sobre_intuito_lbl"), "Intuito do Programa"),
         (tr("sobre_autor_lbl"), "Sobre o Autor"),
         (tr("sobre_site_lbl"), "Site Oficial"),
         (tr("sobre_contato_lbl"), "Entre em Contato"),
-    ]
-    for label, topico in sobre_acoes:
+    ):
         act = main_window.menu_sobre.addAction(label)
         act.triggered.connect(lambda _c=False, t=topico: GerenciadorAjuda.mostrar_sobre(t, main_window))
+
+
+def atualizar_menu_presets_modalidade(main_window: Any, modalidade: str = "CT") -> None:
+    """Adapta o menu `Janela ▾` para presets relativos de RM (MR) ou fixos em HU (CT)."""
+    if not hasattr(main_window, "menu_presets") or main_window.menu_presets is None:
+        return
+    mod = "MR" if str(modalidade or "").strip().upper() == "MR" else "CT"
+    main_window._modalidade_presets_ativa = mod
+    menu = main_window.menu_presets
+    menu.clear()
+    main_window._preset_headers = {}
+
+    if mod == "MR":
+        hdr = menu.addAction(tr("preset_grupo_mr"))
+        hdr.setEnabled(False)
+        main_window._preset_headers["preset_grupo_mr"] = hdr
+        for chave, dados in PRESETS_MR_CLINICOS.items():
+            if chave == "customizado":
+                menu.addSeparator()
+                rotulo = f"{tr('preset_customizado')}..."
+            else:
+                atalho = f"[{dados['atalho']}] " if dados.get("atalho") else ""
+                rotulo = f"{atalho}{tr(str(dados['tr_key']))}"
+            act = menu.addAction(rotulo)
+            act.triggered.connect(lambda _c=False, k=chave: main_window.gerenciador_ferramentas.on_preset_changed(k))
+        return
+
+    for idx_g, (grupo_id, chave_hdr) in enumerate(
+        [("neuro", "preset_grupo_neuro"), ("corpo", "preset_grupo_corpo"), ("outros", "preset_grupo_outros")]
+    ):
+        if idx_g > 0:
+            menu.addSeparator()
+        hdr = menu.addAction(tr(chave_hdr))
+        hdr.setEnabled(False)
+        main_window._preset_headers[chave_hdr] = hdr
+        for chave_preset, dados in PRESETS_CLINICOS.items():
+            if dados.get("grupo") != grupo_id:
+                continue
+            if chave_preset == "customizado":
+                rotulo = f"{dados['nome']}..."
+            else:
+                atalho = f"[{dados['atalho']}] " if dados.get("atalho") else ""
+                rotulo = f"{atalho}{dados['nome']} (W:{dados['ww']} / L:{dados['wl']})"
+            act = menu.addAction(rotulo)
+            act.triggered.connect(
+                lambda _c=False, k=chave_preset: main_window.gerenciador_ferramentas.on_preset_changed(k)
+            )
 
 
 def construir_toolbar(main_window: Any) -> None:
@@ -98,7 +144,7 @@ def construir_toolbar(main_window: Any) -> None:
     main_window.menu_layout = QMenu(main_window.btn_layout)
     main_window._layout_actions = {}
 
-    for chave_tr, modo in [("layout_1up", "1-up"), ("layout_3up", "3-up"), ("layout_4up", "4-up"), ("layout_3d", "3d")]:
+    for chave_tr, modo in [("layout_1up", "1-up"), ("layout_3up", "3-up-1plus2"), ("layout_4up", "4-up"), ("layout_3d", "3d")]:
         act = main_window.menu_layout.addAction(tr(chave_tr))
         act.triggered.connect(lambda _c=False, m=modo: main_window.gerenciador_layouts.on_layout_selecionado(m))
         main_window._layout_actions[chave_tr] = act
@@ -118,34 +164,19 @@ def construir_toolbar(main_window: Any) -> None:
     main_window.btn_sync_scroll.setObjectName("btn_sync_scroll")
     main_window.btn_sync_scroll.toggled.connect(main_window.gerenciador_layouts.on_sync_scroll_toggled)
 
-    # Grupo 3: Presets + Projeção MIP/MinIP/Avg
+    # Grupo 3: Presets (dinâmicos CT / RM) + Projeção MIP/MinIP/Avg
     main_window.btn_presets = novo_botao_menu(
         top_bar.left_container, tr("btn_presets_menu"), obter_icone_toolbar("presets"), f"{tr('btn_presets')} (1–6)"
     )
     main_window.menu_presets = QMenu(main_window.btn_presets)
-    main_window._preset_headers = {}
-
-    for idx_g, (grupo_id, chave_hdr) in enumerate(
-        [("neuro", "preset_grupo_neuro"), ("corpo", "preset_grupo_corpo"), ("outros", "preset_grupo_outros")]
-    ):
-        if idx_g > 0:
-            main_window.menu_presets.addSeparator()
-        hdr = main_window.menu_presets.addAction(tr(chave_hdr))
-        hdr.setEnabled(False)
-        main_window._preset_headers[chave_hdr] = hdr
-        for chave_preset, dados in PRESETS_CLINICOS.items():
-            if dados.get("grupo") != grupo_id:
-                continue
-            if chave_preset == "customizado":
-                rotulo = f"{dados['nome']}..."
-            else:
-                atalho = f"[{dados['atalho']}] " if dados.get("atalho") else ""
-                rotulo = f"{atalho}{dados['nome']} (W:{dados['ww']} / L:{dados['wl']})"
-            act = main_window.menu_presets.addAction(rotulo)
-            act.triggered.connect(
-                lambda _c=False, k=chave_preset: main_window.gerenciador_ferramentas.on_preset_changed(k)
-            )
+    atualizar_menu_presets_modalidade(main_window, "CT")
     main_window.btn_presets.setMenu(main_window.menu_presets)
+    if hasattr(main_window, "store") and hasattr(main_window.store, "active_series_changed"):
+        main_window.store.active_series_changed.connect(
+            lambda _sid: atualizar_menu_presets_modalidade(
+                main_window, str(main_window.store.active_metadata.get("Modality", "CT") or "CT")
+            )
+        )
 
     main_window.btn_mip = novo_botao_menu(
         top_bar.left_container, tr("btn_mip_menu"), obter_icone_toolbar("mip"), f"{tr('btn_mip')} (M)"
@@ -343,84 +374,71 @@ def construir_toolbar(main_window: Any) -> None:
 
 def retraduzir_toolbar(main_window: Any) -> None:
     """Atualiza rótulos e tooltips da toolbar superior em tempo real."""
-    if hasattr(main_window, "btn_expandir_dock"):
-        main_window.btn_expandir_dock.setToolTip(tr("tip_expandir_painel"))
-    if hasattr(main_window, "btn_abrir_menu"):
-        main_window.btn_abrir_menu.setText(tr("btn_abrir_menu"))
-        main_window.btn_abrir_menu.setToolTip(tr("tip_abrir"))
-    if hasattr(main_window, "action_abrir"):
-        main_window.action_abrir.setText(tr("btn_abrir"))
-        main_window.action_abrir.setStatusTip(tr("tip_abrir"))
-    if hasattr(main_window, "action_carregar_cd"):
-        main_window.action_carregar_cd.setText(tr("btn_cd"))
-        main_window.action_carregar_cd.setStatusTip(tr("tip_cd"))
-    if hasattr(main_window, "action_abrir_zip"):
-        main_window.action_abrir_zip.setText(tr("menu_abrir_zip"))
+    for attr, txt_k, tip_k in (
+        ("btn_abrir_menu", "btn_abrir_menu", "tip_abrir"),
+        ("btn_layout", "btn_layout_menu", "btn_layout"),
+        ("btn_reslice", "btn_reslice_curto", "btn_reslice"),
+        ("btn_subtracao_ossea", "btn_vascular", "btn_subtracao"),
+    ):
+        w = getattr(main_window, attr, None)
+        if w is not None:
+            w.setText(tr(txt_k))
+            w.setToolTip(tr(tip_k))
 
-    if hasattr(main_window, "btn_layout"):
-        main_window.btn_layout.setText(tr("btn_layout_menu"))
-        main_window.btn_layout.setToolTip(tr("btn_layout"))
+    for attr, txt_k, tip_fmt in (
+        ("btn_sync_scroll", "btn_sync_curto", f"{tr('btn_sync')} (S)"),
+        ("btn_presets", "btn_presets_menu", f"{tr('btn_presets')} (1–6)"),
+        ("btn_mip", "btn_mip_menu", f"{tr('btn_mip')} (M)"),
+        ("btn_crosshair", "btn_crosshair_curto", f"{tr('btn_crosshair')} (C)"),
+        ("btn_medir", "btn_medir", f"{tr('btn_regua')} (L) / {tr('btn_elipse')} (E)"),
+    ):
+        w = getattr(main_window, attr, None)
+        if w is not None:
+            w.setText(tr(txt_k))
+            w.setToolTip(tip_fmt)
+
+    for attr, tip_k in (
+        ("btn_expandir_dock", "tip_expandir_painel"),
+        ("btn_reset_vista", "tip_reset_vista"),
+        ("btn_anonimizar", "tip_anonimizar"),
+        ("btn_mais", "tip_mais"),
+    ):
+        w = getattr(main_window, attr, None)
+        if w is not None:
+            w.setToolTip(tr(tip_k))
+
+    for attr, txt_k, tip_k in (
+        ("action_abrir", "btn_abrir", "tip_abrir"),
+        ("action_carregar_cd", "btn_cd", "tip_cd"),
+        ("action_anonimizar", "btn_anonimizar", "tip_anonimizar"),
+    ):
+        act = getattr(main_window, attr, None)
+        if act is not None:
+            act.setText(tr(txt_k))
+            act.setStatusTip(tr(tip_k))
+
+    for attr, txt in (
+        ("action_abrir_zip", tr("menu_abrir_zip")),
+        ("action_regua", f"{tr('btn_regua')}  (L)"),
+        ("action_elipse", f"{tr('btn_elipse')}  (E)"),
+        ("action_limpar_medidas", tr("menu_limpar_medidas")),
+        ("action_subtracao_rapida", tr("subtracao_rapida")),
+        ("action_subtracao_lenta", tr("subtracao_lenta")),
+        ("action_disseccao_3d", tr("menu_disseccao_3d")),
+        ("action_ajuda_unificada", tr("menu_ajuda_unificada")),
+        ("action_diag_hw", tr("menu_diag_hw")),
+    ):
+        act = getattr(main_window, attr, None)
+        if act is not None:
+            act.setText(txt)
+
     for chave_tr, act in getattr(main_window, "_layout_actions", {}).items():
         act.setText(tr(chave_tr))
 
-    if hasattr(main_window, "btn_sync_scroll"):
-        main_window.btn_sync_scroll.setText(tr("btn_sync_curto"))
-        main_window.btn_sync_scroll.setToolTip(f"{tr('btn_sync')} (S)")
-
-    if hasattr(main_window, "btn_presets"):
-        main_window.btn_presets.setText(tr("btn_presets_menu"))
-        main_window.btn_presets.setToolTip(f"{tr('btn_presets')} (1–6)")
-    for chave_hdr, hdr in getattr(main_window, "_preset_headers", {}).items():
-        hdr.setText(tr(chave_hdr))
-
-    if hasattr(main_window, "btn_mip"):
-        main_window.btn_mip.setText(tr("btn_mip_menu"))
-        main_window.btn_mip.setToolTip(f"{tr('btn_mip')} (M)")
+    atualizar_menu_presets_modalidade(main_window, getattr(main_window, "_modalidade_presets_ativa", "CT"))
 
     if hasattr(main_window, "mouse_toolbar_group") and main_window.mouse_toolbar_group is not None:
         main_window.mouse_toolbar_group.retraduzir()
-    if hasattr(main_window, "btn_reset_vista"):
-        main_window.btn_reset_vista.setToolTip(tr("tip_reset_vista"))
-
-    if hasattr(main_window, "btn_crosshair"):
-        main_window.btn_crosshair.setText(tr("btn_crosshair_curto"))
-        main_window.btn_crosshair.setToolTip(f"{tr('btn_crosshair')} (C)")
-    if hasattr(main_window, "btn_reslice"):
-        main_window.btn_reslice.setText(tr("btn_reslice_curto"))
-        main_window.btn_reslice.setToolTip(tr("btn_reslice"))
-
-    if hasattr(main_window, "btn_medir"):
-        main_window.btn_medir.setText(tr("btn_medir"))
-        main_window.btn_medir.setToolTip(f"{tr('btn_regua')} (L) / {tr('btn_elipse')} (E)")
-    if hasattr(main_window, "action_regua"):
-        main_window.action_regua.setText(f"{tr('btn_regua')}  (L)")
-    if hasattr(main_window, "action_elipse"):
-        main_window.action_elipse.setText(f"{tr('btn_elipse')}  (E)")
-    if hasattr(main_window, "action_limpar_medidas"):
-        main_window.action_limpar_medidas.setText(tr("menu_limpar_medidas"))
-
-    if hasattr(main_window, "btn_subtracao_ossea"):
-        main_window.btn_subtracao_ossea.setText(tr("btn_vascular"))
-        main_window.btn_subtracao_ossea.setToolTip(tr("btn_subtracao"))
-    if hasattr(main_window, "action_subtracao_rapida"):
-        main_window.action_subtracao_rapida.setText(tr("subtracao_rapida"))
-    if hasattr(main_window, "action_subtracao_lenta"):
-        main_window.action_subtracao_lenta.setText(tr("subtracao_lenta"))
-    if hasattr(main_window, "action_disseccao_3d"):
-        main_window.action_disseccao_3d.setText(tr("menu_disseccao_3d"))
-
-    if hasattr(main_window, "action_anonimizar"):
-        main_window.action_anonimizar.setText(tr("btn_anonimizar"))
-        main_window.action_anonimizar.setStatusTip(tr("tip_anonimizar"))
-    if hasattr(main_window, "btn_anonimizar"):
-        main_window.btn_anonimizar.setToolTip(tr("tip_anonimizar"))
-
-    if hasattr(main_window, "btn_mais"):
-        main_window.btn_mais.setToolTip(tr("tip_mais"))
-    if hasattr(main_window, "action_ajuda_unificada"):
-        main_window.action_ajuda_unificada.setText(tr("menu_ajuda_unificada"))
-    if hasattr(main_window, "action_diag_hw"):
-        main_window.action_diag_hw.setText(tr("menu_diag_hw"))
     if hasattr(main_window, "menu_idioma"):
         main_window.menu_idioma.setTitle(tr("btn_idioma"))
     if hasattr(main_window, "menu_sobre"):

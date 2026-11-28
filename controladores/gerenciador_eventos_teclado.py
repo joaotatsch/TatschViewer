@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 
 from core.protocols import ViewerShellProtocol
 from core.viewer_store import ViewerStore
-from ui.config_presets import ATALHOS_PRESETS
+from ui.config_presets import ATALHOS_PRESETS, obter_atalhos_para_modalidade
 
 _MAPA_TECLAS_DIGITO = {
     Qt.Key.Key_1: "1",
@@ -211,9 +211,15 @@ class FiltroTeclado(QObject):
             if not sem_ctrl_alt:
                 return super().eventFilter(obj, event)
 
-            # 1–6: Presets clínicos unificados
+            # 1–6: Presets clínicos unificados (adaptados dinamicamente para CT ou RM)
             if key in _MAPA_TECLAS_DIGITO:
-                chave_preset = ATALHOS_PRESETS.get(_MAPA_TECLAS_DIGITO[key])
+                prop_ref = getattr(self.main_window, "_prop_dicom_ref", None)
+                mod_ativa = str(
+                    (self.store.active_metadata.get("Modality") if self.store.active_metadata else None)
+                    or (prop_ref.get("Modality") if isinstance(prop_ref, dict) else None)
+                    or "CT"
+                )
+                chave_preset = obter_atalhos_para_modalidade(mod_ativa).get(_MAPA_TECLAS_DIGITO[key])
                 if chave_preset and gf is not None:
                     gf.on_preset_changed(chave_preset)
                     return True

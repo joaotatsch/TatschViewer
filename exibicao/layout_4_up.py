@@ -32,7 +32,7 @@ class Layout4Up(QWidget):
 
         self.visoes: Dict[str, QuadranteVisualizador] = {}
         self.quadrante_maximizado: Optional[QuadranteVisualizador] = None
-        self.modo_atual: str = "4-up"
+        self.modo_atual: str = "3-up-1plus2"
         self.filtros: List[FiltroDuploClique] = []
         self.inicializar_telas()
 
@@ -42,7 +42,9 @@ class Layout4Up(QWidget):
         self.visoes["Coronal"] = QuadranteVisualizador("CORONAL", self)
         self.visoes["3D"] = QuadranteVisualizador("3D RECONSTRUCTION", self)
 
-        self._posicionar_grade_padrao()
+        # Inicia em 3-up-1plus2 (Ax, Sag e Cor) mantendo o viewport 3D oculto e estritamente lazy
+        self._posicionar_grade_3up()
+        self.visoes["3D"].hide()
 
         for visao in self.visoes.values():
             filtro = FiltroDuploClique(self, visao)
@@ -52,6 +54,16 @@ class Layout4Up(QWidget):
     def _limpar_grade(self) -> None:
         for v in self.visoes.values():
             self.layout_grade.removeWidget(v)
+
+    def _posicionar_grade_3up(self) -> None:
+        self._limpar_grade()
+        self.layout_grade.addWidget(self.visoes["Axial"], 0, 0, 2, 1)
+        self.layout_grade.addWidget(self.visoes["Coronal"], 0, 1, 1, 1)
+        self.layout_grade.addWidget(self.visoes["Sagital"], 1, 1, 1, 1)
+        self.layout_grade.setRowStretch(0, 1)
+        self.layout_grade.setRowStretch(1, 1)
+        self.layout_grade.setColumnStretch(0, 1)
+        self.layout_grade.setColumnStretch(1, 1)
 
     def _posicionar_grade_padrao(self) -> None:
         self._limpar_grade()
@@ -99,10 +111,8 @@ class Layout4Up(QWidget):
             self.layout_grade.setColumnStretch(0, 1)
             self.layout_grade.setColumnStretch(1, 0)
 
-        elif modo == "3-up":
-            self.layout_grade.addWidget(self.visoes["Axial"], 0, 0, 2, 1)
-            self.layout_grade.addWidget(self.visoes["Coronal"], 0, 1, 1, 1)
-            self.layout_grade.addWidget(self.visoes["Sagital"], 1, 1, 1, 1)
+        elif modo in ("3-up", "3-up-1plus2"):
+            self._posicionar_grade_3up()
             self.visoes["Axial"].show()
             self.visoes["Coronal"].show()
             self.visoes["Sagital"].show()
@@ -110,10 +120,6 @@ class Layout4Up(QWidget):
             self.visoes["Coronal"].garantir_interactor_inicializado()
             self.visoes["Sagital"].garantir_interactor_inicializado()
             self.visoes["3D"].hide()
-            self.layout_grade.setRowStretch(0, 1)
-            self.layout_grade.setRowStretch(1, 1)
-            self.layout_grade.setColumnStretch(0, 1)
-            self.layout_grade.setColumnStretch(1, 1)
 
         elif modo == "3d":
             self.layout_grade.addWidget(self.visoes["3D"], 0, 0, 2, 2)

@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Fonte única de verdade para presets clínicos de janelamento (WW/WL) e atalhos 1–6.
+Fonte única de verdade para presets clínicos de janelamento:
+- CT (`PRESETS_CLINICOS`): valores fixos em HU + atalhos `1–6`.
+- RM (`PRESETS_MR_CLINICOS`): presets dinâmicos relativos ao histograma do volume + atalhos `1–6`.
 """
 from __future__ import annotations
 
@@ -18,10 +20,69 @@ PRESETS_CLINICOS: Dict[str, Dict[str, Any]] = {
     "customizado": {"ww": 0, "wl": 0, "nome": "Customizado", "grupo": "outros", "atalho": ""},
 }
 
-# Mapeamento direto tecla 1..6 -> chave do preset clínico
+# Presets relativos para Ressonância Magnética (MR) — calculados sobre o histograma real do volume
+PRESETS_MR_CLINICOS: Dict[str, Dict[str, Any]] = {
+    "mr_auto": {
+        "nome": "Auto RM",
+        "tr_key": "preset_mr_auto",
+        "grupo": "mr",
+        "atalho": "1",
+        "relativo": True,
+    },
+    "mr_alto_contraste": {
+        "nome": "Alto Contraste",
+        "tr_key": "preset_mr_alto_contraste",
+        "grupo": "mr",
+        "atalho": "2",
+        "relativo": True,
+    },
+    "mr_parenquima_suave": {
+        "nome": "Parênquima Suave",
+        "tr_key": "preset_mr_parenquima_suave",
+        "grupo": "mr",
+        "atalho": "3",
+        "relativo": True,
+    },
+    "mr_dwi": {
+        "nome": "DWI / Destaque",
+        "tr_key": "preset_mr_dwi",
+        "grupo": "mr",
+        "atalho": "4",
+        "relativo": True,
+    },
+    "mr_swi": {
+        "nome": "SWI / Suscetibilidade",
+        "tr_key": "preset_mr_swi",
+        "grupo": "mr",
+        "atalho": "5",
+        "relativo": True,
+    },
+    "mr_tof": {
+        "nome": "Angio-RM TOF",
+        "tr_key": "preset_mr_tof",
+        "grupo": "mr",
+        "atalho": "6",
+        "relativo": True,
+    },
+    "customizado": {
+        "nome": "Customizado",
+        "tr_key": "preset_customizado",
+        "grupo": "outros",
+        "atalho": "",
+        "relativo": False,
+    },
+}
+
+# Mapeamento direto tecla 1..6 -> chave do preset clínico (CT e MR)
 ATALHOS_PRESETS: Dict[str, str] = {
     str(dados["atalho"]): chave
     for chave, dados in PRESETS_CLINICOS.items()
+    if dados.get("atalho")
+}
+
+ATALHOS_PRESETS_MR: Dict[str, str] = {
+    str(dados["atalho"]): chave
+    for chave, dados in PRESETS_MR_CLINICOS.items()
     if dados.get("atalho")
 }
 
@@ -34,3 +95,23 @@ ALIASES_PRESETS: Dict[str, str] = {
 def obter_preset_clinico(chave: str) -> Optional[Dict[str, Any]]:
     chave_norm = ALIASES_PRESETS.get(chave, chave)
     return PRESETS_CLINICOS.get(chave_norm)
+
+
+def obter_preset_mr(chave: str) -> Optional[Dict[str, Any]]:
+    return PRESETS_MR_CLINICOS.get(chave)
+
+
+def is_preset_mr(chave: str) -> bool:
+    return chave in PRESETS_MR_CLINICOS and chave != "customizado"
+
+
+def obter_presets_para_modalidade(modalidade: str) -> Dict[str, Dict[str, Any]]:
+    if str(modalidade or "").strip().upper() == "MR":
+        return PRESETS_MR_CLINICOS
+    return PRESETS_CLINICOS
+
+
+def obter_atalhos_para_modalidade(modalidade: str) -> Dict[str, str]:
+    if str(modalidade or "").strip().upper() == "MR":
+        return ATALHOS_PRESETS_MR
+    return ATALHOS_PRESETS

@@ -16,7 +16,7 @@ class HangingProtocol:
     id: str
     name: str
     priority: int
-    layout_mode: str               # "1-up", "3-up", "4-up", "3d", "1x2", "2x2"
+    layout_mode: str               # "1-up", "3-up-1plus2", "3-up", "4-up", "3d", "1x2", "2x2"
     default_preset: Optional[str]  # chave em PRESETS_CLINICOS ou None (auto/DICOM)
     preset_3d: Optional[str]       # "anatomico", "angio", "dsa" ou None (sem 3D)
     sync_scroll: bool
@@ -46,7 +46,7 @@ def _contem_alguma(texto: str, palavras: Sequence[str]) -> bool:
 DEFAULT_HANGING_PROTOCOLS: List[HangingProtocol] = [
     HangingProtocol(
         id="dsa_subtracao",
-        name="DSA / Subtração Vascular 4-Up",
+        name="DSA / Subtração Vascular (Ax, Sag, Cor + 3D)",
         priority=120,
         layout_mode="4-up",
         default_preset="angio_tc",
@@ -59,7 +59,7 @@ DEFAULT_HANGING_PROTOCOLS: List[HangingProtocol] = [
     ),
     HangingProtocol(
         id="angio_tc_4up",
-        name="Angio-TC Vascular 4-Up",
+        name="Angio-TC Vascular (Ax, Sag, Cor + 3D)",
         priority=100,
         layout_mode="4-up",
         default_preset="angio_tc",
@@ -72,9 +72,9 @@ DEFAULT_HANGING_PROTOCOLS: List[HangingProtocol] = [
     ),
     HangingProtocol(
         id="tc_cranio_rotina_3up",
-        name="TC Crânio Rotina 3-Up (1+2 sem 3D)",
+        name="TC Crânio Rotina (Ax, Sag e Cor)",
         priority=85,
-        layout_mode="3-up",
+        layout_mode="3-up-1plus2",
         default_preset="cerebro",
         preset_3d=None,
         sync_scroll=False,
@@ -85,9 +85,9 @@ DEFAULT_HANGING_PROTOCOLS: List[HangingProtocol] = [
     ),
     HangingProtocol(
         id="tc_torax_3up",
-        name="TC Tórax / Pulmão 3-Up",
+        name="TC Tórax / Pulmão (Ax, Sag e Cor)",
         priority=75,
-        layout_mode="3-up",
+        layout_mode="3-up-1plus2",
         default_preset="pulmao",
         preset_3d=None,
         sync_scroll=False,
@@ -98,7 +98,7 @@ DEFAULT_HANGING_PROTOCOLS: List[HangingProtocol] = [
     ),
     HangingProtocol(
         id="rm_multiparametrica_2x2",
-        name="RM Multiparamétrica 2x2 Sincronizada",
+        name="RM Multiparamétrica 2×2 Sincronizada",
         priority=70,
         layout_mode="2x2",
         default_preset=None,
@@ -110,10 +110,10 @@ DEFAULT_HANGING_PROTOCOLS: List[HangingProtocol] = [
         ),
     ),
     HangingProtocol(
-        id="fallback_1up",
-        name="Visualização Rápida 1-Up",
+        id="fallback_3up",
+        name="Ax, Sag e Cor (Padrão)",
         priority=0,
-        layout_mode="1-up",
+        layout_mode="3-up-1plus2",
         default_preset=None,
         preset_3d=None,
         sync_scroll=False,

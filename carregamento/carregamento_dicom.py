@@ -26,6 +26,7 @@ from carregamento.decodificador_pixels import (
     extrair_geometria_pydicom,
     extrair_propriedades_pydicom,
     isolar_subgrupo_volumetrico,
+    normalizar_volume_dtype,
 )
 from carregamento.dedup_4d import (
     MriSequenceClassifier,  # noqa: F401 (re-export)
@@ -124,6 +125,7 @@ class CarregadorDicom:
                 props_hidratadas = self._hidratar_hud_em_ram(
                     diretorio_ou_arquivos[0], meta.get("propriedades", {})
                 )
+                props_hidratadas.setdefault("ScalarDtype", str(np_array.dtype))
                 bundle_cache = VolumeBundle(
                     series_key=series_id or os.path.basename(prefixo),
                     series_uid=str(props_hidratadas.get("SeriesInstanceUID", "")),
@@ -147,11 +149,7 @@ class CarregadorDicom:
         if len(arquivos_limpos) == 1:
             np_array, spacing, origin, direction, used_fb = carregar_arquivo_unico_ou_multiframe(arquivos_limpos[0])
             self._last_used_compressed_fallback = used_fb
-            scale_mr_float = bool(is_mr and np.issubdtype(np_array.dtype, np.floating) and float(np_array.max()) <= 10.0)
-            shift_mr_u16 = bool(is_mr and np_array.dtype == np.uint16 and int(np_array.max()) > 32767)
-            np_array = _converter_fatia_para_int16(
-                np_array, is_mr=is_mr, scale_mr_float=scale_mr_float, shift_mr_u16=shift_mr_u16
-            )
+            np_array = normalizar_volume_dtype(np_array, is_mr=is_mr, ds_ref=ds_ref)
         else:
             np_array, spacing, origin, direction, arquivos_limpos, used_fb = decodificar_pilha_1pass(
                 arquivos_limpos, ds_ref, is_mr, z_pos_por_arquivo
@@ -163,6 +161,7 @@ class CarregadorDicom:
         if not np_array.flags["C_CONTIGUOUS"]:
             np_array = np.ascontiguousarray(np_array)
         self._buffer_keep_alive = np_array
+        propriedades["ScalarDtype"] = str(np_array.dtype)
 
         aplicar_auto_window_mr_serie(np_array, propriedades)
 

@@ -143,6 +143,12 @@ def formatar_hud_topo_direito(
     return "\n".join(linhas)
 
 
+def _formatar_numero_hud(valor: float, decimais: int) -> str:
+    if decimais <= 0:
+        return str(int(round(valor)))
+    return f"{valor:.{decimais}f}"
+
+
 def formatar_hud_inferior_esquerdo(
     indice_fatia: int,
     total_fatias: int,
@@ -151,13 +157,37 @@ def formatar_hud_inferior_esquerdo(
     wl: float,
     cursor_valor: Optional[float] = None,
     modalidade: str = "CT",
+    scalar_dtype: str = "",
+    sequence_type: str = "",
 ) -> str:
-    """Formata o canto Inferior-Esquerdo (Im X/N, Loc mm, W/L e HU/SI sob o cursor)."""
-    unidade = "SI" if str(modalidade or "").strip().upper() == "MR" else "HU"
+    """
+    Formata o canto Inferior-Esquerdo (Im X/N, Loc mm, W/L e intensidade sob o cursor):
+    - `CT`: `HU` inteiro.
+    - `MR` inteiro: `SI` inteiro.
+    - `MR` `float32` / `ADC`: exibe `mm²/s` (ADC) ou `SI` com 2–3 casas decimais.
+    """
+    mod_u = str(modalidade or "").strip().upper()
+    is_mr = mod_u == "MR"
+    is_float = "float" in str(scalar_dtype or "").lower() or "double" in str(scalar_dtype or "").lower()
+    is_adc = str(sequence_type or "").strip().upper() == "ADC"
+
+    if not is_mr:
+        unidade = "HU"
+        decimais = 0
+    elif is_adc and (is_float or abs(ww) < 20.0):
+        unidade = "mm²/s"
+        decimais = 4 if abs(ww) < 0.05 else 3
+    elif is_float:
+        unidade = "SI"
+        decimais = 3 if abs(ww) < 10.0 else 2
+    else:
+        unidade = "SI"
+        decimais = 0
+
     linha_im = f"Im {indice_fatia}/{max(1, total_fatias)}  Loc: {loc_mm:.1f} mm"
-    linha_wl = f"W: {int(round(ww))}  L: {int(round(wl))}"
+    linha_wl = f"W: {_formatar_numero_hud(ww, decimais)}  L: {_formatar_numero_hud(wl, decimais)}"
     if cursor_valor is not None:
-        linha_wl += f"  |  {int(round(cursor_valor))} {unidade}"
+        linha_wl += f"  |  {_formatar_numero_hud(cursor_valor, decimais)} {unidade}"
     return f"{linha_im}\n{linha_wl}"
 
 

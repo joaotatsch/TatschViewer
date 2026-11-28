@@ -51,7 +51,17 @@ _ALLOWED_TECHNICAL_META_KEYS = frozenset(
         "Modality",
         "WindowCenter",
         "WindowWidth",
+        "WindowSource",
         "SequenceType",
+        "ScalarDtype",
+        "DiffusionBValue",
+        "EchoNumber",
+        "EchoTime",
+        "TemporalPosition",
+        "MrDynamicMin",
+        "MrDynamicMax",
+        "MrDynamicRange",
+        "VolumeMin",
     }
 )
 

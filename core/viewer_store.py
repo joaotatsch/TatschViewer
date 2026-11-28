@@ -71,7 +71,7 @@ class ViewerStore(QObject):
         self.active_metadata: Dict[str, Any] = {}
         self.viewport_series: Dict[str, str] = {}
 
-        self.layout_mode: str = "1-up"
+        self.layout_mode: str = "3-up-1plus2"
         self.layout_explicitly_chosen: bool = False
         self.active_viewport_name: str = ""
 
@@ -167,7 +167,7 @@ class ViewerStore(QObject):
             self.overlays_visibility_changed.emit(val)
 
     def set_window_level(self, ww: float, wl: float) -> None:
-        ww_f = max(1.0, float(ww))
+        ww_f = max(1e-6, float(ww))
         wl_f = float(wl)
         if abs(ww_f - self.window_width) > 1e-6 or abs(wl_f - self.window_level) > 1e-6:
             self.window_width = ww_f
