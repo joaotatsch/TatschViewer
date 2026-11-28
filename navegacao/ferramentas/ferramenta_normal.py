@@ -1,75 +1,98 @@
 # -*- coding: utf-8 -*-
 """
 Ferramenta de navegação padrão 2D:
+- Hit-test analítico 2D em coordenadas de tela (CPU puro — ZERO vtkPropPicker/vtkCellPicker no hover).
 - Sincroniza WW/WL entre os 3 planos MPR (Axial, Coronal, Sagital) durante arraste
-  com o botão esquerdo (segurar `Shift` ajusta apenas o viewport individual).
-- Suporta modos rápidos do botão esquerdo via atalhos `W` (Janelamento), `Z` (Zoom) e `P` (Pan).
-- Exibe leitura em tempo real sob o cursor (`HU` em CT ou `SI` em MR) com throttle de ~80 ms.
+  (segurar `Shift` ajusta apenas o viewport individual).
+- Suporta modos rápidos do botão esquerdo (`W`, `Z`, `P`) e renderização coalescida a 60 Hz.
+- Exibe leitura em tempo real sob o cursor (`HU` em CT ou `SI` em MR) via interseção analítica
+  raio-plano com throttle de ~100 ms.
 """
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, Optional
 
 import vtk
 from PyQt6.QtCore import Qt
 
 from ..ferramentas_base import FerramentaBase
+from ..hit_test_2d import display_to_plane_world, hit_test_medidas_2d, world_to_display_xy
 
 _VISOES_MPR = frozenset({"Axial", "Coronal", "Sagital"})
 
 
+def _agendar_ou_renderizar(filtro: Any, render_window: Any) -> None:
+    if render_window is None:
+        return
+    coord = getattr(filtro, "coordenador", None) or filtro.parent()
+    sched = getattr(coord, "render_scheduler", None)
+    if sched is not None:
+        sched.request_render(render_window)
+    else:
+        render_window.Render()
+
+
 class FerramentaNormal(FerramentaBase):
+    def _pos_mundo_no_plano(self, event: Any, filtro: Any, renderer: Any) -> Optional[tuple[float, float, float]]:
+        dpr = filtro.interactor.devicePixelRatioF()
+        x_vtk = event.position().x() * dpr
+        y_vtk = (filtro.interactor.height() - event.position().y()) * dpr
+        plano = filtro.navegador_2d.planos.get(filtro.nome_visao)
+        if plano is None:
+            return None
+        return display_to_plane_world(renderer, x_vtk, y_vtk, plano.GetOrigin(), plano.GetNormal())
+
     def on_mouse_press(self, event: Any, filtro: Any) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
-            # Seleção de medidas existentes
-            if hasattr(filtro.parent(), "coordenador_medidas") and filtro.parent().coordenador_medidas.medidas:
-                dpr = filtro.interactor.devicePixelRatioF()
-                x_vtk = event.position().x() * dpr
-                y_vtk = (filtro.interactor.height() - event.position().y()) * dpr
-                renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
-                if renderer:
-                    prop_picker = vtk.vtkPropPicker()
-                    prop_picker.PickProp(x_vtk, y_vtk, renderer)
-                    prop_hit = prop_picker.GetViewProp()
-                    medida_acertada = None
-                    for med in filtro.parent().coordenador_medidas.medidas:
-                        if prop_hit is med.actor or prop_hit is med.text_actor:
-                            medida_acertada = med
-                            break
-                    if medida_acertada:
-                        if filtro.medida_selecionada and filtro.medida_selecionada is not medida_acertada:
-                            filtro.medida_selecionada.selecionar(False)
-                        filtro.medida_selecionada = medida_acertada
-                        medida_acertada.selecionar(True)
-                        filtro.interactor.setCursor(Qt.CursorShape.ClosedHandCursor)
-                        cell_picker = vtk.vtkCellPicker()
-                        cell_picker.Pick(x_vtk, y_vtk, 0.0, renderer)
-                        filtro.ultima_posicao_medida = cell_picker.GetPickPosition()
-                        filtro.arrastando_medida = True
-                        filtro.interactor.GetRenderWindow().Render()
-                        return True
-                    else:
-                        if getattr(filtro, "medida_selecionada", None):
-                            filtro.medida_selecionada.selecionar(False)
-                            filtro.medida_selecionada = None
-                            filtro.interactor.GetRenderWindow().Render()
-
-            # Hit test normal para arrastar linhas de projeção / espessura MIP
+            coord = getattr(filtro, "coordenador", None) or filtro.parent()
             dpr = filtro.interactor.devicePixelRatioF()
             x_vtk = event.position().x() * dpr
             y_vtk = (filtro.interactor.height() - event.position().y()) * dpr
             renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
-            if renderer:
-                filtro.picker.SetTolerance(0.0)
-                filtro.picker.Pick(x_vtk, y_vtk, 0.0, renderer)
-                pos = filtro.picker.GetPickPosition()
-                filtro.alvo_arraste = filtro._hit_test(pos)
-                if filtro.alvo_arraste:
-                    filtro.interactor.setCursor(Qt.CursorShape.ClosedHandCursor)
-                    return True
 
-            # Interação no fundo: Ctrl = Rotação 2D; senão respeita modo W / Z / P
+            # 1. Seleção analítica de medidas existentes (zero OpenGL PickProp!)
+            cm = getattr(coord, "coordenador_medidas", None)
+            if renderer and cm is not None and cm.medidas:
+                medida_acertada = hit_test_medidas_2d(
+                    (x_vtk, y_vtk),
+                    cm.medidas,
+                    filtro.nome_visao,
+                    lambda pt: world_to_display_xy(renderer, pt),
+                    tol_px=10.0,
+                )
+                if medida_acertada is not None:
+                    if filtro.medida_selecionada and filtro.medida_selecionada is not medida_acertada:
+                        filtro.medida_selecionada.selecionar(False)
+                    filtro.medida_selecionada = medida_acertada
+                    medida_acertada.selecionar(True)
+                    filtro.interactor.setCursor(Qt.CursorShape.ClosedHandCursor)
+                    pos_w = self._pos_mundo_no_plano(event, filtro, renderer)
+                    if pos_w is not None:
+                        filtro.ultima_posicao_medida = pos_w
+                    else:
+                        cell_picker = vtk.vtkCellPicker()
+                        cell_picker.Pick(x_vtk, y_vtk, 0.0, renderer)
+                        filtro.ultima_posicao_medida = cell_picker.GetPickPosition()
+                    filtro.arrastando_medida = True
+                    _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
+                    return True
+                elif getattr(filtro, "medida_selecionada", None):
+                    filtro.medida_selecionada.selecionar(False)
+                    filtro.medida_selecionada = None
+                    _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
+
+            # 2. Hit test analítico para linhas de projeção MIP/slab (somente se projeção != Normal)
+            proj = getattr(coord, "operador_projecao", None)
+            if renderer and proj is not None and proj.modos.get(filtro.nome_visao, "Normal") != "Normal":
+                pos = self._pos_mundo_no_plano(event, filtro, renderer)
+                if pos is not None:
+                    filtro.alvo_arraste = filtro._hit_test(pos)
+                    if filtro.alvo_arraste:
+                        filtro.interactor.setCursor(Qt.CursorShape.ClosedHandCursor)
+                        return True
+
+            # 3. Interação no fundo: Ctrl = Rotação 2D; senão respeita modo W / Z / P
             filtro.ultimo_pos_x = event.position().x()
             filtro.ultimo_pos_y = event.position().y()
             if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -92,30 +115,41 @@ class FerramentaNormal(FerramentaBase):
         return False
 
     def on_mouse_move(self, event: Any, filtro: Any) -> bool:
+        coord = getattr(filtro, "coordenador", None) or filtro.parent()
+
         if event.buttons() == Qt.MouseButton.NoButton:
             renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
+            if not renderer:
+                return False
             dpr = filtro.interactor.devicePixelRatioF()
             x_vtk = event.position().x() * dpr
             y_vtk = (filtro.interactor.height() - event.position().y()) * dpr
 
-            # Hover sobre medidas
-            if renderer and hasattr(filtro.parent(), "coordenador_medidas") and filtro.parent().coordenador_medidas.medidas:
-                prop_picker = vtk.vtkPropPicker()
-                prop_picker.PickProp(x_vtk, y_vtk, renderer)
-                prop_hit = prop_picker.GetViewProp()
-                for med in filtro.parent().coordenador_medidas.medidas:
-                    if prop_hit is med.actor or prop_hit is med.text_actor:
-                        filtro.interactor.setCursor(Qt.CursorShape.OpenHandCursor)
-                        return False
+            # Hover analítico 2D sobre medidas (CPU puro, zero OpenGL picking!)
+            cm = getattr(coord, "coordenador_medidas", None)
+            if cm is not None and cm.medidas:
+                hit_med = hit_test_medidas_2d(
+                    (x_vtk, y_vtk),
+                    cm.medidas,
+                    filtro.nome_visao,
+                    lambda pt: world_to_display_xy(renderer, pt),
+                    tol_px=10.0,
+                )
+                if hit_med is not None:
+                    filtro.interactor.setCursor(Qt.CursorShape.OpenHandCursor)
+                    return False
 
-            if renderer:
-                filtro.picker.SetTolerance(0.0)
-                filtro.picker.Pick(x_vtk, y_vtk, 0.0, renderer)
-                pos = filtro.picker.GetPickPosition()
-                alvo = filtro._hit_test(pos)
+            # Hover analítico sobre linhas MIP (somente quando MIP/MinIP/Avg estiver ativo!)
+            proj = getattr(coord, "operador_projecao", None)
+            linhas_visiveis = proj is not None and proj.modos.get(filtro.nome_visao, "Normal") != "Normal"
+            pos_world: Optional[tuple[float, float, float]] = None
+
+            if linhas_visiveis:
+                pos_world = self._pos_mundo_no_plano(event, filtro, renderer)
+                alvo = filtro._hit_test(pos_world) if pos_world is not None else None
                 if alvo == "Centro":
                     filtro.interactor.setCursor(Qt.CursorShape.SizeAllCursor)
-                elif alvo in ["Sagital", "Coronal", "Axial"]:
+                elif alvo in ("Sagital", "Coronal", "Axial"):
                     filtro.interactor.setCursor(Qt.CursorShape.OpenHandCursor)
                 elif alvo and alvo.startswith("Espessura_"):
                     v_alvo = alvo.split("_")[1]
@@ -125,48 +159,45 @@ class FerramentaNormal(FerramentaBase):
                         filtro.interactor.setCursor(Qt.CursorShape.SizeVerCursor)
                 else:
                     filtro.interactor.setCursor(Qt.CursorShape.ArrowCursor)
+            else:
+                filtro.interactor.setCursor(Qt.CursorShape.ArrowCursor)
 
-                # Amostragem HU/SI sob o cursor com throttle de 80 ms (baixo custo de CPU)
-                agora = time.monotonic()
-                if agora - float(getattr(filtro, "_ultimo_hover_hud_ts", 0.0)) >= 0.08:
-                    filtro._ultimo_hover_hud_ts = agora
-                    nav = filtro.navegador_2d
-                    if hasattr(nav, "amostrar_valor_mundo") and hasattr(nav, "atualizar_overlays_viewport"):
-                        val = nav.amostrar_valor_mundo(filtro.nome_visao, pos)
-                        if val is not None:
-                            nav.atualizar_overlays_viewport(filtro.nome_visao, cursor_valor=val)
-                            filtro.interactor.GetRenderWindow().Render()
+            # Leitura HU/SI sob o cursor com throttle de 100 ms em CPU puro (interseção raio-plano)
+            agora = time.monotonic()
+            if agora - float(getattr(filtro, "_ultimo_hover_hud_ts", 0.0)) >= 0.10:
+                filtro._ultimo_hover_hud_ts = agora
+                if pos_world is None:
+                    pos_world = self._pos_mundo_no_plano(event, filtro, renderer)
+                nav = filtro.navegador_2d
+                if pos_world is not None and hasattr(nav, "amostrar_valor_mundo") and hasattr(nav, "atualizar_overlays_viewport"):
+                    val = nav.amostrar_valor_mundo(filtro.nome_visao, pos_world)
+                    if val is not None:
+                        nav.atualizar_overlays_viewport(filtro.nome_visao, cursor_valor=val)
+                        _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
             return False
 
-        # Arrastando medida
+        # Arrastando medida (interseção raio-plano em CPU)
         if getattr(filtro, "arrastando_medida", False):
-            dpr = filtro.interactor.devicePixelRatioF()
-            x_vtk = event.position().x() * dpr
-            y_vtk = (filtro.interactor.height() - event.position().y()) * dpr
             renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
             if renderer:
-                cell_picker = vtk.vtkCellPicker()
-                cell_picker.Pick(x_vtk, y_vtk, 0.0, renderer)
-                pos_atual = cell_picker.GetPickPosition()
-                filtro.medida_selecionada.mover(
-                    pos_atual[0] - filtro.ultima_posicao_medida[0],
-                    pos_atual[1] - filtro.ultima_posicao_medida[1],
-                    pos_atual[2] - filtro.ultima_posicao_medida[2],
-                )
-                filtro.ultima_posicao_medida = pos_atual
-                filtro.interactor.GetRenderWindow().Render()
+                pos_atual = self._pos_mundo_no_plano(event, filtro, renderer)
+                if pos_atual is not None and filtro.ultima_posicao_medida is not None:
+                    filtro.medida_selecionada.mover(
+                        pos_atual[0] - filtro.ultima_posicao_medida[0],
+                        pos_atual[1] - filtro.ultima_posicao_medida[1],
+                        pos_atual[2] - filtro.ultima_posicao_medida[2],
+                    )
+                    filtro.ultima_posicao_medida = pos_atual
+                    _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
             return True
 
         # Arrastando Hit Target (linhas MIP / planos cruzados)
         if getattr(filtro, "alvo_arraste", None) and event.buttons() & Qt.MouseButton.LeftButton:
-            dpr = filtro.interactor.devicePixelRatioF()
-            x_vtk = event.position().x() * dpr
-            y_vtk = (filtro.interactor.height() - event.position().y()) * dpr
             renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
             if renderer:
-                filtro.picker.SetTolerance(0.0)
-                filtro.picker.Pick(x_vtk, y_vtk, 0.0, renderer)
-                pos = filtro.picker.GetPickPosition()
+                pos = self._pos_mundo_no_plano(event, filtro, renderer)
+                if pos is None:
+                    return True
                 cx = filtro.navegador_2d.planos["Sagital"].GetOrigin()[0]
                 cy = filtro.navegador_2d.planos["Coronal"].GetOrigin()[1]
                 cz = filtro.navegador_2d.planos["Axial"].GetOrigin()[2]
@@ -175,7 +206,7 @@ class FerramentaNormal(FerramentaBase):
 
                 if filtro.alvo_arraste.startswith("Espessura_"):
                     v_alvo = filtro.alvo_arraste.split("_")[1]
-                    proj = filtro.parent().operador_projecao
+                    proj = getattr(coord, "operador_projecao", None)
                     if proj:
                         nova_esp = abs(pos[idx_map[v_alvo]] - centros[v_alvo]) * 2.0
                         proj.aplicar_projecao_individual(v_alvo, proj.modos[v_alvo], nova_esp)
@@ -204,12 +235,12 @@ class FerramentaNormal(FerramentaBase):
                         nx = p["Sagital"].GetOrigin()[0]
                         ny = p["Coronal"].GetOrigin()[1]
                         nz = p["Axial"].GetOrigin()[2]
-                        if hasattr(filtro.parent(), "operador_projecao") and filtro.parent().operador_projecao:
-                            filtro.parent().operador_projecao.atualizar_linhas(nx, ny, nz, p)
+                        if getattr(coord, "operador_projecao", None):
+                            coord.operador_projecao.atualizar_linhas(nx, ny, nz, p)
                         if hasattr(filtro, "_sincronizar_scrollbars_mpr"):
                             filtro._sincronizar_scrollbars_mpr()
-                        if hasattr(filtro.parent(), "operador_crosshair") and filtro.parent().operador_crosshair:
-                            filtro.parent().operador_crosshair.atualizar_posicao([nx, ny, nz], p)
+                        if getattr(coord, "operador_crosshair", None):
+                            coord.operador_crosshair.atualizar_posicao([nx, ny, nz], p)
                     if hasattr(filtro.navegador_2d, "atualizar_todos_overlays"):
                         filtro.navegador_2d.atualizar_todos_overlays()
                     filtro._renderizar_seguro()
@@ -224,18 +255,18 @@ class FerramentaNormal(FerramentaBase):
                         nx = p["Sagital"].GetOrigin()[0]
                         ny = p["Coronal"].GetOrigin()[1]
                         nz = p["Axial"].GetOrigin()[2]
-                        if hasattr(filtro.parent(), "operador_projecao") and filtro.parent().operador_projecao:
-                            filtro.parent().operador_projecao.atualizar_linhas(nx, ny, nz, p)
+                        if getattr(coord, "operador_projecao", None):
+                            coord.operador_projecao.atualizar_linhas(nx, ny, nz, p)
                         if hasattr(filtro, "_sincronizar_scrollbars_mpr"):
                             filtro._sincronizar_scrollbars_mpr()
-                        if hasattr(filtro.parent(), "operador_crosshair") and filtro.parent().operador_crosshair:
-                            filtro.parent().operador_crosshair.atualizar_posicao([nx, ny, nz], p)
+                        if getattr(coord, "operador_crosshair", None):
+                            coord.operador_crosshair.atualizar_posicao([nx, ny, nz], p)
                     if hasattr(filtro.navegador_2d, "atualizar_todos_overlays"):
                         filtro.navegador_2d.atualizar_todos_overlays()
                     filtro._renderizar_seguro()
             return True
 
-        # Janelamento sincronizado nos 3 planos MPR (Shift = individual; TELA 1..6 = individual)
+        # Janelamento sincronizado nos 3 planos MPR (Shift = individual; coalescido a 60 Hz)
         if getattr(filtro, "arrastando_janelamento", False):
             dx = event.position().x() - filtro.ultimo_pos_x
             dy = event.position().y() - filtro.ultimo_pos_y
@@ -255,7 +286,7 @@ class FerramentaNormal(FerramentaBase):
                     filtro._renderizar_seguro()
                 else:
                     filtro.navegador_2d.atualizar_janelamento(filtro.nome_visao, novo_ww, novo_wl)
-                    filtro.interactor.GetRenderWindow().Render()
+                    _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
 
                 if filtro.janelamento_callback:
                     filtro.janelamento_callback(novo_ww, novo_wl)
@@ -275,7 +306,7 @@ class FerramentaNormal(FerramentaBase):
                     renderer.ResetCameraClippingRange()
                     if hasattr(filtro.navegador_2d, "atualizar_overlays_viewport"):
                         filtro.navegador_2d.atualizar_overlays_viewport(filtro.nome_visao)
-                    filtro.interactor.GetRenderWindow().Render()
+                    _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
             filtro.ultimo_pos_x = event.position().x()
             filtro.ultimo_pos_y = event.position().y()
             return True
@@ -290,13 +321,13 @@ class FerramentaNormal(FerramentaBase):
                 h = max(1, filtro.interactor.height())
                 if cam:
                     mm_por_px = (2.0 * cam.GetParallelScale()) / float(h)
-                    pos = cam.GetPosition()
+                    pos_c = cam.GetPosition()
                     foc = cam.GetFocalPoint()
                     up = cam.GetViewUp()
-                    proj = (foc[0] - pos[0], foc[1] - pos[1], foc[2] - pos[2])
-                    p_mag = max(1e-9, (proj[0] ** 2 + proj[1] ** 2 + proj[2] ** 2) ** 0.5)
+                    proj_v = (foc[0] - pos_c[0], foc[1] - pos_c[1], foc[2] - pos_c[2])
+                    p_mag = max(1e-9, (proj_v[0] ** 2 + proj_v[1] ** 2 + proj_v[2] ** 2) ** 0.5)
                     u_mag = max(1e-9, (up[0] ** 2 + up[1] ** 2 + up[2] ** 2) ** 0.5)
-                    pn = (proj[0] / p_mag, proj[1] / p_mag, proj[2] / p_mag)
+                    pn = (proj_v[0] / p_mag, proj_v[1] / p_mag, proj_v[2] / p_mag)
                     un = (up[0] / u_mag, up[1] / u_mag, up[2] / u_mag)
                     right = (
                         pn[1] * un[2] - pn[2] * un[1],
@@ -310,10 +341,10 @@ class FerramentaNormal(FerramentaBase):
                         right[1] * shift_x + un[1] * shift_y,
                         right[2] * shift_x + un[2] * shift_y,
                     )
-                    cam.SetPosition(pos[0] + delta[0], pos[1] + delta[1], pos[2] + delta[2])
+                    cam.SetPosition(pos_c[0] + delta[0], pos_c[1] + delta[1], pos_c[2] + delta[2])
                     cam.SetFocalPoint(foc[0] + delta[0], foc[1] + delta[1], foc[2] + delta[2])
                     renderer.ResetCameraClippingRange()
-                    filtro.interactor.GetRenderWindow().Render()
+                    _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
             filtro.ultimo_pos_x = event.position().x()
             filtro.ultimo_pos_y = event.position().y()
             return True
@@ -327,7 +358,7 @@ class FerramentaNormal(FerramentaBase):
                 if camera:
                     camera.Roll(dx * 0.5)
                     filtro.navegador_2d.atualizar_bussola()
-                    filtro.interactor.GetRenderWindow().Render()
+                    _agendar_ou_renderizar(filtro, filtro.interactor.GetRenderWindow())
             filtro.ultimo_pos_x = event.position().x()
             filtro.ultimo_pos_y = event.position().y()
             return True

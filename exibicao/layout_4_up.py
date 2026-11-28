@@ -29,6 +29,7 @@ class QuadranteVisualizador(QFrame):
         self.nome = nome
         self._ativo: bool = False
         self._overlay_visivel: bool = True
+        self._interactor_inicializado: bool = False
 
         self.setObjectName("viewport_quadrante")
         self.set_ativo(False)
@@ -91,6 +92,15 @@ class QuadranteVisualizador(QFrame):
 
     def is_ativo(self) -> bool:
         return self._ativo
+
+    def is_interactor_inicializado(self) -> bool:
+        return self._interactor_inicializado
+
+    def garantir_interactor_inicializado(self) -> None:
+        """Inicializa o contexto OpenGL do interactor VTK sob demanda (apenas quando visível)."""
+        if not self._interactor_inicializado:
+            self.interactor.Initialize()
+            self._interactor_inicializado = True
 
     def set_overlay_visivel(self, visivel: bool) -> None:
         self._overlay_visivel = bool(visivel)
@@ -297,7 +307,7 @@ class Layout4Up(QWidget):
         self._posicionar_grade_padrao()
 
         for visao in self.visoes.values():
-            visao.interactor.Initialize()
+            # Inicialização lazy de contexto OpenGL: não chama Initialize() em telas ainda ocultas
             filtro = FiltroDuploClique(self, visao)
             visao.interactor.installEventFilter(filtro)
             self.filtros.append(filtro)
@@ -325,6 +335,7 @@ class Layout4Up(QWidget):
                     v.hide()
             self.layout_grade.addWidget(quadrante, 0, 0, 2, 2)
             quadrante.show()
+            quadrante.garantir_interactor_inicializado()
             self.layout_grade.setRowStretch(0, 1)
             self.layout_grade.setRowStretch(1, 0)
             self.layout_grade.setColumnStretch(0, 1)
@@ -342,6 +353,7 @@ class Layout4Up(QWidget):
         if modo == "1-up":
             self.layout_grade.addWidget(self.visoes["Axial"], 0, 0, 2, 2)
             self.visoes["Axial"].show()
+            self.visoes["Axial"].garantir_interactor_inicializado()
             self.visoes["Sagital"].hide()
             self.visoes["Coronal"].hide()
             self.visoes["3D"].hide()
@@ -358,6 +370,9 @@ class Layout4Up(QWidget):
             self.visoes["Axial"].show()
             self.visoes["Coronal"].show()
             self.visoes["Sagital"].show()
+            self.visoes["Axial"].garantir_interactor_inicializado()
+            self.visoes["Coronal"].garantir_interactor_inicializado()
+            self.visoes["Sagital"].garantir_interactor_inicializado()
             self.visoes["3D"].hide()
             self.layout_grade.setRowStretch(0, 1)
             self.layout_grade.setRowStretch(1, 1)
@@ -370,6 +385,7 @@ class Layout4Up(QWidget):
             self.visoes["Sagital"].hide()
             self.visoes["Coronal"].hide()
             self.visoes["3D"].show()
+            self.visoes["3D"].garantir_interactor_inicializado()
             self.layout_grade.setRowStretch(0, 1)
             self.layout_grade.setRowStretch(1, 0)
             self.layout_grade.setColumnStretch(0, 1)
@@ -378,7 +394,6 @@ class Layout4Up(QWidget):
         else:  # "4-up"
             self.modo_atual = "4-up"
             self._posicionar_grade_padrao()
-            self.visoes["Axial"].show()
-            self.visoes["Sagital"].show()
-            self.visoes["Coronal"].show()
-            self.visoes["3D"].show()
+            for q in self.visoes.values():
+                q.show()
+                q.garantir_interactor_inicializado()

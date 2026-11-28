@@ -140,12 +140,22 @@ class FiltroEventosDicom(QObject):
             if plane and hasattr(quad, "sincronizar_scrollbar"):
                 quad.sincronizar_scrollbar(plane, vol)
 
+    def _agendar_render(self, render_window: Any) -> None:
+        if render_window is None:
+            return
+        coord = self.coordenador or self.parent()
+        sched = getattr(coord, "render_scheduler", None)
+        if sched is not None:
+            sched.request_render(render_window)
+        else:
+            render_window.Render()
+
     def _renderizar_seguro(self) -> None:
         if "TELA" in self.nome_visao:
             rnd = self.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
             if rnd:
                 rnd.ResetCameraClippingRange()
-            self.interactor.GetRenderWindow().Render()
+            self._agendar_render(self.interactor.GetRenderWindow())
         else:
             parent_obj: Any = self.coordenador or self.parent()
             for v in ["Axial", "Coronal", "Sagital"]:
@@ -155,7 +165,7 @@ class FiltroEventosDicom(QObject):
                         rnd = interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
                         if rnd:
                             rnd.ResetCameraClippingRange()
-                        interactor.GetRenderWindow().Render()
+                        self._agendar_render(interactor.GetRenderWindow())
 
     def _hit_test(self, pos: Any) -> Optional[str]:
         if "Sagital" not in self.navegador_2d.planos or "Coronal" not in self.navegador_2d.planos or "Axial" not in self.navegador_2d.planos:
@@ -417,7 +427,13 @@ class FiltroEventosDicom3D(QObject):
                         sensibilidade = 2.0
                         novo_ww = max(10.0, ww_atual + dx * sensibilidade)
                         novo_wl = wl_atual - dy * sensibilidade
-                        self.navegador_3d.atualizar_transfer_functions(novo_ww, novo_wl)
+                        coord_3d = self.coordenador or self.parent()
+                        sched = getattr(coord_3d, "render_scheduler", None)
+                        if sched is not None and self.interactor.GetRenderWindow():
+                            self.navegador_3d.atualizar_transfer_functions(novo_ww, novo_wl, render=False)
+                            sched.request_render(self.interactor.GetRenderWindow())
+                        else:
+                            self.navegador_3d.atualizar_transfer_functions(novo_ww, novo_wl)
                         if self.janelamento_callback: self.janelamento_callback(novo_ww, novo_wl)
                         return True
                 elif ev.type() == QEvent.Type.MouseButtonRelease:

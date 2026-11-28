@@ -447,6 +447,14 @@ class Tradutor:
                 "pt": "⌨️ Atalhos Clínicos (?)",
                 "en": "⌨️ Clinical Shortcuts (?)"
             },
+            "menu_diag_hw": {
+                "pt": "🖥️ Diagnóstico de Hardware",
+                "en": "🖥️ Hardware Diagnostics"
+            },
+            "lbl_diag_hw_titulo": {
+                "pt": "Diagnóstico de Hardware & Memória",
+                "en": "Hardware & Memory Diagnostics"
+            },
             "lbl_atalhos_titulo": {
                 "pt": "Atalhos Clínicos — TatschViewer",
                 "en": "Clinical Shortcuts — TatschViewer"

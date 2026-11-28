@@ -454,10 +454,13 @@ class GerenciadorEventosArquivos(QObject):
         self.store.set_active_series(series_id, meta_enriquecida)
 
         hud_texto = formatar_texto_hud(meta_enriquecida)
-        nav2d = self.main_window.coordenador_navegacao.navegador_2d
-        nav3d = self.main_window.coordenador_navegacao.navegador_3d
+        coord_nav_ini = self.main_window.coordenador_navegacao
+        nav2d = coord_nav_ini.navegador_2d
         nav2d.atualizar_metadados_hud(hud_texto)
-        nav3d.atualizar_metadados_hud(hud_texto)
+        if hasattr(coord_nav_ini, "definir_hud_3d"):
+            coord_nav_ini.definir_hud_3d(hud_texto)
+        else:
+            coord_nav_ini.navegador_3d.atualizar_metadados_hud(hud_texto)
         if hasattr(nav2d, "definir_contexto_serie"):
             nav2d.definir_contexto_serie(meta_enriquecida)
 
@@ -539,15 +542,22 @@ class GerenciadorEventosArquivos(QObject):
             self.main_window.gerenciador_ferramentas.aplicar_preset_por_nome("angio_tc")
 
         coord_nav_atual = self.main_window.coordenador_navegacao
-        if coord_nav_atual is not None and hasattr(coord_nav_atual, "navegador_3d") and coord_nav_atual.navegador_3d:
-            if protocolo.preset_3d == "angio":
-                coord_nav_atual.navegador_3d.aplicar_preset_angio()
-            elif protocolo.preset_3d == "dsa":
-                coord_nav_atual.navegador_3d.aplicar_preset_dsa()
-            elif protocolo.preset_3d == "anatomico":
-                coord_nav_atual.navegador_3d.aplicar_preset_3d_anatomico()
+        if coord_nav_atual is not None:
+            if protocolo.preset_3d in ("angio", "dsa", "anatomico"):
+                if hasattr(coord_nav_atual, "definir_preset_3d"):
+                    coord_nav_atual.definir_preset_3d(protocolo.preset_3d)
+                elif hasattr(coord_nav_atual, "navegador_3d") and coord_nav_atual.navegador_3d:
+                    if protocolo.preset_3d == "angio":
+                        coord_nav_atual.navegador_3d.aplicar_preset_angio()
+                    elif protocolo.preset_3d == "dsa":
+                        coord_nav_atual.navegador_3d.aplicar_preset_dsa()
+                    elif protocolo.preset_3d == "anatomico":
+                        coord_nav_atual.navegador_3d.aplicar_preset_3d_anatomico()
             else:
-                coord_nav_atual.navegador_3d.atualizar_transfer_functions(ww_3d, wl_3d, is_mr=is_mr_ui)
+                if hasattr(coord_nav_atual, "definir_transfer_3d"):
+                    coord_nav_atual.definir_transfer_3d(ww_3d, wl_3d, is_mr=is_mr_ui)
+                elif hasattr(coord_nav_atual, "navegador_3d") and coord_nav_atual.navegador_3d:
+                    coord_nav_atual.navegador_3d.atualizar_transfer_functions(ww_3d, wl_3d, is_mr=is_mr_ui)
 
         if coord_nav_atual is not None and hasattr(coord_nav_atual, "navegador_2d"):
             if hasattr(coord_nav_atual.navegador_2d, "atualizar_todos_overlays"):

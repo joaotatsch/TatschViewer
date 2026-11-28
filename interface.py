@@ -18,6 +18,7 @@ from ui.main_window_builder import UIBuilder
 from core.thread_manager import ThreadManager
 from core.task_runner import TaskRunner
 from core.memory_cache import MemoryBudgetCache
+from core.render_scheduler import RenderScheduler
 from core.viewer_store import ViewerStore
 from controladores.gerenciador_eventos_arquivos import GerenciadorEventosArquivos
 from controladores.gerenciador_processamento import GerenciadorProcessamento
@@ -53,6 +54,7 @@ class MainWindow(QMainWindow):
         # Inicializa store central e gerenciadores com injeção explícita
         self.store = ViewerStore(self)
         self.store.status_message_changed.connect(self.on_status_mensagem)
+        self.render_scheduler = RenderScheduler(interval_ms=16, parent=self)
         self.thread_manager = ThreadManager(self)
         self.task_runner = TaskRunner(self)
         self.gerenciador_arquivos = GerenciadorEventosArquivos(self, store=self.store)
@@ -228,6 +230,47 @@ class MainWindow(QMainWindow):
         button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
         button_box.accepted.connect(dialog.accept)
         layout.addWidget(button_box)
+        dialog.exec()
+
+    def mostrar_diagnostico_hardware(self) -> None:
+        from exibicao.hardware_profile import get_active_hardware_profile
+        from ui.textos_e_estilos import QSS_DIALOGO_CLINICO
+
+        prof = get_active_hardware_profile()
+        cache_stats = self.memory_cache.stats()
+        sched_stats = self.render_scheduler.stats()
+
+        used_mb = cache_stats.used_bytes / (1024 * 1024)
+        max_mb = cache_stats.max_bytes / (1024 * 1024)
+        sys_free_gb = cache_stats.system_available_bytes / (1024 * 1024 * 1024)
+
+        html = (
+            "<h3 style='color:#00a8ff; margin-bottom:6px;'>Diagnóstico de Hardware &amp; Desempenho</h3>"
+            "<table width='100%' cellpadding='5' style='border-collapse:collapse; font-size:12px;'>"
+            f"<tr><td><b>Perfil Ativo (Tier):</b></td><td><b>{prof.tier.value}</b></td></tr>"
+            f"<tr><td><b>GPU / OpenGL Renderer:</b></td><td>{prof.gl_renderer}</td></tr>"
+            f"<tr><td><b>Vendor / Versão OpenGL:</b></td><td>{prof.gl_vendor} ({prof.gl_version})</td></tr>"
+            f"<tr><td><b>Direct Rendering:</b></td><td>{'Sim' if prof.is_direct else 'Não (Software Fallback)'}</td></tr>"
+            f"<tr><td><b>3D SampleDistance / FXAA / AAFrames:</b></td><td>{prof.sample_distance} · FXAA={'On' if prof.use_fxaa else 'Off'} · AAFrames={prof.aa_frames}</td></tr>"
+            "<tr><td colspan='2'><hr style='border:1px solid #2b3342;'/></td></tr>"
+            f"<tr><td><b>MemoryBudgetCache (RAM):</b></td><td>{used_mb:.1f} MB / {max_mb:.0f} MB ({cache_stats.entries} série(s), {cache_stats.pinned_count} pinada(s))</td></tr>"
+            f"<tr><td><b>RAM Livre no Sistema:</b></td><td>{sys_free_gb:.2f} GB</td></tr>"
+            f"<tr><td><b>RenderScheduler (60 Hz):</b></td><td>{sched_stats.requests} req · {sched_stats.renders_executed} renders · {sched_stats.coalesced_saves} coalescidos</td></tr>"
+            "</table>"
+        )
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr("lbl_diag_hw_titulo"))
+        dialog.resize(580, 360)
+        dialog.setStyleSheet(QSS_DIALOGO_CLINICO)
+        layout = QVBoxLayout(dialog)
+        lbl = QLabel(html)
+        lbl.setWordWrap(True)
+        lbl.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(lbl, 1)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+        btns.accepted.connect(dialog.accept)
+        layout.addWidget(btns)
         dialog.exec()
 
     def abrir_pasta_dialog(self) -> None:

@@ -252,6 +252,11 @@ class GerenciadorLayouts:
         self.layout_modo_atual = modo
         self.store.set_layout_mode(modo)
 
+        # Se o modo exibe o viewport 3D (4-up ou 3d), inicializa 3D sob demanda (Lazy OpenGL)
+        coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
+        if modo in ("4-up", "3d") and coord_nav is not None and hasattr(coord_nav, "garantir_3d_inicializado"):
+            coord_nav.garantir_3d_inicializado()
+
         primeiro_visivel = None
         if hasattr(layout_ativo, "visoes"):
             for quadrante in layout_ativo.visoes.values():

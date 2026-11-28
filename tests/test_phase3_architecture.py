@@ -285,3 +285,142 @@ def test_loader_1pass_fallback_dicom_comprimido_jpeg2000(
     assert int(np_arr[0, 0, 0]) == 200
     assert int(np_arr[1, 0, 0]) == 225
     assert int(np_arr[2, 0, 0]) == 250
+
+
+# ---------------------------------------------------------------------------
+# Etapa 3C: HardwareProfile, Mutação In-Place 3D, RenderScheduler 60Hz, Hit-Test 2D e Lazy OpenGL
+# ---------------------------------------------------------------------------
+
+
+def test_hardware_profile_classificacao_e_aplicacao() -> None:
+    from exibicao.hardware_profile import (
+        HardwareTier,
+        apply_volume_profile,
+        build_profile_for_tier,
+        classify_gpu_renderer,
+    )
+
+    assert classify_gpu_renderer("NVIDIA GeForce RTX 4060/PCIe/SSE2", "NVIDIA Corporation", "4.6.0", True) == HardwareTier.DEDICATED_GPU
+    assert classify_gpu_renderer("AMD Radeon RX 6700 XT", "ATI Technologies Inc.", "4.6.0", True) == HardwareTier.DEDICATED_GPU
+    assert classify_gpu_renderer("Intel(R) UHD Graphics 730", "Intel", "4.6.0", True) == HardwareTier.INTEGRATED_GPU
+    assert classify_gpu_renderer("llvmpipe (LLVM 15.0.7)", "Mesa", "4.5", True) == HardwareTier.SOFTWARE_FALLBACK
+    assert classify_gpu_renderer("GDI Generic", "Microsoft Corporation", "1.1.0", False) == HardwareTier.SOFTWARE_FALLBACK
+
+    p_ded = build_profile_for_tier(HardwareTier.DEDICATED_GPU, "NVIDIA", "RTX 4060", "4.6")
+    p_int = build_profile_for_tier(HardwareTier.INTEGRATED_GPU, "Intel", "UHD 730", "4.6")
+    p_sw = build_profile_for_tier(HardwareTier.SOFTWARE_FALLBACK, "Mesa", "llvmpipe", "3.3", is_direct=False)
+
+    assert (p_ded.sample_distance, p_ded.use_fxaa, p_ded.aa_frames) == (0.5, True, 0)
+    assert (p_int.sample_distance, p_int.use_fxaa, p_int.aa_frames) == (1.0, False, 0)
+    assert (p_sw.sample_distance, p_sw.use_fxaa, p_sw.aa_frames) == (2.0, False, 0)
+
+    mapper = MagicMock()
+    renderer = MagicMock()
+    rw = MagicMock()
+    renderer.GetRenderWindow.return_value = rw
+
+    apply_volume_profile(mapper, renderer, p_int)
+    mapper.SetAutoAdjustSampleDistances.assert_called_with(True)
+    mapper.SetInteractiveAdjustSampleDistances.assert_called_with(True)
+    mapper.SetSampleDistance.assert_called_with(1.0)
+    renderer.SetUseFXAA.assert_called_with(False)
+    rw.SetAAFrames.assert_called_with(0)
+
+
+def test_navegador_3d_mutacao_in_place_transfer_functions() -> None:
+    from navegacao.navegacao_3d import Navegador3D
+
+    nav3d = Navegador3D()
+    nav3d.volume_ator = MagicMock()
+    nav3d.renderizador = MagicMock()
+    nav3d.renderizador.GetRenderWindow.return_value = None
+
+    op_id_antes = id(nav3d._opacity_tf)
+    cor_id_antes = id(nav3d._color_tf)
+
+    for step in range(5):
+        nav3d.atualizar_transfer_functions(500.0 + step * 50.0, 150.0 + step * 10.0, is_mr=False, render=False)
+
+    assert id(nav3d._opacity_tf) == op_id_antes
+    assert id(nav3d._color_tf) == cor_id_antes
+    assert nav3d._opacity_tf.GetSize() == 5
+    assert nav3d._color_tf.GetSize() == 5
+
+
+def test_render_scheduler_coalesce_60hz(qapp: QApplication) -> None:
+    from core.render_scheduler import RenderScheduler
+
+    sched = RenderScheduler(interval_ms=16)
+    rw1 = MagicMock()
+    rw2 = MagicMock()
+
+    for _ in range(20):
+        sched.request_render(rw1)
+    for _ in range(5):
+        sched.request_render(rw2)
+
+    assert sched.pending_count == 2
+    executados = sched.flush_now()
+    assert executados == 2
+    assert rw1.Render.call_count == 1
+    assert rw2.Render.call_count == 1
+
+    st = sched.stats()
+    assert st.requests == 25
+    assert st.renders_executed == 2
+    assert st.coalesced_saves == 23
+
+
+def test_hit_test_analitico_2d_regua_e_elipse() -> None:
+    from medidas import CoordenadorMedidas
+    from navegacao.hit_test_2d import hit_test_medidas_2d, point_to_segment_distance_sq
+
+    # Distância analítica ponto-segmento
+    assert point_to_segment_distance_sq(5.0, 3.0, 0.0, 0.0, 10.0, 0.0) == pytest.approx(9.0)
+    assert point_to_segment_distance_sq(15.0, 0.0, 0.0, 0.0, 10.0, 0.0) == pytest.approx(25.0)
+
+    # Mapeamento linear 1:1 (x, y) -> (x, y) sem precisar de OpenGL!
+    proj_linear = lambda pt: (float(pt[0]), float(pt[1]))
+
+    renderer = vtk.vtkRenderer()
+    cm = CoordenadorMedidas()
+    regua = cm.iniciar_regua(renderer, (10.0, 10.0, 0.0), "Axial", (0.0, 0.0, 0.0))
+    cm.atualizar_medida(regua, (110.0, 10.0, 0.0))
+
+    # Cursor a 4px da linha acerta a régua; cursor a 30px de distância não acerta
+    assert hit_test_medidas_2d((60.0, 14.0), cm.medidas, "Axial", proj_linear, tol_px=8.0) is regua
+    assert hit_test_medidas_2d((60.0, 40.0), cm.medidas, "Axial", proj_linear, tol_px=8.0) is None
+    assert hit_test_medidas_2d((60.0, 14.0), cm.medidas, "Coronal", proj_linear, tol_px=8.0) is None
+
+
+def test_lazy_opengl_contexts_3up_e_layout_dinamico(qapp: QApplication) -> None:
+    from exibicao.layout_4_up import Layout4Up
+    from exibicao.multiplas_telas import LayoutDinamico
+
+    lay4 = Layout4Up()
+    # Antes de aplicar modo, nenhum interactor foi inicializado ainda
+    assert lay4.visoes["3D"].is_interactor_inicializado() is False
+
+    # Em 3-up (1+2), apenas os 3 planos 2D são inicializados; 3D permanece lazy!
+    lay4.aplicar_modo_visualizacao("3-up")
+    assert lay4.visoes["Axial"].is_interactor_inicializado() is True
+    assert lay4.visoes["Coronal"].is_interactor_inicializado() is True
+    assert lay4.visoes["Sagital"].is_interactor_inicializado() is True
+    assert lay4.visoes["3D"].is_interactor_inicializado() is False
+
+    # Ao mudar para 4-up, o 3D é inicializado sob demanda
+    lay4.aplicar_modo_visualizacao("4-up")
+    assert lay4.visoes["3D"].is_interactor_inicializado() is True
+    for q in lay4.visoes.values():
+        q.interactor.Finalize()
+    lay4.close()
+
+    # LayoutDinamico cria apenas 2 telas para 1x2 (não 6 contextos ociosos!)
+    lay_dyn = LayoutDinamico()
+    assert len(lay_dyn.todas_telas) == 0
+    lay_dyn.configurar_grade(1, 2)
+    assert len(lay_dyn.todas_telas) == 2
+    assert len(lay_dyn.visoes) == 2
+    for q in lay_dyn.todas_telas:
+        q.interactor.Finalize()
+    lay_dyn.close()

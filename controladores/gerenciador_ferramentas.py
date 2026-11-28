@@ -241,6 +241,9 @@ class GerenciadorFerramentas:
                     self.on_bisturi_toggled(False)
 
     def abrir_disseccao_3d(self) -> None:
+        coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
+        if coord_nav is not None and hasattr(coord_nav, "garantir_3d_inicializado"):
+            coord_nav.garantir_3d_inicializado()
         barra = self._obter_barra_contextual()
         if barra is not None:
             cubo = bool(
@@ -424,6 +427,8 @@ class GerenciadorFerramentas:
             nav = getattr(self.main_window, "coordenador_navegacao", None)
             if nav is None:
                 return
+            if checked and hasattr(nav, "garantir_3d_inicializado"):
+                nav.garantir_3d_inicializado()
 
             if hasattr(nav, "filtros_eventos"):
                 for filtro in nav.filtros_eventos.values():
@@ -525,6 +530,8 @@ class GerenciadorFerramentas:
             nav = getattr(self.main_window, "coordenador_navegacao", None)
             if nav is None:
                 return
+            if checked and hasattr(nav, "garantir_3d_inicializado"):
+                nav.garantir_3d_inicializado()
 
             if hasattr(nav, "filtros_eventos"):
                 for filtro in nav.filtros_eventos.values():
