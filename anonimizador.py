@@ -37,7 +37,7 @@ class AnonimizadorDicom(QObject):
             sop_uid_elem = ds.data_element("SOPInstanceUID") if "SOPInstanceUID" in ds else None
             desc_elem = ds.data_element("SeriesDescription") if "SeriesDescription" in ds else None
             proto_elem = ds.data_element("ProtocolName") if "ProtocolName" in ds else None
-            echo_elem = ds.data_element("EchoNumber") if "EchoNumber" in ds else None
+            echo_elem = ds.data_element("EchoNumbers") if "EchoNumbers" in ds else None
             acq_elem = ds.data_element("AcquisitionNumber") if "AcquisitionNumber" in ds else None
             inst_elem = ds.data_element("InstanceNumber") if "InstanceNumber" in ds else None
             
@@ -90,11 +90,7 @@ class AnonimizadorDicom(QObject):
             if original_ts is not None:
                 ds.file_meta.TransferSyntaxUID = original_ts
             else:
-                # Apenas faz deduções baseadas em is_implicit_VR caso o arquivo original tenha vindo sem meta
-                if getattr(ds, 'is_implicit_VR', True):
-                    ds.file_meta.TransferSyntaxUID = ImplicitVRLittleEndian
-                else:
-                    ds.file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+                ds.file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
             
             # 4. Força pydicom a reconstruir o cabeçalho matematicamente e alinhar bytes
             pydicom.dataset.validate_file_meta(ds.file_meta, enforce_standard=True)
@@ -105,8 +101,8 @@ class AnonimizadorDicom(QObject):
                 sop_uid = str(uuid.uuid4())
             caminho_destino = os.path.join(diretorio_destino, f"{sop_uid}.dcm")
                 
-            # 5. Salvamento cravado no padrão Part 10
-            ds.save_as(caminho_destino, write_like_original=False)
+            # 5. Salvamento cravado no padrão Part 10 (API moderna pydicom 3+)
+            ds.save_as(caminho_destino, enforce_file_format=True)
             return caminho_destino
             
         except Exception as e:

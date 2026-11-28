@@ -63,15 +63,13 @@ def criar_dicom_sintetico(tmp_path: Path) -> Callable[..., str]:
         file_meta.ImplementationClassUID = UID("1.2.826.0.1.3680043.8.498.1")
 
         ds = FileDataset(caminho_completo, {}, file_meta=file_meta, preamble=b"\x00" * 128)
-        ds.is_little_endian = True
-        ds.is_implicit_VR = False
 
         # Identificação confidencial do paciente e equipe médica (alvos da Blacklist)
         ds.PatientName = patient_name
-        ds.PatientID = patient_id
+        ds.PatientID = patient_id[:64]
         ds.PatientBirthDate = patient_birth_date
         ds.OtherPatientIDs = "RG_1234567"
-        ds.PatientTelephoneNumbers = "+55-61-99999-0000"
+        ds.PatientTelephoneNumbers = "61999990000"
         ds.ReferringPhysicianName = "DR^SOLICITANTE"
         ds.PerformingPhysicianName = "DR^EXECUTOR"
         ds.NameOfPhysiciansReadingStudy = "DR^LAUDADOR"
@@ -112,7 +110,7 @@ def criar_dicom_sintetico(tmp_path: Path) -> Callable[..., str]:
         arr = np.full((16, 16), valor_pixel, dtype=np.int16)
         ds.PixelData = arr.tobytes()
 
-        ds.save_as(caminho_completo, write_like_original=False)
+        ds.save_as(caminho_completo, enforce_file_format=True)
         return caminho_completo
 
     return _factory

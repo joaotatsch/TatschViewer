@@ -69,9 +69,10 @@ class GerenciadorLayouts:
             self.on_visualizacao_changed("4-up")
         
         if hasattr(self.main_window.coordenador_exibicao.widget_layout_ativo, "visoes"):
-            for visao_nome, widget_vtk in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes.items():
-                if hasattr(widget_vtk, "GetRenderWindow") and widget_vtk.GetRenderWindow():
-                    widget_vtk.GetRenderWindow().Render()
+            for visao_nome, quadrante in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes.items():
+                interactor = getattr(quadrante, "interactor", None)
+                if interactor is not None and interactor.GetRenderWindow():
+                    interactor.GetRenderWindow().Render()
 
     def on_sync_scroll_toggled(self, checked: bool) -> None:
         self.sincronizacao_ativa = checked

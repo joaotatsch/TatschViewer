@@ -6,7 +6,7 @@ class OperadorBisturi:
     def __init__(self, volume_original):
         self.volume_original = volume_original
 
-    def cortar(self, pontos_tela, renderer, manter_interior):
+    def cortar(self, pontos_tela, renderer, manter_interior, background_value=-1024):
         print("\n" + "="*60)
         print("[PROFILING BISTURI] INICIANDO CORTE RÁPIDO (EXTRUSÃO LINEAR)")
         t0 = time.time()
@@ -26,7 +26,7 @@ class OperadorBisturi:
             [mat.GetElement(1,0), mat.GetElement(1,1), mat.GetElement(1,2)],
             [mat.GetElement(2,0), mat.GetElement(2,1), mat.GetElement(2,2)]
         ])
-        M_inv = np.linalg.inv(M)
+        M_inv = np.linalg.pinv(M)
 
         # Resolução do desenho do mouse
         step = max(1, len(pontos_tela) // 60)
@@ -106,7 +106,7 @@ class OperadorBisturi:
         stencil = vtk.vtkImageStencil()
         stencil.SetInputData(self.volume_original)
         stencil.SetStencilConnection(stencil_gen.GetOutputPort())
-        stencil.SetBackgroundValue(-1024)
+        stencil.SetBackgroundValue(background_value)
 
         if manter_interior: stencil.ReverseStencilOff()
         else: stencil.ReverseStencilOn()

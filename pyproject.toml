@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tatschviewer"
+version = "2.0.0-alpha.0"
+description = "Visualizador DICOM 2D/3D de código aberto para neurologia, neurocirurgia e radiologia."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Dr. João Fellipe Santos Tatsch", email = "neurologistajoao@gmail.com" }
+]
+dependencies = [
+    "PyQt6>=6.7.0",
+    "vtk>=9.3.0",
+    "pydicom>=3.0.0",
+    "numpy>=2.0.0",
+    "SimpleITK>=2.4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "mypy>=1.10.0",
+    "pyinstaller>=6.10.0",
+]

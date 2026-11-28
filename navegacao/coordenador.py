@@ -148,12 +148,18 @@ class CoordenadorNavegacao(QObject):
         volume_atual = self.navegador_3d.volume_ator.GetMapper().GetInput()
         operador = OperadorBisturi(volume_atual)
         
-        # Executa o corte
+        # Executa o corte adaptando o valor de fundo à modalidade (0 para MR, -1024 para CT)
+        win = self.parent()
+        prop_dicom = getattr(win, "_prop_dicom_ref", None) if win else None
+        is_mr = isinstance(prop_dicom, dict) and prop_dicom.get("Modality", "") == "MR"
+        bg_val = 0 if is_mr else -1024
+
         manter_interior = cortar_fora
         novo_volume = operador.cortar(
             self.pontos_corte, 
             self.renderer_corte, 
-            manter_interior
+            manter_interior,
+            background_value=bg_val,
         )
         
         import time

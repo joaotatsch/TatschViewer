@@ -24,7 +24,7 @@ class GerenciadorEventosArquivos(QObject):
 
     @profiler_time
     def __init__(self, main_window: Any) -> None:
-        super().__init__(main_window)
+        super().__init__(main_window if isinstance(main_window, QObject) else None)
         self.main_window = main_window
         self.controlador_arquivos = ControladorArquivos(main_window)
         self._cancelar_operacao = False
@@ -175,9 +175,51 @@ class GerenciadorEventosArquivos(QObject):
             traceback.print_exc()
             self.sinal_status_mensagem.emit(f"Erro no processo de anonimização: {str(e)}")
 
+    def _sincronizar_buffers_vivos(self, active_series_id: str = "") -> None:
+        """
+        Mantém `buffers_vivos` estritamente alinhado ao LRU `cache_series` e às
+        telas dinâmicas visíveis, eliminando o vazamento contínuo de RAM.
+        """
+        buffers = getattr(self.main_window, "buffers_vivos", None)
+        if not isinstance(buffers, dict):
+            return
+
+        chaves_protegidas = set(getattr(self.main_window, "cache_series", {}).keys())
+        if active_series_id:
+            chaves_protegidas.add(active_series_id)
+
+        coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
+        layout_ativo = getattr(coord_exib, "widget_layout_ativo", None) if coord_exib else None
+        visoes = getattr(layout_ativo, "visoes", {}) if layout_ativo else {}
+        for nome_visao in visoes.keys():
+            chaves_protegidas.add(nome_visao)
+
+        for k in list(buffers.keys()):
+            if k not in chaves_protegidas:
+                buffers.pop(k, None)
+
+    def _registrar_cache_serie(
+        self, series_id: str, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]], is_active: bool = False
+    ) -> None:
+        if not hasattr(self.main_window, "cache_series") or not isinstance(self.main_window.cache_series, dict):
+            self.main_window.cache_series = {}
+        if series_id in self.main_window.cache_series:
+            del self.main_window.cache_series[series_id]
+        self.main_window.cache_series[series_id] = resultado_tupla
+        while len(self.main_window.cache_series) > 3:
+            oldest_key = next(iter(self.main_window.cache_series))
+            if is_active and oldest_key == series_id and len(self.main_window.cache_series) > 1:
+                val = self.main_window.cache_series.pop(oldest_key)
+                self.main_window.cache_series[oldest_key] = val
+                continue
+            del self.main_window.cache_series[oldest_key]
+
+        self._sincronizar_buffers_vivos(active_series_id=series_id if is_active else "")
+
     def on_carregamento_erro(self, msg: str) -> None:
+        self.sinal_cursor_espera.emit(False)
         self.sinal_erro.emit("Aviso de Carregamento", f"Falha ao carregar a série:\n{msg}")
-        self.sinal_status_mensagem.emit(f"Erro durante carregamento multithread.")
+        self.sinal_status_mensagem.emit("Erro durante carregamento multithread.")
 
     def on_carregamento_concluido(self, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]], series_id: str) -> None:
         self.sinal_cursor_espera.emit(False)
@@ -235,11 +277,19 @@ class GerenciadorEventosArquivos(QObject):
             pass
             
         if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao is not None:
-            self.main_window.coordenador_navegacao.navegador_2d.update_volume_data(vtk_image)
-            self.main_window.coordenador_navegacao.navegador_3d.update_volume_data(vtk_image)
+            coord_nav = self.main_window.coordenador_navegacao
+            if hasattr(coord_nav, 'volume_original_bisturi'):
+                delattr(coord_nav, 'volume_original_bisturi')
+            coord_nav.pontos_corte = []
+            if hasattr(coord_nav, 'coordenador_medidas') and coord_nav.coordenador_medidas:
+                for med in list(coord_nav.coordenador_medidas.medidas):
+                    coord_nav.coordenador_medidas.remover_medida(med)
+
+            coord_nav.navegador_2d.update_volume_data(vtk_image)
+            coord_nav.navegador_3d.update_volume_data(vtk_image)
             
-            if hasattr(self.main_window.coordenador_navegacao, 'operador_projecao'):
-                self.main_window.coordenador_navegacao.operador_projecao.bounds = vtk_image.GetBounds()
+            if hasattr(coord_nav, 'operador_projecao'):
+                coord_nav.operador_projecao.bounds = vtk_image.GetBounds()
         else:
             from navegacao import CoordenadorNavegacao
             self.main_window.coordenador_navegacao = CoordenadorNavegacao(self.main_window)
@@ -296,9 +346,10 @@ class GerenciadorEventosArquivos(QObject):
             self.main_window.coordenador_navegacao.navegador_3d.atualizar_transfer_functions(ww_3d, wl_3d, is_mr=is_mr_ui)
         
         if hasattr(self.main_window.coordenador_exibicao.widget_layout_ativo, "visoes"):
-            for visao_nome, widget_vtk in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes.items():
-                if hasattr(widget_vtk, "GetRenderWindow") and widget_vtk.GetRenderWindow():
-                    widget_vtk.GetRenderWindow().Render()
+            for visao_nome, quadrante in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes.items():
+                interactor = getattr(quadrante, "interactor", None)
+                if interactor is not None and interactor.GetRenderWindow():
+                    interactor.GetRenderWindow().Render()
         
         dim = vtk_image.GetDimensions()
         info_msg = f"Série carregada: {series_id} | Resolução: {dim[0]}x{dim[1]}x{dim[2]}"
@@ -313,20 +364,14 @@ class GerenciadorEventosArquivos(QObject):
             if hasattr(self.main_window, 'coordenador_exibicao') and hasattr(self.main_window.coordenador_exibicao, 'widget_layout_ativo'):
                 if hasattr(self.main_window.coordenador_exibicao.widget_layout_ativo, "visoes"):
                     if "3D" in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes:
-                        widget_3d = self.main_window.coordenador_exibicao.widget_layout_ativo.visoes["3D"]
-                        if hasattr(widget_3d, "GetRenderWindow") and widget_3d.GetRenderWindow():
-                            widget_3d.GetRenderWindow().Render()
+                        quad_3d = self.main_window.coordenador_exibicao.widget_layout_ativo.visoes["3D"]
+                        inter_3d = getattr(quad_3d, "interactor", None)
+                        if inter_3d is not None and inter_3d.GetRenderWindow():
+                            inter_3d.GetRenderWindow().Render()
 
         QTimer.singleShot(100, _deferred_update_3d)
 
-        if series_id in getattr(self.main_window, 'cache_series', {}):
-            del self.main_window.cache_series[series_id]
-        if not hasattr(self.main_window, 'cache_series'):
-            self.main_window.cache_series = {}
-        self.main_window.cache_series[series_id] = resultado_tupla
-        if len(self.main_window.cache_series) > 3:
-            del self.main_window.cache_series[next(iter(self.main_window.cache_series))]
-            
+        self._registrar_cache_serie(series_id, resultado_tupla, is_active=True)
         self._iniciar_cache_preditivo(series_id)
 
     def carregar_serie_selecionada(self, item: Any) -> None:
@@ -377,7 +422,10 @@ class GerenciadorEventosArquivos(QObject):
                 self.sinal_status_mensagem.emit("🔄 Acelerando carregamento em background...")
                 self.sinal_cursor_espera.emit(True)
 
-                thread_bg.prefetch_concluido.disconnect()
+                try:
+                    thread_bg.prefetch_concluido.disconnect()
+                except (TypeError, RuntimeError):
+                    pass
                 thread_bg.prefetch_concluido.connect(
                     lambda res, sid=series_id: self._on_prefetch_promovido(res, sid)
                 )
@@ -442,13 +490,7 @@ class GerenciadorEventosArquivos(QObject):
         thread.start(QThread.Priority.IdlePriority)
 
     def _on_prefetch_concluido(self, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]], series_id: str) -> None:
-        if not hasattr(self.main_window, 'cache_series'):
-            self.main_window.cache_series = {}
-        if series_id in self.main_window.cache_series:
-            del self.main_window.cache_series[series_id]
-        self.main_window.cache_series[series_id] = resultado_tupla
-        if len(self.main_window.cache_series) > 3:
-            del self.main_window.cache_series[next(iter(self.main_window.cache_series))]
+        self._registrar_cache_serie(series_id, resultado_tupla, is_active=False)
         self.main_window.thread_manager.threads_prefetch.pop(series_id, None)
 
     def _on_prefetch_promovido(self, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]], series_id: str) -> None:
@@ -536,6 +578,7 @@ class GerenciadorEventosArquivos(QObject):
             QTimer.singleShot(100, gc.collect)
             
         thread_isolada.resultado.connect(on_loaded)
+        thread_isolada.erro_carregamento.connect(self.on_carregamento_erro)
         self.main_window.thread_manager.active_threads.append(thread_isolada)
         thread_isolada.finished.connect(lambda t=thread_isolada: self.main_window.thread_manager.cleanup_thread(t))
         thread_isolada.finished.connect(thread_isolada.deleteLater)

@@ -201,24 +201,30 @@ class Navegador2D(QObject):
             mapper.SetSlicePlane(plane)
             self.mappers[nome_plano] = mapper
             self.planos[nome_plano] = plane
-            
-            mapper.Update()
-            renderer.ResetCameraClippingRange()
-            renderer.ResetCamera()
-            cam.Zoom(1.6)
-            
-            # Força o enquadramento perfeito (Zoom exato) ignorando a heurística do VTK
-            dim_y = vtk_image.GetDimensions()[1]
-            cam.SetParallelScale(dim_y / 2.0)
-            cam.ParallelProjectionOn()
 
-            # 2. Criação do Ator de Fatiamento (vtkImageSlice)
+            # 2. Criação do Ator de Fatiamento (vtkImageSlice) ANTES do ResetCamera
             ator = vtk.vtkImageSlice()
             ator.SetMapper(mapper)
             ator.GetProperty().SetColorWindow(2000)
             ator.GetProperty().SetColorLevel(400)
             self.atores[nome_plano] = ator
             renderer.AddActor(ator)
+
+            mapper.Update()
+            cam.ParallelProjectionOn()
+            renderer.ResetCamera()
+            # Escala física segura em milímetros baseada nos bounds reais do volume
+            bounds = vtk_image.GetBounds()
+            span_x = max(1.0, bounds[1] - bounds[0])
+            span_y = max(1.0, bounds[3] - bounds[2])
+            span_z = max(1.0, bounds[5] - bounds[4])
+            if nome_plano in ("Coronal", "Sagital"):
+                half_h_mm = span_z / 2.0
+            else:
+                half_h_mm = max(span_x, span_y) / 2.0
+            if half_h_mm > 0.0:
+                cam.SetParallelScale(half_h_mm * 0.65)
+            renderer.ResetCameraClippingRange()
 
             # Indicador HUD de janelamento 2D
             indicador = IndicadorJanelamento2D(renderer)
@@ -307,12 +313,12 @@ class Navegador2D(QObject):
         cam.SetViewUp(0, 1, 0)
         
         mapper.Update()
-        renderer.ResetCameraClippingRange()
-        renderer.ResetCamera()
-        
-        dim_y = vtk_image.GetDimensions()[1]
-        cam.SetParallelScale(dim_y / 2.0)
         cam.ParallelProjectionOn()
+        renderer.ResetCamera()
+        bounds = vtk_image.GetBounds()
+        half_h_mm = max(1.0, bounds[1] - bounds[0], bounds[3] - bounds[2]) / 2.0
+        cam.SetParallelScale(half_h_mm * 0.65)
+        renderer.ResetCameraClippingRange()
         
         indicador = IndicadorJanelamento2D(renderer)
         self.indicadores[nome_visao] = indicador
@@ -422,6 +428,41 @@ class Navegador2D(QObject):
             bussola["esq"].SetInput(letra_esq)
             bussola["dir"].SetInput(letra_dir)
 
+    def empurrar_plano_limitado(self, plane: Any, delta_mm: float, volume: Any = None) -> None:
+        """
+        Desloca o plano ao longo de sua normal restringindo (clamping) a posição
+        aos limites físicos (bounds) do volume 3D, evitando rolagem infinita para tela preta.
+        Funciona tanto para planos ortogonais quanto oblíquos (Reslice).
+        """
+        vol = volume if volume is not None else self.volume_ativo
+        if vol is None:
+            plane.Push(delta_mm)
+            return
+
+        bounds = vol.GetBounds()
+        nx, ny, nz = plane.GetNormal()
+        mag = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if mag < 1e-9:
+            return
+        nx, ny, nz = nx / mag, ny / mag, nz / mag
+
+        xs = (bounds[0], bounds[1])
+        ys = (bounds[2], bounds[3])
+        zs = (bounds[4], bounds[5])
+        projs = [
+            x * nx + y * ny + z * nz
+            for x in xs
+            for y in ys
+            for z in zs
+        ]
+        s_min = min(projs)
+        s_max = max(projs)
+
+        ox, oy, oz = plane.GetOrigin()
+        s_cur = ox * nx + oy * ny + oz * nz
+        s_target = max(s_min, min(s_max, s_cur + delta_mm))
+        plane.Push(s_target - s_cur)
+
     def navegar_fatia(self, visao: str, incremento: int) -> None:
         """
         Navega o plano ortogonal independente empurrando (Push) o vtkPlane espacialmente.
@@ -433,7 +474,7 @@ class Navegador2D(QObject):
             
             # Espaçamento ao longo da normal do plano
             esp = abs(normal[0]*spacing[0]) + abs(normal[1]*spacing[1]) + abs(normal[2]*spacing[2])
-            plane.Push(incremento * esp)
+            self.empurrar_plano_limitado(plane, incremento * esp, self.operador_reslice.dados)
             return None
 
     def atualizar_janelamento(self, visao: str, ww: float, wl: float) -> None:

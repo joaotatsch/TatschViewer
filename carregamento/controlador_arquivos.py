@@ -45,8 +45,8 @@ class ControladorArquivos(QObject):
                 continue
             
             # SEMPRE cria uma subpasta dedicada para evitar poluição de diretório com arquivos não-DICOM
-            num = s.get('SeriesNumber')
-            nome_pasta = f"Serie_{num}_Anonimizada" if num else f"Serie_{s['SeriesID'][-6:]}_Anonimizada"
+            num = s.get('SeriesNumber') or s.get('Number')
+            nome_pasta = f"Serie_{num}_Anonimizada" if num and num != "N/A" else f"Serie_{s['SeriesID'][-6:]}_Anonimizada"
             nome_pasta = re.sub(r'[<>:"/\\|?*]', '_', nome_pasta)
             pasta_alvo = os.path.join(diretorio_destino, nome_pasta)
 

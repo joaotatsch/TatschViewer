@@ -64,7 +64,6 @@ class FiltroEventosDicom(QObject):
         
         # Cria o interactor style nativo 2D do VTK
         self.style = vtk.vtkInteractorStyleImage()
-        self.style = vtk.vtkInteractorStyleImage()
         self.interactor.SetInteractorStyle(self.style)
                 
     @property
@@ -100,6 +99,22 @@ class FiltroEventosDicom(QObject):
             self.ferramenta_atual = self.ferramentas.get(self._ferramenta_ativa, self.ferramentas['Normal'])
             if hasattr(self.ferramenta_atual, 'on_enter'):
                 self.ferramenta_atual.on_enter(self)
+
+    def _sincronizar_scrollbars_mpr(self) -> None:
+        win: Any = self.parent()
+        while win is not None and not hasattr(win, "coordenador_exibicao"):
+            win = win.parent() if hasattr(win, "parent") else None
+        if not win or not getattr(win, "coordenador_exibicao", None):
+            return
+        layout_ativo = getattr(win.coordenador_exibicao, "widget_layout_ativo", None)
+        visoes = getattr(layout_ativo, "visoes", {}) if layout_ativo else {}
+        vol = self.navegador_2d.volume_ativo
+        if not vol:
+            return
+        for v_nome, quad in visoes.items():
+            plane = self.navegador_2d.planos.get(v_nome)
+            if plane and hasattr(quad, "sincronizar_scrollbar"):
+                quad.sincronizar_scrollbar(plane, vol)
 
     def _renderizar_seguro(self) -> None:
         if "TELA" in self.nome_visao:
@@ -177,8 +192,8 @@ class FiltroEventosDicom(QObject):
                                 esp = abs(normal[0]*spacing[0]) + abs(normal[1]*spacing[1]) + abs(normal[2]*spacing[2])
                                 delta_mm = inc * esp
                                 
-                                # 1. Empurra o plano de origem local
-                                plane.Push(delta_mm)
+                                # 1. Empurra o plano de origem local respeitando os limites do volume
+                                nav.empurrar_plano_limitado(plane, delta_mm, nav.volume_ativo)
                                 
                                 # Atualiza as linhas do MIP apenas se todos os planos padrão existirem no navegador
                                 if hasattr(parent_obj, 'operador_projecao') and parent_obj.operador_projecao:
@@ -214,7 +229,7 @@ class FiltroEventosDicom(QObject):
                                         if v_nome != self.nome_visao:
                                             p_alvo = nav.planos.get(v_nome)
                                             if p_alvo and hasattr(p_alvo, "Push"):
-                                                p_alvo.Push(delta_mm)
+                                                nav.empurrar_plano_limitado(p_alvo, delta_mm, nav.volume_ativo)
                                 # --------------------------------------------
                                 
                                 # Notifica APENAS as fatias que estão fisicamente visíveis no layout ativo
@@ -390,7 +405,6 @@ class FiltroEventosDicom3D(QObject):
                             return True
                     if getattr(self, 'arrastando_janelamento', False):
                         self.arrastando_janelamento = False
-                        print('LOG-3D: arrastando_janelamento set to False')
                         return True
                     if getattr(self, 'arrastando_bisturi', False):
                         self.arrastando_bisturi = False

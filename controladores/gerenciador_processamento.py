@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import QMessageBox, QProgressDialog, QDialog, QVBoxLayout, 
 from PyQt6.QtCore import Qt
 import SimpleITK as sitk
 import vtk
+from vtkmodules.util import numpy_support
 import numpy as np
 from core.utils_profiling import profiler_time
 
@@ -17,31 +18,32 @@ class GerenciadorProcessamento:
     def __init__(self, main_window: Any) -> None:
         self.main_window: Any = main_window
 
+    def _fechar_progresso_dsa(self) -> None:
+        for attr in ("progresso_dsa", "progress_dsa", "progresso_subtracao"):
+            dlg = getattr(self.main_window, attr, None)
+            if dlg is not None:
+                try:
+                    dlg.canceled.disconnect()
+                except Exception:
+                    pass
+                dlg.close()
+                setattr(self.main_window, attr, None)
+
     def processar_sementes(self) -> None:
         if self.main_window._sitk_img_ref is None:
             QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada para processamento.")
             return
 
-        lista_seeds = self.main_window.coordenador_navegacao.lista_sementes
+        coord = getattr(self.main_window, "coordenador_navegacao", None)
+        lista_seeds = getattr(coord, "lista_sementes", []) if coord else []
         if not lista_seeds:
             QMessageBox.warning(self.main_window, "Aviso", "Por favor, adicione pelo menos uma semente antes de processar.")
             return
 
-        self.main_window.progresso_subtracao = QProgressDialog("Extraindo Vasos por Sementes (Region Growing)...", None, 0, 0, self.main_window)
-        self.main_window.progresso_subtracao.setWindowModality(Qt.WindowModality.WindowModal)
-        self.main_window.progresso_subtracao.setCancelButton(None)
-        self.main_window.progresso_subtracao.show()
-
-        if hasattr(self.main_window, 'action_processar_sementes'):
-            self.main_window.action_processar_sementes.setEnabled(False)
-
-        self.main_window.thread_semente = ThreadSubtracaoSemente(self.main_window._sitk_img_ref, lista_seeds)
-        self.main_window.thread_semente.resultado.connect(self.on_semente_concluida)
-        self.main_window.thread_semente.erro.connect(self.on_erro_semente)
-        self.main_window.thread_manager.active_threads.append(self.main_window.thread_semente)
-        self.main_window.thread_semente.finished.connect(lambda t=self.main_window.thread_semente: self.main_window.thread_manager.cleanup_thread(t))
-        self.main_window.thread_semente.finished.connect(self.main_window.thread_semente.deleteLater)
-        self.main_window.thread_semente.start()
+        seed_primaria = (int(lista_seeds[0][0]), int(lista_seeds[0][1]), int(lista_seeds[0][2]))
+        if coord is not None:
+            coord.limpar_sementes()
+        self.iniciar_subtracao_semente(seed_primaria)
 
     def on_semente_concluida(self, sitk_img_result: sitk.Image) -> None:
         if hasattr(self.main_window, 'progresso_subtracao') and self.main_window.progresso_subtracao:
@@ -128,17 +130,23 @@ class GerenciadorProcessamento:
                 QMessageBox.critical(self.main_window, "Erro", f"Erro ao ler imagem: {str(e)}")
                 return
 
-            self.main_window.progresso_dsa = QProgressDialog("Inicializando Registro 3D...", None, 0, 0, self.main_window)
-            self.main_window.progresso_dsa.setWindowTitle("Subtração Lenta")
-            self.main_window.progresso_dsa.setWindowModality(Qt.WindowModality.WindowModal)
-            self.main_window.progresso_dsa.setCancelButton(None)
-            self.main_window.progresso_dsa.show()
+            self._fechar_progresso_dsa()
+            dlg_dsa = QProgressDialog("Inicializando Registro 3D...", "Cancelar", 0, 0, self.main_window)
+            dlg_dsa.setWindowTitle("Subtração Lenta")
+            dlg_dsa.setWindowModality(Qt.WindowModality.WindowModal)
+            dlg_dsa.setAutoClose(False)
+            dlg_dsa.setAutoReset(False)
+            dlg_dsa.show()
+            self.main_window.progresso_dsa = dlg_dsa
 
             self.main_window.thread_dsa = ThreadSubtracaoLenta(img_sem, img_angio)
+            dlg_dsa.canceled.connect(self.main_window.thread_dsa.cancelar)
             self.main_window.thread_dsa.progresso_sinal.connect(
-                lambda it, val: self.main_window.progresso_dsa.setLabelText(f"Iteração {it} | Métrica: {val:.5f}")
+                lambda it, val: self.atualizar_progresso_dsa(0, f"Iteração {it} | Métrica: {val:.5f}")
             )
-            self.main_window.thread_dsa.log_sinal.connect(self.main_window.progresso_dsa.setLabelText)
+            self.main_window.thread_dsa.log_sinal.connect(
+                lambda msg: self.atualizar_progresso_dsa(0, msg)
+            )
             self.main_window.thread_dsa.virtual_sinal.connect(self.on_serie_virtual_criada)
             self.main_window.thread_dsa.erro_sinal.connect(self.on_subtracao_erro)
             self.main_window.thread_manager.active_threads.append(self.main_window.thread_dsa)
@@ -157,33 +165,44 @@ class GerenciadorProcessamento:
                 filtro.ferramenta_ativa = "SementeDSA"
 
     def atualizar_progresso_dsa(self, valor: int, mensagem: str) -> None:
-        if hasattr(self.main_window, 'progress_dsa'):
-            self.main_window.progress_dsa.setValue(valor)
-            self.main_window.progress_dsa.setLabelText(mensagem)
+        dlg = getattr(self.main_window, 'progresso_dsa', None)
+        if dlg is not None:
+            dlg.setLabelText(mensagem)
+            if dlg.maximum() > 0:
+                dlg.setValue(valor)
 
     def iniciar_subtracao_semente(self, index_itk: Tuple[int, int, int]) -> None:
         if not hasattr(self.main_window, '_sitk_img_ref') or self.main_window._sitk_img_ref is None:
             QMessageBox.warning(self.main_window, "Aviso", "Nenhuma série carregada para subtração.")
             return
             
-        is_mr = hasattr(self.main_window, '_prop_dicom_ref') and self.main_window._prop_dicom_ref.get("Modality", "") == "MR"
+        is_mr = (
+            hasattr(self.main_window, '_prop_dicom_ref')
+            and self.main_window._prop_dicom_ref is not None
+            and self.main_window._prop_dicom_ref.get("Modality", "") == "MR"
+        )
             
         self.main_window.statusBar().showMessage("Inundando árvore vascular...")
         
         if hasattr(self.main_window, 'btn_subtracao_ossea') and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(False)
         
-        msg_progresso = "Isolamento Vascular MR (White Top-Hat)..." if is_mr else "Iniciando subtração..."
-        self.main_window.progress_dsa = QProgressDialog(msg_progresso, "Cancelar", 0, 100, self.main_window)
-        self.main_window.progress_dsa.setWindowTitle("Subtração Óssea Guiada")
-        self.main_window.progress_dsa.setWindowModality(Qt.WindowModality.WindowModal)
-        self.main_window.progress_dsa.setAutoClose(True)
-        self.main_window.progress_dsa.show()
+        self._fechar_progresso_dsa()
+        msg_progresso = "Isolamento Vascular MR (Anti-Leaking)..." if is_mr else "Iniciando subtração..."
+        dlg = QProgressDialog(msg_progresso, "Cancelar", 0, 100, self.main_window)
+        dlg.setWindowTitle("Subtração Óssea Guiada")
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.show()
+        self.main_window.progresso_dsa = dlg
+
         if is_mr:
             self.main_window.thread_semente_dsa = ThreadExtracaoVascularRMRapida(self.main_window._sitk_img_ref, index_itk)
         else:
             self.main_window.thread_semente_dsa = ThreadSubtracaoSemente(self.main_window._sitk_img_ref, index_itk)
-            
+
+        dlg.canceled.connect(self.main_window.thread_semente_dsa.cancelar)
         self.main_window.thread_semente_dsa.progresso_sinal.connect(self.atualizar_progresso_dsa)
         self.main_window.thread_semente_dsa.virtual_sinal.connect(self.on_serie_virtual_criada)
         self.main_window.thread_semente_dsa.log_sinal.connect(self.main_window.statusBar().showMessage)
@@ -201,8 +220,9 @@ class GerenciadorProcessamento:
         self.ativar_ferramenta_semente_dsa()
 
     def on_serie_virtual_criada(self, vtk_image: vtk.vtkImageData, sitk_image: sitk.Image, nome: str) -> None:
-        if hasattr(self.main_window, "progresso_dsa"):
-            self.main_window.progresso_dsa.close()
+        self._fechar_progresso_dsa()
+        if hasattr(self.main_window, 'btn_subtracao_ossea') and self.main_window.btn_subtracao_ossea:
+            self.main_window.btn_subtracao_ossea.setEnabled(True)
             
         if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao:
             for n, filtro in self.main_window.coordenador_navegacao.filtros_eventos.items():
@@ -237,10 +257,12 @@ class GerenciadorProcessamento:
         QMessageBox.information(self.main_window, "Sucesso", f"{nome} processada e anexada na lista com sucesso!")
 
     def on_subtracao_erro(self, erro: str) -> None:
-        if hasattr(self.main_window, "progresso_dsa"):
-            self.main_window.progresso_dsa.close()
-        self.main_window.statusBar().showMessage("Erro no processamento da subtração.")
-        QMessageBox.critical(self.main_window, "Erro", f"Ocorreu um erro durante a subtração:\n{erro}")
+        self._fechar_progresso_dsa()
+        if erro == "CANCELADO":
+            self.main_window.statusBar().showMessage("Processamento cancelado pelo usuário.")
+        else:
+            self.main_window.statusBar().showMessage("Erro no processamento da subtração.")
+            QMessageBox.critical(self.main_window, "Erro", f"Ocorreu um erro durante a subtração:\n{erro}")
         if hasattr(self.main_window, 'btn_subtracao_ossea') and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
 
@@ -255,8 +277,7 @@ class GerenciadorProcessamento:
         QMessageBox.critical(self.main_window, "Erro de Processamento", f"Falha na subtração óssea: {mensagem}")
 
     def on_subtracao_concluida(self, sitk_img_result: sitk.Image) -> None:
-        if hasattr(self.main_window, 'progresso_subtracao') and self.main_window.progresso_subtracao:
-            self.main_window.progresso_subtracao.close()
+        self._fechar_progresso_dsa()
         
         if hasattr(self.main_window, 'btn_subtracao_ossea') and self.main_window.btn_subtracao_ossea:
             self.main_window.btn_subtracao_ossea.setEnabled(True)
@@ -268,7 +289,10 @@ class GerenciadorProcessamento:
             np_array = np.ascontiguousarray(np_array)
         self.main_window._np_view_ref = np_array
         
-        is_mr = hasattr(self.main_window, '_prop_dicom_ref') and self.main_window._prop_dicom_ref.get("Modality", "") == "MR"
+        if getattr(self.main_window, '_prop_dicom_ref', None) is None:
+            self.main_window._prop_dicom_ref = {"Nome": "Volume Externo", "Modality": "CT"}
+
+        is_mr = self.main_window._prop_dicom_ref.get("Modality", "") == "MR"
         if is_mr:
             min_val = float(np.min(np_array))
             p99_9 = float(np.percentile(np_array, 99.9))
@@ -284,7 +308,7 @@ class GerenciadorProcessamento:
         origin = sitk_img_result.GetOrigin()
         direction = sitk_img_result.GetDirection()
         
-        dims = np_array.shape # Z, Y, X
+        dims = np_array.shape  # Z, Y, X
         nx, ny, nz = dims[2], dims[1], dims[0]
 
         if len(origin) >= 3:
@@ -292,30 +316,56 @@ class GerenciadorProcessamento:
         else:
             origin_vtk = [0.0, 0.0, 0.0]
 
-        import_vtk = vtk.vtkImageImport()
-        import_vtk.SetImportVoidPointer(np_array)
-        import_vtk.SetDataScalarTypeToShort()
-        import_vtk.SetNumberOfScalarComponents(1)
-        import_vtk.SetDataExtent(0, nx-1, 0, ny-1, 0, nz-1)
-        import_vtk.SetWholeExtent(0, nx-1, 0, ny-1, 0, nz-1)
-        import_vtk.SetDataSpacing(*spacing)
-        import_vtk.SetDataOrigin(*origin_vtk)
-        import_vtk.Update()
+        # Conversão zero-copy segura respeitando o dtype real do volume (evita corrupção/segfault)
+        vtk_type = numpy_support.get_vtk_array_type(np_array.dtype)
+        vtk_scalars = numpy_support.numpy_to_vtk(
+            num_array=np_array.ravel(order="C"),
+            deep=False,
+            array_type=vtk_type,
+        )
+        vtk_image = vtk.vtkImageData()
+        vtk_image.SetDimensions(nx, ny, nz)
+        vtk_image.SetSpacing(*(list(spacing)[:3] + [1.0] * max(0, 3 - len(spacing))))
+        vtk_image.SetOrigin(*origin_vtk)
+        vtk_image.GetPointData().SetScalars(vtk_scalars)
+        vtk_image._np_ref = np_array
         
-        vtk_image = import_vtk.GetOutput()
-        
-        mat = vtk.vtkMatrix3x3()
-        for r in range(3):
-            for c in range(3):
-                val = direction[r*3 + c]
-                mat.SetElement(r, c, -val if r in (0,1) else val)
-        vtk_image.SetDirectionMatrix(mat)
+        if len(direction) >= 9:
+            mat = vtk.vtkMatrix3x3()
+            for r in range(3):
+                for c in range(3):
+                    val = direction[r*3 + c]
+                    mat.SetElement(r, c, -val if r in (0, 1) else val)
+            vtk_image.SetDirectionMatrix(mat)
         
         vtk_image.ComputeBounds()
         vtk_image.GetScalarRange()
+        self.main_window.vtk_image_ativa = vtk_image
 
-        self.main_window.coordenador_navegacao.navegador_2d.atualizar_volume(vtk_image)
-        self.main_window.coordenador_navegacao.navegador_3d.atualizar_volume(vtk_image)
+        # P0-8: Inicializa CoordenadorNavegacao caso NRRD/NIfTI tenha sido aberto direto na tela inicial
+        if getattr(self.main_window, "coordenador_navegacao", None) is None:
+            from navegacao import CoordenadorNavegacao
+            try:
+                if getattr(self.main_window, "label_boas_vindas", None) is not None:
+                    self.main_window.label_boas_vindas.hide()
+                    self.main_window.label_boas_vindas.deleteLater()
+                    self.main_window.label_boas_vindas = None
+            except RuntimeError:
+                self.main_window.label_boas_vindas = None
+
+            self.main_window.coordenador_exibicao.show()
+            self.main_window.setCentralWidget(self.main_window.coordenador_exibicao)
+            self.main_window.coordenador_navegacao = CoordenadorNavegacao(self.main_window)
+            self.main_window.coordenador_navegacao.inicializar_visualizacao(
+                vtk_image,
+                self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,
+                janelamento_callback=self.main_window.gerenciador_ferramentas.on_mouse_janelamento_changed,
+                espessura_callback=self.main_window.gerenciador_ferramentas.on_mouse_espessura_changed,
+            )
+            self.main_window.gerenciador_layouts.on_visualizacao_changed("4-up")
+        else:
+            self.main_window.coordenador_navegacao.navegador_2d.atualizar_volume(vtk_image)
+            self.main_window.coordenador_navegacao.navegador_3d.atualizar_volume(vtk_image)
         
         if hasattr(self.main_window.coordenador_navegacao, 'operador_projecao'):
             self.main_window.coordenador_navegacao.operador_projecao.bounds = vtk_image.GetBounds()

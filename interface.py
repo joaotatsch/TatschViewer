@@ -19,6 +19,7 @@ from controladores.gerenciador_layouts import GerenciadorLayouts
 from controladores.gerenciador_eventos_teclado import FiltroTeclado
 from controladores.utils_disco import remover_diretorio_seguro
 from carregamento.threads_copia_cd import ThreadCopiarCD
+from core.session_cache import cleanup_current_session_cache, cleanup_orphan_session_caches
 from core.utils_profiling import profiler_time
 
 class MainWindow(QMainWindow):
@@ -72,7 +73,9 @@ class MainWindow(QMainWindow):
         self.progresso_cd_dialog: Optional[QProgressDialog] = None
         self.progresso_dialog: Optional[QProgressDialog] = None
         self.list_series: Any = None
+        cleanup_orphan_session_caches()
         atexit.register(self.limpar_diretorios_temporarios_cd)
+        atexit.register(cleanup_current_session_cache)
 
         # Constrói a interface delegando ao UIBuilder
         UIBuilder.setup_ui(self)
@@ -96,6 +99,7 @@ class MainWindow(QMainWindow):
             t_cd.cancelar()
         self.thread_manager.close_all()
         self.limpar_diretorios_temporarios_cd()
+        cleanup_current_session_cache()
         event.accept()
 
     def conectar_sinais_arquivos(self):
@@ -108,30 +112,44 @@ class MainWindow(QMainWindow):
 
     def on_progresso_escanear(self, atual, total):
         if not hasattr(self, 'progresso_dialog') or self.progresso_dialog is None:
-            self.progresso_dialog = QProgressDialog("Analisando cabeçalhos DICOM...", "Cancelar", 0, total, self)
-            self.progresso_dialog.setWindowTitle("Escaneando Pasta")
-            self.progresso_dialog.setWindowModality(Qt.WindowModality.WindowModal)
-            self.progresso_dialog.show()
-        
-        self.progresso_dialog.setMaximum(total)
-        self.progresso_dialog.setValue(atual)
+            dlg = QProgressDialog("Analisando cabeçalhos DICOM...", "Cancelar", 0, max(1, total), self)
+            dlg.setWindowTitle("Escaneando Pasta")
+            dlg.setWindowModality(Qt.WindowModality.WindowModal)
+            dlg.setAutoClose(False)
+            dlg.setAutoReset(False)
+            dlg.show()
+            self.progresso_dialog = dlg
+
+        dlg = self.progresso_dialog
+        if dlg is None:
+            return
+        dlg.setMaximum(max(1, total))
+        dlg.setValue(atual)
         QApplication.processEvents()
-        
-        if self.progresso_dialog.wasCanceled():
+
+        dlg_after = self.progresso_dialog
+        if dlg_after is not None and dlg_after.wasCanceled():
             self.gerenciador_arquivos._cancelar_operacao = True
 
     def on_progresso_exportar(self, atual, total):
         if not hasattr(self, 'progresso_dialog') or self.progresso_dialog is None:
-            self.progresso_dialog = QProgressDialog("Lendo e anonimizando do disco...", "Cancelar", 0, total, self)
-            self.progresso_dialog.setWindowTitle("Processando")
-            self.progresso_dialog.setWindowModality(Qt.WindowModality.WindowModal)
-            self.progresso_dialog.show()
-            
-        self.progresso_dialog.setMaximum(total)
-        self.progresso_dialog.setValue(atual)
+            dlg = QProgressDialog("Lendo e anonimizando do disco...", "Cancelar", 0, max(1, total), self)
+            dlg.setWindowTitle("Processando")
+            dlg.setWindowModality(Qt.WindowModality.WindowModal)
+            dlg.setAutoClose(False)
+            dlg.setAutoReset(False)
+            dlg.show()
+            self.progresso_dialog = dlg
+
+        dlg = self.progresso_dialog
+        if dlg is None:
+            return
+        dlg.setMaximum(max(1, total))
+        dlg.setValue(atual)
         QApplication.processEvents()
-        
-        if self.progresso_dialog.wasCanceled():
+
+        dlg_after = self.progresso_dialog
+        if dlg_after is not None and dlg_after.wasCanceled():
             self.gerenciador_arquivos._cancelar_operacao = True
 
     def on_fim_progresso(self):
@@ -221,6 +239,8 @@ class MainWindow(QMainWindow):
         )
         self.progresso_cd_dialog.setWindowTitle("Carregando Exame de CD/DVD")
         self.progresso_cd_dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        self.progresso_cd_dialog.setAutoClose(False)
+        self.progresso_cd_dialog.setAutoReset(False)
         self.progresso_cd_dialog.setMinimumDuration(0)
         self.progresso_cd_dialog.setValue(0)
         self.progresso_cd_dialog.show()
@@ -249,13 +269,13 @@ class MainWindow(QMainWindow):
             self.progresso_cd_dialog = None
 
     def on_progresso_copia_cd(self, atual: int, total: int) -> None:
-        if self.progresso_cd_dialog is not None:
-            self.progresso_cd_dialog.setMaximum(total)
-            self.progresso_cd_dialog.setValue(atual)
-            self.progresso_cd_dialog.setLabelText(
+        dlg = self.progresso_cd_dialog
+        if dlg is not None:
+            dlg.setMaximum(max(1, total))
+            dlg.setLabelText(
                 f"Copiando arquivos do CD/DVD para buffer local ({atual}/{total})..."
             )
-            QApplication.processEvents()
+            dlg.setValue(atual)
 
     def on_copia_cd_concluida(self, temp_dir_path: str) -> None:
         self._fechar_dialogo_cd()

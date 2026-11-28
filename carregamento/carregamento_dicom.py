@@ -3,6 +3,7 @@ import vtk, numpy as np, SimpleITK as sitk
 import concurrent.futures, os, json, hashlib
 import sys
 from typing import Any, Dict, List, Optional, Tuple
+from core.session_cache import get_session_volumes_dir, sanitize_cache_metadata
 from core.utils_profiling import profiler_time
 
 class MriSequenceClassifier:
@@ -33,86 +34,120 @@ class CarregadorDicom:
     @staticmethod
     @profiler_time
     def _caminho_cache_raw(arquivos_limpos: List[str], series_id: str = "") -> str:
-        """Deriva um caminho de cache determinístico baseado no hash do diretório, series_id e características dos arquivos."""
+        """Deriva um caminho de cache temporário de sessão determinístico."""
+        if not arquivos_limpos:
+            raise ValueError("Lista de arquivos DICOM vazia.")
         pasta = os.path.dirname(arquivos_limpos[0])
         identificador = f"{series_id}_{pasta}_{len(arquivos_limpos)}_{os.path.basename(arquivos_limpos[0])}_{os.path.basename(arquivos_limpos[-1])}"
-        hash_base = identificador.encode("utf-8")
-        serie_hash = hashlib.md5(hash_base).hexdigest()
-        home = os.path.expanduser("~")
-        dir_cache = os.path.join(home, ".tatschviewer_cache", "volumes")
-        os.makedirs(dir_cache, exist_ok=True)
+        serie_hash = hashlib.blake2b(identificador.encode("utf-8"), digest_size=16).hexdigest()
+        dir_cache = get_session_volumes_dir()
         return os.path.join(dir_cache, serie_hash)   # prefixo sem extensão
 
+    @staticmethod
+    def _hidratar_hud_em_ram(caminho_primeiro_arquivo: str, propriedades: Dict[str, Any]) -> Dict[str, Any]:
+        """Lê cabeçalho leve em RAM para compor o HUD sem nunca persistir PHI no disco."""
+        props = dict(propriedades)
+        props.setdefault("Nome", "Desconhecido")
+        props.setdefault("Inst", "")
+        props.setdefault("Data", "")
+        props.setdefault("Hora", "")
+        try:
+            import pydicom
+            ds = pydicom.dcmread(
+                caminho_primeiro_arquivo,
+                stop_before_pixels=True,
+                force=True,
+                specific_tags=["PatientName", "InstitutionName", "StudyDate", "StudyTime", "Modality", "SeriesInstanceUID"],
+            )
+            if getattr(ds, "PatientName", None):
+                props["Nome"] = str(ds.PatientName).replace("^", " ").strip()
+            if getattr(ds, "InstitutionName", None):
+                props["Inst"] = str(ds.InstitutionName).strip()
+            if getattr(ds, "StudyDate", None):
+                props["Data"] = str(ds.StudyDate).strip()
+            if getattr(ds, "StudyTime", None):
+                props["Hora"] = str(ds.StudyTime).strip()
+            if not props.get("Modality") and getattr(ds, "Modality", None):
+                props["Modality"] = str(ds.Modality).strip()
+            if not props.get("SeriesInstanceUID") and getattr(ds, "SeriesInstanceUID", None):
+                props["SeriesInstanceUID"] = str(ds.SeriesInstanceUID).strip()
+        except Exception:
+            pass
+        return props
+
     @profiler_time
-    def salvar_cache_raw(self, np_array: Any, spacing: Any, origin_vtk: Any, direction: Any, propriedades: Dict[str, Any], prefixo: str) -> None:
-        """Persiste o volume em (prefixo.raw, prefixo.json) de forma assíncrona e atômica.
-        
-        Escrita atômica: grava em .tmp e usa os.replace() garantido pelo NTFS.
-        Isso impede que indexadores (Defender, indexador Windows) leiam um .raw incompleto.
-        """
-        import threading, time
+    def salvar_cache_raw(
+        self,
+        np_array: Any,
+        spacing: Any,
+        origin_vtk: Any,
+        direction: Any,
+        propriedades: Dict[str, Any],
+        prefixo: str,
+        origin_lps: Optional[Any] = None,
+    ) -> None:
+        """Persiste o volume em (prefixo.raw, prefixo.json) de forma assíncrona, atômica e Zero-PHI."""
+        import threading
+        props_sem_phi = sanitize_cache_metadata(propriedades)
+        orig_lps_list = (
+            list(origin_lps)
+            if origin_lps is not None and len(origin_lps) >= 3
+            else [-float(origin_vtk[0]), -float(origin_vtk[1]), float(origin_vtk[2])]
+        )
+
         def _gravar() -> None:
-            t0 = time.perf_counter()
             caminho_raw  = prefixo + ".raw"
             caminho_json = prefixo + ".json"
-            caminho_tmp  = prefixo + ".tmp"  # escrita temporária NUNCA vai direto ao .raw
+            caminho_tmp  = prefixo + ".tmp"
             try:
+                os.makedirs(os.path.dirname(prefixo), exist_ok=True)
                 dims = (np_array.shape[2], np_array.shape[1], np_array.shape[0])
 
-                # Grava SEMPRE no .tmp primeiro (buffer 1 MB = menos syscalls WriteFile)
+                # Escrita direta do buffer C contíguo para o arquivo (zero cópia extra em RAM)
+                arr_contig: Any = np_array if np_array.flags["C_CONTIGUOUS"] else np.ascontiguousarray(np_array)
                 with open(caminho_tmp, 'wb', buffering=1024*1024) as f:
-                    f.write(np_array.tobytes())
+                    arr_contig.tofile(f)
                     f.flush()
-                    os.fsync(f.fileno())  # garante flush para o disco antes do rename
+                    os.fsync(f.fileno())
 
-                # Renomeio atômico: o SO garante que nunca há um estado intermediário
                 os.replace(caminho_tmp, caminho_raw)
 
                 meta = {
                     "dims":        list(dims),
-                    "shape":       list(np_array.shape),
+                    "shape":       list(arr_contig.shape),
                     "dtype":       "int16",
                     "spacing":     list(spacing),
                     "origin":      list(origin_vtk),
+                    "origin_lps":  orig_lps_list,
                     "direction":   list(direction),
-                    "propriedades": propriedades
+                    "propriedades": props_sem_phi,
                 }
                 with open(caminho_json, "w", encoding="utf-8") as f:
                     json.dump(meta, f, indent=2)
 
             except Exception as e:
                 print(f"[CACHE RAW] Erro ao salvar: {e}")
-                # Remove .tmp orphan se existir
                 if os.path.exists(caminho_tmp):
                     try: os.remove(caminho_tmp)
-                    except: pass
+                    except OSError: pass
         threading.Thread(target=_gravar, daemon=True).start()
 
     def carregar_cache_raw(self, prefixo: str) -> Optional[Tuple[Any, Any, Dict[str, Any]]]:
-        """Carrega (prefixo.raw + prefixo.json) via numpy.fromfile com verificações de segurança.
-        
-        Retorna (vtk_image, np_array, meta) ou None se o cache não existir/estiver inválido.
-        """
-        import time, gc
+        """Carrega (prefixo.raw + prefixo.json) via numpy.fromfile com verificações de segurança."""
         caminho_raw  = prefixo + ".raw"
         caminho_json = prefixo + ".json"
 
         if not (os.path.exists(caminho_raw) and os.path.exists(caminho_json)):
             return None
 
-        # Força fechamento de qualquer handle anterior antes de tentar abrir
-        gc.collect()
-        time.sleep(0.1)  # janela de segurança para o SO liberar handles
-
         # Verifica se o arquivo está de fato acessível (não bloqueado por escrita)
         try:
             with open(caminho_raw, 'r+b') as _probe:
-                pass  # apenas testa se o handle pode ser obtido
+                pass
         except (PermissionError, OSError):
             return None
 
         try:
-            t0 = time.perf_counter()
             with open(caminho_json, "r", encoding="utf-8") as f:
                 meta = json.load(f)
             shape      = tuple(meta["shape"])
@@ -193,8 +228,19 @@ class CarregadorDicom:
                 vtk_image, np_array, meta = cache
                 sitk_image = sitk.GetImageFromArray(np_array)
                 sitk_image.SetSpacing(meta["spacing"])
-                vtk_image.SeriesInstanceUID = meta["propriedades"].get("SeriesInstanceUID", "")
-                return vtk_image, sitk_image, np_array, meta["propriedades"]
+                orig_vtk = meta.get("origin", [0.0, 0.0, 0.0])
+                orig_lps = meta.get("origin_lps")
+                if not orig_lps or len(orig_lps) < 3:
+                    orig_lps = [-float(orig_vtk[0]), -float(orig_vtk[1]), float(orig_vtk[2])]
+                sitk_image.SetOrigin([float(v) for v in orig_lps[:3]])
+                dir_lps = meta.get("direction", [])
+                if len(dir_lps) == 9:
+                    sitk_image.SetDirection([float(v) for v in dir_lps])
+                props_hidratadas = self._hidratar_hud_em_ram(
+                    diretorio_ou_arquivos[0], meta.get("propriedades", {})
+                )
+                vtk_image.SeriesInstanceUID = props_hidratadas.get("SeriesInstanceUID", "")
+                return vtk_image, sitk_image, np_array, props_hidratadas
 
         # ─── DEDUPLICAÇÃO 4D ROBUSTA (Slow Path Otimizado) ───────────────────
         arquivos_limpos = diretorio_ou_arquivos
@@ -347,11 +393,11 @@ class CarregadorDicom:
         except:
             pass
 
-        # Cast: CT -> int16 sempre. MR: preserva escala nativa quando possível.
+        # Cast: CT -> int16 sempre (com clip contra overflow). MR: preserva escala nativa quando possível.
         is_scaled_float = False
         if not is_mr:
             if np_array.dtype != np.int16:
-                np_array = np_array.astype(np.int16)
+                np_array = np.clip(np_array, -32768, 32767).astype(np.int16)
         else:
             # Tratar floats pequenos (ex: eADC na faixa [0, 1])
             if np.issubdtype(np_array.dtype, np.floating):
@@ -367,7 +413,7 @@ class CarregadorDicom:
                 else:
                     np_array = (np_array.astype(np.int32) >> 1).astype(np.int16)
             elif np_array.dtype != np.int16:
-                np_array = np_array.astype(np.int16)
+                np_array = np.clip(np_array, -32768, 32767).astype(np.int16)
 
 
         if len(spacing) < 3:
@@ -384,7 +430,11 @@ class CarregadorDicom:
                     iop = np.array(r0.GetMetaData("0020|0037").split('\\'), dtype=float)
                     if len(iop) == 6:
                         vetor_normal = np.cross(iop[:3], iop[3:])
-                        vetor_normal = vetor_normal / np.linalg.norm(vetor_normal)
+                        norm_vn = float(np.linalg.norm(vetor_normal))
+                        if norm_vn > 1e-8:
+                            vetor_normal = vetor_normal / norm_vn
+                        else:
+                            vetor_normal = np.array([0.0, 0.0, 1.0])
                         
                         projecoes = []
                         for arq in arquivos_limpos:
@@ -515,8 +565,17 @@ class CarregadorDicom:
         # Garante que vtk_image tem SeriesInstanceUID
         vtk_image.SeriesInstanceUID = propriedades.get("SeriesInstanceUID", "")
 
-        # Persiste cache em background (não bloqueia a UI)
-        self.salvar_cache_raw(np_array, spacing, origin_vtk, direction, propriedades, prefixo)
+        # Persiste cache em background (não bloqueia a UI, preserva origin_lps e Zero-PHI)
+        origin_lps_save = list(origin[:3]) if len(origin) >= 3 else [0.0, 0.0, 0.0]
+        self.salvar_cache_raw(
+            np_array,
+            spacing,
+            origin_vtk,
+            direction,
+            propriedades,
+            prefixo,
+            origin_lps=origin_lps_save,
+        )
 
         return vtk_image, sitk_image, np_array, propriedades
 

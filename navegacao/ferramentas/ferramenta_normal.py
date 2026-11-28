@@ -172,7 +172,8 @@ class FerramentaNormal(FerramentaBase):
                         nz = p["Axial"].GetOrigin()[2]
                         if hasattr(filtro.parent(), 'operador_projecao') and filtro.parent().operador_projecao:
                             filtro.parent().operador_projecao.atualizar_linhas(nx, ny, nz, p)
-                        filtro._sincronizar_janelas(nx, ny, nz)
+                        if hasattr(filtro, '_sincronizar_scrollbars_mpr'):
+                            filtro._sincronizar_scrollbars_mpr()
                         if hasattr(filtro.parent(), 'operador_crosshair') and filtro.parent().operador_crosshair:
                             filtro.parent().operador_crosshair.atualizar_posicao([nx, ny, nz], p)
                     filtro._renderizar_seguro()
@@ -190,7 +191,8 @@ class FerramentaNormal(FerramentaBase):
                         nz = p["Axial"].GetOrigin()[2]
                         if hasattr(filtro.parent(), 'operador_projecao') and filtro.parent().operador_projecao:
                             filtro.parent().operador_projecao.atualizar_linhas(nx, ny, nz, p)
-                        filtro._sincronizar_janelas(nx, ny, nz)
+                        if hasattr(filtro, '_sincronizar_scrollbars_mpr'):
+                            filtro._sincronizar_scrollbars_mpr()
                         if hasattr(filtro.parent(), 'operador_crosshair') and filtro.parent().operador_crosshair:
                             filtro.parent().operador_crosshair.atualizar_posicao([nx, ny, nz], p)
                     filtro._renderizar_seguro()
@@ -221,21 +223,6 @@ class FerramentaNormal(FerramentaBase):
                     camera.Roll(dx * 0.5)
                     filtro.navegador_2d.atualizar_bussola()
                     filtro.interactor.GetRenderWindow().Render()
-            filtro.ultimo_pos_x = event.position().x()
-            filtro.ultimo_pos_y = event.position().y()
-            return True
-            
-        if getattr(filtro, 'arrastando_janelamento', False):
-            ator = filtro.navegador_2d.atores.get(filtro.nome_visao)
-            if ator:
-                ww_atual = ator.GetProperty().GetColorWindow()
-                wl_atual = ator.GetProperty().GetColorLevel()
-                sensibilidade = 2.0
-                novo_ww = max(1.0, ww_atual + dx * sensibilidade)
-                novo_wl = wl_atual - dy * sensibilidade
-                filtro.navegador_2d.atualizar_janelamento(filtro.nome_visao, novo_ww, novo_wl)
-                filtro.interactor.GetRenderWindow().Render()
-                if filtro.janelamento_callback: filtro.janelamento_callback(novo_ww, novo_wl)
             filtro.ultimo_pos_x = event.position().x()
             filtro.ultimo_pos_y = event.position().y()
             return True

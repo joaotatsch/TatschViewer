@@ -30,9 +30,6 @@ class IndicadorJanelamento2D:
     def atualizar_valores(self, largura: float, nivel: float):
         """
         Atualiza o vtkTextActor exibindo a largura (WW) e o nível (WL) da janela ativa.
+        A renderização é responsabilidade do controlador/evento chamador (evita double-render).
         """
         self.text_actor.SetInput(f"W: {int(largura)} L: {int(nivel)}")
-        
-        # Solicita re-renderização imediata da janela correspondente para atualizar a tela
-        if self.renderer.GetRenderWindow():
-            self.renderer.GetRenderWindow().Render()

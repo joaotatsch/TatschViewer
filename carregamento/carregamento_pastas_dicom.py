@@ -8,6 +8,7 @@ import pydicom
 import time
 import json
 import hashlib
+from core.session_cache import get_session_index_dir
 from core.utils_profiling import profiler_time
 
 @profiler_time
@@ -104,10 +105,8 @@ class CarregadorPastasDicom(QObject):
     
     @staticmethod
     def _obter_caminho_cache(caminho_pasta: str) -> str:
-        home = os.path.expanduser("~")
-        dir_cache = os.path.join(home, ".tatschviewer_cache")
-        os.makedirs(dir_cache, exist_ok=True)
-        hash_nome = hashlib.md5(caminho_pasta.encode('utf-8')).hexdigest()
+        dir_cache = get_session_index_dir()
+        hash_nome = hashlib.blake2b(caminho_pasta.encode('utf-8'), digest_size=16).hexdigest()
         return os.path.join(dir_cache, f"{hash_nome}.json")
     
     @profiler_time
@@ -160,8 +159,10 @@ class CarregadorPastasDicom(QObject):
             uid, iop, is_scout = chave
             if iop and len(iop) == 6:
                 normal = np.cross(iop[:3], iop[3:])
-                normal = normal / np.linalg.norm(normal)
-                itens.sort(key=lambda x: np.dot(x["ipp"], normal))
+                norm_val = float(np.linalg.norm(normal))
+                if norm_val > 1e-8:
+                    normal = normal / norm_val
+                    itens.sort(key=lambda x: float(np.dot(x["ipp"], normal)))
             arquivos_limpos = [x["file"] for x in itens]
             
             # Suffix detection from ProtocolName and SeriesDescription
@@ -177,7 +178,8 @@ class CarregadorPastasDicom(QObject):
                     sufixo_fase = f"_{keyword}"
                     break
             
-            s_id = f"{uid}_SCOUT" if is_scout else f"{uid}_{hash(iop)}{sufixo_fase}"
+            iop_hash = hashlib.blake2b(repr(iop).encode("utf-8"), digest_size=4).hexdigest()
+            s_id = f"{uid}_SCOUT" if is_scout else f"{uid}_{iop_hash}{sufixo_fase}"
             desc_exibicao = desc + (" - SCOUT" if is_scout else "")
             series_encontradas.append({
                 "SeriesID": s_id, "Files": arquivos_limpos,

@@ -67,19 +67,24 @@ class FiltroTeclado(QObject):
                                 esp = abs(normal[0]*spacing[0]) + abs(normal[1]*spacing[1]) + abs(normal[2]*spacing[2])
                                 delta_mm = incremento * step * esp
                                 
-                                # Empurra o plano
-                                plane.Push(delta_mm)
+                                # Empurra o plano respeitando os limites do volume
+                                if hasattr(nav, 'empurrar_plano_limitado'):
+                                    nav.empurrar_plano_limitado(plane, delta_mm, nav.volume_ativo)
+                                else:
+                                    plane.Push(delta_mm)
                                 
                                 # Atualiza as bússolas e indicadores
                                 if hasattr(nav, 'atualizar_bussola'):
                                     nav.atualizar_bussola()
                                     
                                 # Atualiza projeções cruzadas
-                                if hasattr(self.main_window, 'operador_projecao') and self.main_window.operador_projecao:
+                                coord_nav = self.main_window.coordenador_navegacao
+                                op_proj = getattr(coord_nav, 'operador_projecao', None)
+                                if op_proj:
                                     p = nav.planos
                                     if "Sagital" in p and "Coronal" in p and "Axial" in p:
                                         nx, ny, nz = p["Sagital"].GetOrigin()[0], p["Coronal"].GetOrigin()[1], p["Axial"].GetOrigin()[2]
-                                        self.main_window.operador_projecao.atualizar_linhas(nx, ny, nz, p)
+                                        op_proj.atualizar_linhas(nx, ny, nz, p)
                                         
                                 # Sincroniza o Scrollbar associado ao quadrante (Anti-loop já garantido lá dentro)
                                 if hasattr(quadrante, "sincronizar_scrollbar"):

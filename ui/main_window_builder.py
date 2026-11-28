@@ -5,7 +5,6 @@ from PyQt6.QtWidgets import (
     QSizePolicy, QDockWidget, QListWidget, QVBoxLayout, QLabel, QDialog, QDialogButtonBox,
     QComboBox, QApplication
 )
-from PyQt6.QtCore import Qt, QSize
 from PyQt6.QtCore import Qt, QSize, QRectF
 from PyQt6.QtGui import QIcon, QAction, QPixmap, QPainter, QColor, QPen, QBrush, QPainterPath, QLinearGradient
 from traducoes import tr
@@ -175,7 +174,7 @@ class UIBuilder:
         main_window.btn_presets.setMenu(main_window.menu_presets)
         
         main_window.btn_mip = QToolButton(main_window)
-        main_window.btn_mip.setIcon(QIcon(os.path.join("icones", "mip.png")))
+        main_window.btn_mip.setIcon(QIcon(os.path.join("icones", "MIP.png")))
         main_window.btn_mip.setIconSize(QSize(36, 36))
         main_window.btn_mip.setToolTip(tr("btn_mip"))
         main_window.btn_mip.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -320,7 +319,7 @@ class UIBuilder:
         main_window.menu_cubo.addAction(main_window.action_resetar_3d)
         
         main_window.menu_bisturi = QMenu(tr("disseccao_bisturi"), main_window.menu_disseccao)
-        main_window.menu_bisturi.setIcon(QIcon(os.path.join("icones", "bisturi.png")))
+        main_window.menu_bisturi.setIcon(QIcon(os.path.join("icones", "tesoura.png")))
         
         main_window.action_bisturi_desenhar = QAction(tr("bisturi_desenhar"), main_window)
         main_window.action_bisturi_desenhar.setIcon(QIcon(os.path.join("icones", "elipse.png")))
@@ -352,6 +351,10 @@ class UIBuilder:
         main_window.toolbar.addAction(main_window.action_abrir)
         main_window.toolbar.addWidget(main_window.btn_carregar_cd)
         main_window.toolbar.addAction(main_window.action_anonimizar)
+        for action in (main_window.action_abrir, main_window.action_anonimizar):
+            widget = main_window.toolbar.widgetForAction(action)
+            if widget:
+                widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         main_window.toolbar.addSeparator()
         
         main_window.toolbar.addWidget(main_window.btn_visualizacao)

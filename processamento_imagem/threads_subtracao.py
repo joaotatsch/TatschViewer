@@ -21,6 +21,10 @@ class ThreadSubtracaoLenta(QThread):
         super().__init__()
         self.sitk_sem_contraste = sitk_sem_contraste
         self.sitk_angio = sitk_angio
+        self._cancelado = False
+
+    def cancelar(self):
+        self._cancelado = True
 
     def run(self):
         try:
@@ -58,6 +62,9 @@ class ThreadSubtracaoLenta(QThread):
             registration_method.SetInitialTransform(initial_transform, inPlace=False)
 
             def command_iteration():
+                if self._cancelado:
+                    registration_method.StopRegistration()
+                    return
                 it = registration_method.GetOptimizerIteration()
                 val = registration_method.GetMetricValue()
                 self.progresso_sinal.emit(it, val)
@@ -66,6 +73,9 @@ class ThreadSubtracaoLenta(QThread):
 
             self.log_sinal.emit("Iniciando Otimização (Alinhamento 3D)...")
             final_transform = registration_method.Execute(fixed_image, moving_image)
+            if self._cancelado:
+                self.erro_sinal.emit("CANCELADO")
+                return
 
             self.log_sinal.emit("Realizando Resampling...")
             resampled_moving = sitk.Resample(
@@ -250,6 +260,10 @@ class ThreadSubtracaoSemente(QThread):
         super().__init__()
         self.sitk_image_input = sitk_image_input
         self.seed_index = seed_index
+        self._cancelado = False
+
+    def cancelar(self):
+        self._cancelado = True
 
     def run(self):
         try:
@@ -262,9 +276,10 @@ class ThreadSubtracaoSemente(QThread):
             import SimpleITK as sitk
 
             img_original = self.sitk_image_input
-            seed_x = max(0, int(self.seed_index[0]))
-            seed_y = max(0, int(self.seed_index[1]))
-            seed_z = max(0, int(self.seed_index[2]))
+            sz = img_original.GetSize()
+            seed_x = max(0, min(int(self.seed_index[0]), max(0, sz[0] - 1)))
+            seed_y = max(0, min(int(self.seed_index[1]), max(0, sz[1] - 1)))
+            seed_z = max(0, min(int(self.seed_index[2]), max(0, sz[2] - 1)))
 
             self.progresso_sinal.emit(10, "Calculando escudo ósseo cortical...")
             self.log_sinal.emit("1. Criando escudo ósseo (Aceiro)...")
@@ -320,6 +335,9 @@ class ThreadSubtracaoSemente(QThread):
             del img_final
             gc.collect()
 
+            if self._cancelado:
+                self.erro_sinal.emit("CANCELADO")
+                return
             self.progresso_sinal.emit(100, "Finalizando reconstrução 3D...")
             self.log_sinal.emit("Convertendo para VTK (Zero-Copy)...")
             np_array = sitk.GetArrayFromImage(resultado_final)
@@ -391,6 +409,10 @@ class ThreadExtracaoVascularRMRapida(QThread):
         super().__init__()
         self.sitk_image = sitk_image
         self.seed_index = seed_index
+        self._cancelado = False
+
+    def cancelar(self):
+        self._cancelado = True
 
     def run(self):
         try:
@@ -455,9 +477,10 @@ class ThreadExtracaoVascularRMRapida(QThread):
             self.progresso_sinal.emit(50, "Crescimento Engaiolado de Região (Anti-Leaking)...")
             t_start = time.time()
             
-            seed_x = max(0, int(self.seed_index[0]))
-            seed_y = max(0, int(self.seed_index[1]))
-            seed_z = max(0, int(self.seed_index[2]))
+            sz_mr = cerebro_isolado.GetSize()
+            seed_x = max(0, min(int(self.seed_index[0]), max(0, sz_mr[0] - 1)))
+            seed_y = max(0, min(int(self.seed_index[1]), max(0, sz_mr[1] - 1)))
+            seed_z = max(0, min(int(self.seed_index[2]), max(0, sz_mr[2] - 1)))
             semente = (seed_x, seed_y, seed_z)
             
             seed_intensity_caged = float(cerebro_isolado.GetPixel(seed_x, seed_y, seed_z))
@@ -531,6 +554,9 @@ class ThreadExtracaoVascularRMRapida(QThread):
                 vtk_image.GetScalarRange()
                 vtk_image._mr_windowing = (ww, wl)
 
+            if self._cancelado:
+                self.erro_sinal.emit("CANCELADO")
+                return
             self.progresso_sinal.emit(100, "Concluído!")
             self.log_sinal.emit("Subtração Guiada MR Concluída!")
             self.virtual_sinal.emit(vtk_image, resultado_final_sitk, "Série Virtual: [SUB MR] MRA Rápida (Semente)")
