@@ -33,14 +33,12 @@ logger = logging.getLogger(__name__)
 
 def extrair_geometria_pydicom(ds: Any) -> Tuple[List[float], List[float], Tuple[float, ...]]:
     """Extrai spacing, origin LPS e direction 3x3 de um Dataset pydicom (2D, 3D ou Enhanced)."""
-    spacing = [1.0, 1.0, 1.0]
-    origin = [0.0, 0.0, 0.0]
+    spacing, origin = [1.0, 1.0, 1.0], [0.0, 0.0, 0.0]
     direction: Tuple[float, ...] = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 
     ps = getattr(ds, "PixelSpacing", None)
     st = getattr(ds, "SpacingBetweenSlices", None) or getattr(ds, "SliceThickness", None)
-    ipp = getattr(ds, "ImagePositionPatient", None)
-    iop = getattr(ds, "ImageOrientationPatient", None)
+    ipp, iop = getattr(ds, "ImagePositionPatient", None), getattr(ds, "ImageOrientationPatient", None)
 
     shared_seq = getattr(ds, "SharedFunctionalGroupsSequence", None)
     if shared_seq and len(shared_seq) > 0:
@@ -78,9 +76,8 @@ def extrair_geometria_pydicom(ds: Any) -> Tuple[List[float], List[float], Tuple[
     if ipp is not None and len(ipp) >= 3:
         origin = [float(ipp[0]), float(ipp[1]), float(ipp[2])]
     if iop is not None and len(iop) == 6:
-        rx, ry, rz, cx, cy, cz = [float(v) for v in iop]
-        r_vec = np.array([rx, ry, rz], dtype=float)
-        c_vec = np.array([cx, cy, cz], dtype=float)
+        rx, ry, rz, cx, cy, cz = (float(v) for v in iop)
+        r_vec, c_vec = np.array([rx, ry, rz], dtype=float), np.array([cx, cy, cz], dtype=float)
         n_vec = np.cross(r_vec, c_vec)
         norm_n = float(np.linalg.norm(n_vec))
         if norm_n > 1e-6:
@@ -95,38 +92,26 @@ def extrair_geometria_pydicom(ds: Any) -> Tuple[List[float], List[float], Tuple[
                 deltas = [d for d in np.diff(projs) if abs(d) > 1e-4]
                 if deltas:
                     spacing[2] = float(np.median(deltas))
-
     return spacing, origin, direction
 
 
 def extrair_propriedades_pydicom(ds: Any) -> Dict[str, Any]:
     props: Dict[str, Any] = {
-        "Nome": "Desconhecido",
-        "Inst": "",
-        "Data": "",
-        "Hora": "",
-        "SeriesInstanceUID": "",
-        "FrameOfReferenceUID": "",
+        "Nome": "Desconhecido", "Inst": "", "Data": "", "Hora": "",
+        "SeriesInstanceUID": "", "FrameOfReferenceUID": "",
     }
     if getattr(ds, "PatientName", None):
         props["Nome"] = str(ds.PatientName).replace("^", " ").strip()
-    if getattr(ds, "InstitutionName", None):
-        props["Inst"] = str(ds.InstitutionName).strip()
-    if getattr(ds, "StudyDate", None):
-        props["Data"] = str(ds.StudyDate).strip()
-    if getattr(ds, "StudyTime", None):
-        props["Hora"] = str(ds.StudyTime).strip()
-    if getattr(ds, "SeriesInstanceUID", None):
-        props["SeriesInstanceUID"] = str(ds.SeriesInstanceUID).strip()
-    if getattr(ds, "FrameOfReferenceUID", None):
-        props["FrameOfReferenceUID"] = str(ds.FrameOfReferenceUID).strip()
+    for attr, chave in (
+        ("InstitutionName", "Inst"), ("StudyDate", "Data"), ("StudyTime", "Hora"),
+        ("SeriesInstanceUID", "SeriesInstanceUID"), ("FrameOfReferenceUID", "FrameOfReferenceUID"),
+        ("SeriesDescription", "Description"), ("ProtocolName", "ProtocolName"),
+    ):
+        val = getattr(ds, attr, None)
+        if val:
+            props[chave] = str(val).strip()
     if getattr(ds, "Modality", None):
         props["Modality"] = str(ds.Modality).strip().upper()
-    if getattr(ds, "SeriesDescription", None):
-        props["Description"] = str(ds.SeriesDescription).strip()
-    if getattr(ds, "ProtocolName", None):
-        props["ProtocolName"] = str(ds.ProtocolName).strip()
-
     for tag_w in ("WindowWidth", "WindowCenter"):
         w_val = getattr(ds, tag_w, None)
         if w_val not in (None, ""):
@@ -134,16 +119,10 @@ def extrair_propriedades_pydicom(ds: Any) -> Dict[str, Any]:
                 props[tag_w] = float(w_val[0] if hasattr(w_val, "__iter__") and not isinstance(w_val, str) else w_val)
             except (TypeError, ValueError, IndexError):
                 pass
-
-    b_val = extrair_b_value(ds)
-    if b_val is not None:
-        props["DiffusionBValue"] = b_val
-    te_val = extrair_echo_time(ds)
-    if te_val is not None:
-        props["EchoTime"] = te_val
-    tp_val = extrair_temporal_pos(ds)
-    if tp_val is not None:
-        props["TemporalPosition"] = tp_val
+    for fn, chave in ((extrair_b_value, "DiffusionBValue"), (extrair_echo_time, "EchoTime"), (extrair_temporal_pos, "TemporalPosition")):
+        v = fn(ds)
+        if v is not None:
+            props[chave] = v
     return props
 
 
@@ -167,6 +146,8 @@ def decodificar_fatia_sitk_fallback(caminho: str) -> Optional[np.ndarray]:
 def decodificar_fatia_1pass(
     caminho: str,
     out: Optional[np.ndarray] = None,
+    *,
+    decode_stats: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[np.ndarray], bool]:
     """Decodifica 1 fatia DICOM via fast-path `np.frombuffer` ou fallback pydicom/SimpleITK."""
     import pydicom
@@ -180,17 +161,23 @@ def decodificar_fatia_1pass(
         if not is_compressed:
             fast = decodificar_fatia_uncompressed_fast(ds, is_mr=is_mr, out=out)
             if fast is not None:
+                if decode_stats is not None:
+                    decode_stats["path"] = "fast_path_buffer"
                 return fast, False
 
         try:
             raw = np.asarray(ds.pixel_array)
             used_fallback = False
+            if decode_stats is not None:
+                decode_stats["path"] = "pydicom_compressed" if is_compressed else "pydicom_pixel_array"
         except Exception as exc_dec:
             if is_compressed:
                 logger.debug(
                     "TransferSyntax comprimida (%s) em '%s'; usando fallback SimpleITK/GDCM: %s",
                     tsuid, os.path.basename(caminho), exc_dec,
                 )
+            if decode_stats is not None:
+                decode_stats["path"] = "sitk_fallback"
             return decodificar_fatia_sitk_fallback(caminho), True
 
         if raw.ndim == 3 and raw.shape[0] == 1:
@@ -199,11 +186,15 @@ def decodificar_fatia_1pass(
             raw = _aplicar_rescale_array(raw, ds, is_mr=is_mr)
         return raw, used_fallback
     except Exception:
+        if decode_stats is not None:
+            decode_stats["path"] = "sitk_fallback"
         return decodificar_fatia_sitk_fallback(caminho), True
 
 
 def carregar_arquivo_unico_ou_multiframe(
     caminho: str,
+    *,
+    decode_stats: Optional[Dict[str, Any]] = None,
 ) -> Tuple[np.ndarray, List[float], Tuple[float, ...], Tuple[float, ...], bool]:
     """Carrega DICOM único (Enhanced/Multi-frame ou single-slice 2D) com fallback comprimido."""
     import pydicom
@@ -227,11 +218,15 @@ def carregar_arquivo_unico_ou_multiframe(
             fast = decodificar_fatia_uncompressed_fast(ds, is_mr=is_mr) if num_frames == 1 else None
             if fast is not None:
                 sp, orig, dir_lps = extrair_geometria_pydicom(ds)
+                if decode_stats is not None:
+                    decode_stats["decode_path"] = "fast_path_buffer"
                 return fast[np.newaxis, :, :], sp, tuple(orig), dir_lps, False
             arr = _normalizar_multiframe_array(np.asarray(ds.pixel_array), num_frames, dtype_rgb=np.float32)
             if arr.ndim == 3 and (num_frames == 1 or arr.shape[0] == num_frames):
                 arr = _aplicar_rescale_array(arr, ds, is_mr=is_mr)
                 sp, orig, dir_lps = extrair_geometria_pydicom(ds)
+                if decode_stats is not None:
+                    decode_stats["decode_path"] = "multiframe" if num_frames > 1 else "pydicom_pixel_array"
                 return arr, sp, tuple(orig), dir_lps, False
         except Exception as exc:
             logger.debug("Fallback SimpleITK acionado para arquivo único/multi-frame: %s", exc)
@@ -251,6 +246,8 @@ def carregar_arquivo_unico_ou_multiframe(
                 origin = origin + (0.0,) * (3 - len(origin))
             if len(direction) == 4:
                 direction = (direction[0], direction[1], 0.0, direction[2], direction[3], 0.0, 0.0, 0.0, 1.0)
+            if decode_stats is not None:
+                decode_stats["decode_path"] = "multiframe" if num_frames > 1 else "sitk_fallback"
             return arr, spacing, origin, direction, True
     except Exception as exc:
         logger.warning("SimpleITK falhou em arquivo único/multi-frame (%s); usando pydicom.", exc)
@@ -259,6 +256,8 @@ def carregar_arquivo_unico_ou_multiframe(
     arr = _normalizar_multiframe_array(np.asarray(ds.pixel_array), num_frames, dtype_rgb=np.float32)
     arr = _aplicar_rescale_array(arr, ds, is_mr=is_mr)
     sp, orig, dir_lps = extrair_geometria_pydicom(ds)
+    if decode_stats is not None:
+        decode_stats["decode_path"] = "multiframe" if num_frames > 1 else ("pydicom_compressed" if is_compressed else "pydicom_pixel_array")
     return arr, sp, tuple(orig), dir_lps, True
 
 
@@ -281,29 +280,22 @@ def isolar_subgrupo_volumetrico(
     validas_2d: List[Tuple[str, np.ndarray]] = []
     fallback_rgb: List[Tuple[str, np.ndarray]] = []
     ignoradas_erro = 0
-
     for caminho, arr in resultados_fatias:
         if arr is None or arr.size == 0:
             ignoradas_erro += 1
-            continue
-        if arr.ndim == 2:
+        elif arr.ndim == 2:
             validas_2d.append((caminho, arr))
         elif arr.ndim == 3 and arr.shape[-1] in (3, 4):
             fallback_rgb.append((caminho, arr))
         else:
             ignoradas_erro += 1
-
     if validas_2d:
         shape_principal, qtd_principal = Counter(arr.shape for _, arr in validas_2d).most_common(1)[0]
         filtradas = [(c, a) for c, a in validas_2d if a.shape == shape_principal]
         descartadas = (len(validas_2d) - qtd_principal) + len(fallback_rgb) + ignoradas_erro
         if descartadas > 0:
-            logger.warning(
-                "Série heterogênea detectada: isolado subgrupo volumétrico principal shape=%s (%d fatias); %d ignorada(s).",
-                shape_principal, qtd_principal, descartadas,
-            )
+            logger.warning("Série heterogênea: isolado shape=%s (%d fatias); %d ignorada(s).", shape_principal, qtd_principal, descartadas)
         return [c for c, _ in filtradas], [a for _, a in filtradas]
-
     if fallback_rgb:
         shape_rgb, _ = Counter(arr.shape for _, arr in fallback_rgb).most_common(1)[0]
         filtradas_rgb = [
@@ -311,7 +303,6 @@ def isolar_subgrupo_volumetrico(
             for c, a in fallback_rgb if a.shape == shape_rgb
         ]
         return [c for c, _ in filtradas_rgb], [a for _, a in filtradas_rgb]
-
     raise ValueError("Nenhuma fatia DICOM válida pôde ser decodificada para a série solicitada.")
 
 
@@ -320,22 +311,32 @@ def decodificar_pilha_1pass(
     ds_ref: Any,
     is_mr: bool,
     z_pos_por_arquivo: Dict[str, float],
+    *,
+    decode_stats: Optional[Dict[str, Any]] = None,
 ) -> Tuple[np.ndarray, List[float], Tuple[float, ...], Tuple[float, ...], List[str], bool]:
     """Lê fatias em 1 passagem em buffer pré-alocado preservando dtype preciso (`float32`/`uint16`/`int32`) em RM."""
     import pydicom
 
     used_compressed = False
+    path_counts: Counter[str] = Counter()
+    fb_lock = threading.Lock()
     n_slices = len(arquivos_limpos)
-    fatia0, fb0 = decodificar_fatia_1pass(arquivos_limpos[0])
-    if fb0:
-        used_compressed = True
 
+    def _dec(arq: str, out_buf: Optional[np.ndarray] = None) -> Tuple[Optional[np.ndarray], bool]:
+        st: Dict[str, Any] = {}
+        arr_r, fb_r = decodificar_fatia_1pass(arq, out=out_buf, decode_stats=st)
+        p_tag = str(st.get("path") or ("sitk_fallback" if fb_r else "fast_path_buffer"))
+        with fb_lock:
+            path_counts[p_tag] += 1
+        return arr_r, fb_r
+
+    fatia0, fb0 = _dec(arquivos_limpos[0])
+    used_compressed = used_compressed or fb0
     mid_idx = n_slices // 2 if n_slices > 2 else -1
     fatia_mid: Optional[np.ndarray] = None
     if mid_idx > 0:
-        fatia_mid, fb_mid = decodificar_fatia_1pass(arquivos_limpos[mid_idx])
-        if fb_mid:
-            used_compressed = True
+        fatia_mid, fb_mid = _dec(arquivos_limpos[mid_idx])
+        used_compressed = used_compressed or fb_mid
 
     spacing_ref, origin_ref, direction = extrair_geometria_pydicom(ds_ref)
     spacing, origin = list(spacing_ref), tuple(origin_ref)
@@ -353,7 +354,6 @@ def decodificar_pilha_1pass(
         valid_mask[0] = True
         mismatches: List[Tuple[int, str, Optional[np.ndarray]]] = []
         promoted: List[Tuple[int, np.ndarray]] = []
-        fb_lock = threading.Lock()
 
         if mid_idx > 0:
             if fatia_mid is not None and fatia_mid.ndim == 2 and fatia_mid.shape == (rows0, cols0):
@@ -368,7 +368,7 @@ def decodificar_pilha_1pass(
             nonlocal used_compressed
             idx, arq = idx_arq
             dst_slice = volume_pre[idx]
-            arr_sl, used_fb = decodificar_fatia_1pass(arq, out=dst_slice)
+            arr_sl, used_fb = _dec(arq, out_buf=dst_slice)
             if used_fb:
                 with fb_lock:
                     used_compressed = True
@@ -416,9 +416,10 @@ def decodificar_pilha_1pass(
     else:
         def _ler_fallback(arq: str) -> Tuple[str, Optional[np.ndarray]]:
             nonlocal used_compressed
-            arr_sl, used_fb = decodificar_fatia_1pass(arq)
+            arr_sl, used_fb = _dec(arq)
             if used_fb:
-                used_compressed = True
+                with fb_lock:
+                    used_compressed = True
             return arq, arr_sl
 
         with concurrent.futures.ThreadPoolExecutor() as executor:
@@ -428,6 +429,11 @@ def decodificar_pilha_1pass(
         ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
         sp_n, orig_n, direction = extrair_geometria_pydicom(ds_ref)
         spacing, origin = list(sp_n), tuple(orig_n)
+
+    if decode_stats is not None:
+        dom = path_counts.most_common(1)[0][0] if path_counts else ("sitk_fallback" if used_compressed else "fast_path_buffer")
+        decode_stats["decode_path"] = dom
+        decode_stats["path_counts"] = dict(path_counts)
 
     projecoes = [z_pos_por_arquivo[a] for a in arquivos_limpos if a in z_pos_por_arquivo]
     if len(projecoes) > 1:

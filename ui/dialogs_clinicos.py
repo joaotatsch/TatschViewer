@@ -2,17 +2,20 @@
 """
 Diálogos clínicos reutilizáveis da camada `ui/`:
 - Ajuda Unificada (Atalhos Clínicos + Guia das Ferramentas)
-- Diagnóstico de Hardware & Desempenho (GPU/OpenGL + Cache RAM + RenderScheduler)
+- Diagnóstico de Hardware & Desempenho (GPU/OpenGL + Cache RAM + RenderScheduler +
+  aba Telemetria de Carregamento Zero-PHI com destaque de gargalos e cópia em 1 clique)
 - Seletor de Fases para Subtração Óssea Lenta (DSA Registration)
 - Confirmação de Exportação Anonimizada (DICOM PS3.15)
 """
 from __future__ import annotations
 
+import html as html_lib
 import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -29,6 +32,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.load_profiler import LoadProfiler, LoadTrace, get_load_profiler
 from traducoes import tr
 from ui.textos_e_estilos import QSS_DIALOGO_CLINICO, aplicar_barra_titulo_escura_windows
 
@@ -48,7 +52,6 @@ def mostrar_ajuda_unificada_dialog(
     layout = QVBoxLayout(dialog)
     tabs = QTabWidget(dialog)
 
-    # Aba 1: Atalhos Clínicos (?)
     tab_atalhos = QWidget(tabs)
     lay_at = QVBoxLayout(tab_atalhos)
     scroll_at = QScrollArea(tab_atalhos)
@@ -61,7 +64,6 @@ def mostrar_ajuda_unificada_dialog(
     lay_at.addWidget(scroll_at)
     tabs.addTab(tab_atalhos, tr("tab_atalhos"))
 
-    # Aba 2: Guia das Ferramentas
     tab_guia = QWidget(tabs)
     lay_gu = QHBoxLayout(tab_guia)
     lista_topicos = QListWidget(tab_guia)
@@ -123,15 +125,115 @@ def mostrar_ajuda_unificada_dialog(
     dialog.exec()
 
 
-def mostrar_diagnostico_hardware_dialog(
+def _renderizar_tabela_trace_html(trc: LoadTrace) -> str:
+    total = trc.effective_total_ms()
+    denom = total if total > 1e-6 else 1.0
+    gargalo = trc.bottleneck_stage()
+
+    resumo_itens: List[str] = []
+    if trc.kind == "scan":
+        if "files_count" in trc.meta:
+            resumo_itens.append(f"<b>Arquivos:</b> {trc.meta['files_count']}")
+        if "series_count" in trc.meta:
+            resumo_itens.append(f"<b>Séries:</b> {trc.meta['series_count']}")
+        if "workers" in trc.meta:
+            resumo_itens.append(f"<b>Workers:</b> {trc.meta['workers']}")
+        if trc.meta.get("index_cache_hit"):
+            resumo_itens.append("<b>Cache Índice:</b> HIT")
+    else:
+        if trc.meta.get("cache_status"):
+            resumo_itens.append(f"<b>Cache:</b> {html_lib.escape(str(trc.meta['cache_status']))}")
+        if trc.meta.get("decode_path"):
+            resumo_itens.append(f"<b>Decode:</b> <code>{html_lib.escape(str(trc.meta['decode_path']))}</code>")
+        if trc.meta.get("transfer_syntax_name"):
+            resumo_itens.append(f"<b>TSUID:</b> {html_lib.escape(str(trc.meta['transfer_syntax_name']))}")
+        if trc.meta.get("mb_per_sec") is not None:
+            resumo_itens.append(f"<b>Taxa:</b> {float(trc.meta['mb_per_sec']):.1f} MB/s")
+        bg = trc.meta.get("background_overlap") or tuple(sorted(trc.background_overlap))
+        bg_txt = html_lib.escape(", ".join(bg)) if bg else "nenhum"
+        resumo_itens.append(f"<b>Overlap BG:</b> {bg_txt}")
+
+    linhas_rows: List[str] = []
+    for st in trc.ordered_stages():
+        pct = min(100.0, (st.duration_ms / denom) * 100.0)
+        is_top = gargalo is not None and st.name == gargalo.name and st.duration_ms > 0.0
+        row_style = (
+            "background-color:rgba(245, 158, 11, 0.22); color:#fde68a; font-weight:700;"
+            if is_top
+            else "border-bottom:1px solid #1f2735;"
+        )
+        badge = " <span style='color:#fbbf24;'>◀ GARGALO</span>" if is_top else ""
+        det = html_lib.escape(st.detail)
+        linhas_rows.append(
+            f"<tr style='{row_style}'>"
+            f"<td style='padding:4px 6px;'><code>{html_lib.escape(st.name)}</code></td>"
+            f"<td align='right' style='padding:4px 6px;'>{st.duration_ms:.1f} ms</td>"
+            f"<td align='right' style='padding:4px 6px;'>{pct:.1f}%</td>"
+            f"<td style='padding:4px 6px;'>{det}{badge}</td>"
+            "</tr>"
+        )
+
+    titulo = html_lib.escape(f"[{trc.timestamp_str}] {trc.label}")
+    resumo_html = (
+        f"<div style='color:#9fb3c8; font-size:11px; margin:2px 0 6px 0;'>{' · '.join(resumo_itens)}</div>"
+        if resumo_itens
+        else ""
+    )
+    return (
+        "<div style='margin-bottom:14px; padding:8px 10px; background-color:#121720; "
+        "border:1px solid #263143; border-radius:6px;'>"
+        f"<div style='color:#7dd3fc; font-weight:700; font-size:12px;'>{titulo} — "
+        f"<span style='color:#ffffff;'>Total: {total:.1f} ms</span></div>"
+        f"{resumo_html}"
+        "<table width='100%' cellspacing='0' cellpadding='3' style='border-collapse:collapse; font-size:11px;'>"
+        "<tr style='background-color:#1a2230; color:#cbd5e1;'>"
+        "<th align='left' style='padding:4px 6px;'>Etapa</th>"
+        "<th align='right' style='padding:4px 6px;'>Tempo</th>"
+        "<th align='right' style='padding:4px 6px;'>% Total</th>"
+        "<th align='left' style='padding:4px 6px;'>Detalhes</th>"
+        "</tr>"
+        + "".join(linhas_rows)
+        + "</table></div>"
+    )
+
+
+def _construir_html_telemetria(profiler: LoadProfiler) -> str:
+    scans = profiler.get_scan_traces()
+    series = profiler.get_series_traces()
+    if not scans and not series:
+        return (
+            "<h3 style='color:#00a8ff; margin-bottom:6px;'>Telemetria de Carregamento (Sem PHI)</h3>"
+            "<p style='color:#9aa6b8;'>Nenhum scan de pasta ou carregamento de série registrado nesta sessão.<br/>"
+            "Abra uma pasta DICOM e reabra este diagnóstico para inspecionar o tempo exato por etapa "
+            "e identificar o gargalo principal.</p>"
+        )
+
+    partes: List[str] = [
+        "<h3 style='color:#00a8ff; margin-bottom:6px;'>Telemetria de Carregamento — Gargalos Reais (Sem PHI)</h3>"
+    ]
+    if scans:
+        partes.append("<h4 style='color:#e2e8f0; margin:8px 0 6px 0;'>Último Scan de Pasta</h4>")
+        partes.append(_renderizar_tabela_trace_html(scans[-1]))
+    if series:
+        partes.append(
+            f"<h4 style='color:#e2e8f0; margin:10px 0 6px 0;'>Últimas Séries Carregadas ({len(series)})</h4>"
+        )
+        for trc in reversed(series):
+            partes.append(_renderizar_tabela_trace_html(trc))
+    return "".join(partes)
+
+
+def construir_diagnostico_hardware_dialog(
     parent: Optional[QWidget],
     prof: Any,
     hybrid: Any,
     cache_stats: Any,
     sched_stats: Any,
     on_abrir_config_grafica: Optional[Callable[[], Any]] = None,
-) -> None:
-    """Exibe relatório de GPU/OpenGL, alerta NVIDIA Optimus, cache RAM e RenderScheduler."""
+    load_profiler: Optional[LoadProfiler] = None,
+) -> QDialog:
+    """Constrói diálogo com abas de Hardware/GPU e Telemetria de Carregamento (Zero-PHI)."""
+    profiler = load_profiler if load_profiler is not None else get_load_profiler()
     used_mb = cache_stats.used_bytes / (1024 * 1024)
     max_mb = cache_stats.max_bytes / (1024 * 1024)
     sys_free_gb = cache_stats.system_available_bytes / (1024 * 1024 * 1024)
@@ -155,7 +257,7 @@ def mostrar_diagnostico_hardware_dialog(
             "</div>"
         )
 
-    html = (
+    html_hw = (
         "<h3 style='color:#00a8ff; margin-bottom:6px;'>Diagnóstico de Hardware &amp; Desempenho</h3>"
         "<table width='100%' cellpadding='5' style='border-collapse:collapse; font-size:12px;'>"
         f"<tr><td><b>Perfil Ativo (Tier):</b></td><td><b>{prof.tier.value}</b></td></tr>"
@@ -173,17 +275,63 @@ def mostrar_diagnostico_hardware_dialog(
     )
 
     dialog = QDialog(parent)
+    dialog_any: Any = dialog
     dialog.setWindowTitle(tr("lbl_diag_hw_titulo"))
-    dialog.resize(620, 440 if hybrid.is_hybrid_suboptimal else 370)
+    dialog.resize(760, 520)
     dialog.setStyleSheet(QSS_DIALOGO_CLINICO)
     aplicar_barra_titulo_escura_windows(dialog)
     layout = QVBoxLayout(dialog)
-    lbl = QLabel(html)
+
+    tabs = QTabWidget(dialog)
+    dialog_any.tabs = tabs
+
+    # Aba 1: Hardware & GPU
+    tab_hw = QWidget(tabs)
+    lay_hw = QVBoxLayout(tab_hw)
+    lbl = QLabel(html_hw, tab_hw)
     lbl.setWordWrap(True)
     lbl.setTextFormat(Qt.TextFormat.RichText)
-    layout.addWidget(lbl, 1)
+    lay_hw.addWidget(lbl, 1)
+    tabs.addTab(tab_hw, tr("tab_diag_hw"))
+
+    # Aba 2: Telemetria de Carregamento (Gargalos)
+    tab_tel = QWidget(tabs)
+    tab_tel.setObjectName("tab_telemetria_carregamento")
+    lay_tel = QVBoxLayout(tab_tel)
+    visor_tel = QTextBrowser(tab_tel)
+    visor_tel.setStyleSheet("background-color:#0e1218; color:#e4e8ef; border:1px solid #2b3342; padding:8px;")
+    visor_tel.setHtml(_construir_html_telemetria(profiler))
+    lay_tel.addWidget(visor_tel, 1)
+    dialog_any.visor_telemetria = visor_tel
+    tabs.addTab(tab_tel, tr("tab_diag_telemetria"))
+
+    layout.addWidget(tabs, 1)
 
     rodape = QHBoxLayout()
+    btn_copiar = QPushButton(tr("btn_copiar_relatorio_telemetria"), dialog)
+    btn_copiar.setObjectName("btn_copiar_relatorio_telemetria")
+
+    def _copiar_relatorio() -> None:
+        texto = profiler.format_report_text()
+        dialog_any.relatorio_texto_plano = texto
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(texto)
+        btn_copiar.setText(tr("btn_relatorio_copiado"))
+
+        def _restaurar_lbl() -> None:
+            try:
+                btn_copiar.setText(tr("btn_copiar_relatorio_telemetria"))
+            except RuntimeError:
+                pass
+
+        QTimer.singleShot(1800, _restaurar_lbl)
+
+    btn_copiar.clicked.connect(_copiar_relatorio)
+    dialog_any.btn_copiar_relatorio = btn_copiar
+    dialog_any.relatorio_texto_plano = profiler.format_report_text()
+    rodape.addWidget(btn_copiar)
+
     if hybrid.is_hybrid_suboptimal and sys.platform == "win32" and on_abrir_config_grafica is not None:
         btn_gfx = QPushButton(tr("btn_abrir_config_grafica_win"), dialog)
         btn_gfx.setStyleSheet(
@@ -193,11 +341,34 @@ def mostrar_diagnostico_hardware_dialog(
         )
         btn_gfx.clicked.connect(on_abrir_config_grafica)
         rodape.addWidget(btn_gfx)
+
     rodape.addStretch(1)
     btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
     btns.accepted.connect(dialog.accept)
     rodape.addWidget(btns)
     layout.addLayout(rodape)
+    return dialog
+
+
+def mostrar_diagnostico_hardware_dialog(
+    parent: Optional[QWidget],
+    prof: Any,
+    hybrid: Any,
+    cache_stats: Any,
+    sched_stats: Any,
+    on_abrir_config_grafica: Optional[Callable[[], Any]] = None,
+    load_profiler: Optional[LoadProfiler] = None,
+) -> None:
+    """Exibe relatório de GPU/OpenGL, alerta NVIDIA Optimus, cache RAM, RenderScheduler e Telemetria."""
+    dialog = construir_diagnostico_hardware_dialog(
+        parent,
+        prof=prof,
+        hybrid=hybrid,
+        cache_stats=cache_stats,
+        sched_stats=sched_stats,
+        on_abrir_config_grafica=on_abrir_config_grafica,
+        load_profiler=load_profiler,
+    )
     dialog.exec()
 
 

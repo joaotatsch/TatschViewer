@@ -919,6 +919,22 @@ class Tradutor:
             "tip_tool_radiant_split_hint": {
                 "pt": "Clique Esq / Meio / Dir para atribuir ao mouse · Seta ▾ para Presets",
                 "en": "Left / Middle / Right click to bind to mouse · Arrow ▾ for Presets"
+            },
+            "tab_diag_hw": {
+                "pt": "Hardware & GPU",
+                "en": "Hardware & GPU"
+            },
+            "tab_diag_telemetria": {
+                "pt": "Telemetria de Carregamento (Gargalos)",
+                "en": "Loading Telemetry (Bottlenecks)"
+            },
+            "btn_copiar_relatorio_telemetria": {
+                "pt": "📋 Copiar Relatório (Sem PHI)",
+                "en": "📋 Copy Report (No PHI)"
+            },
+            "btn_relatorio_copiado": {
+                "pt": "✓ Relatório Copiado!",
+                "en": "✓ Report Copied!"
             }
         }
 

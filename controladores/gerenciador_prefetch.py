@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import gc
 import logging
+import time
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from PyQt6 import sip
@@ -15,6 +16,7 @@ from PyQt6.QtCore import QObject, Qt, QThread, QTimer
 
 from carregamento import CoordenadorCarregamento
 from carregamento.threads_carregamento import ThreadCarregamento
+from core.load_profiler import get_load_profiler
 from core.memory_cache import MemoryBudgetCache
 from core.protocols import ViewerShellProtocol, as_qobject
 from core.viewer_store import ViewerStore
@@ -136,8 +138,11 @@ class GerenciadorPrefetchECache:
         thread = ThreadCarregamento(
             CoordenadorCarregamento(), arquivos, prox_id, prefetch=True, slice_index=dados_prox.get("slice_index")
         )
+        profiler = get_load_profiler()
+        profiler.mark_background_start("prefetch")
         thread.prefetch_concluido.connect(self.on_prefetch_concluido)
         self.main_window.thread_manager.active_threads.append(thread)
+        thread.finished.connect(lambda: profiler.mark_background_end("prefetch"))
         thread.finished.connect(lambda t=thread: self.main_window.thread_manager.cleanup_thread(t))
         thread.finished.connect(thread.deleteLater)
 
@@ -275,20 +280,14 @@ class GerenciadorPrefetchECache:
 
 
 def enriquecer_hud_e_aplicar_protocolo(
-    main_window: ViewerShellProtocol,
-    store: ViewerStore,
-    prefetch: GerenciadorPrefetchECache,
-    prop_dicom: Dict[str, Any],
-    series_id: str,
+    main_window: ViewerShellProtocol, store: ViewerStore, prefetch: GerenciadorPrefetchECache,
+    prop_dicom: Dict[str, Any], series_id: str, trace_id: Optional[str] = None,
 ) -> None:
     """Enriquece metadados HUD, limpa tela de boas-vindas, aplica Hanging Protocol, presets 2D/3D e renderiza."""
+    t_hud_ini = time.perf_counter()
     from core.hanging_protocols import HangingProtocolEngine
     from exibicao.formatador_hud import formatar_texto_hud
-    from exibicao.hardware_profile import (
-        detect_hardware_profile,
-        get_active_hardware_profile,
-        is_profile_pending,
-    )
+    from exibicao.hardware_profile import detect_hardware_profile, get_active_hardware_profile, is_profile_pending
 
     series_carregadas = list(getattr(main_window, "series_carregadas", []) or [])
     serie_meta = next((s for s in series_carregadas if s.get("SeriesID") == series_id), None)
@@ -389,6 +388,14 @@ def enriquecer_hud_e_aplicar_protocolo(
         if hasattr(coord_nav_atual, "navegador_2d") and hasattr(coord_nav_atual.navegador_2d, "atualizar_todos_overlays"):
             coord_nav_atual.navegador_2d.atualizar_todos_overlays()
 
+    profiler = get_load_profiler()
+    if trace_id is not None:
+        profiler.record_series_stage(
+            trace_id, "vtk_pipeline_setup", (time.perf_counter() - t_hud_ini) * 1000.0,
+            f"HUD + layout {modo_layout_alvo} + presets", accumulate=True,
+        )
+
+    t_render, n_vp_render = time.perf_counter(), 0
     if hasattr(main_window.coordenador_exibicao.widget_layout_ativo, "visoes"):
         primeiro_visivel, primeiro_rw_renderizado = None, None
         for quadrante in main_window.coordenador_exibicao.widget_layout_ativo.visoes.values():
@@ -398,6 +405,7 @@ def enriquecer_hud_e_aplicar_protocolo(
             if not quadrante.isHidden() and interactor is not None and interactor.GetRenderWindow():
                 rw = interactor.GetRenderWindow()
                 rw.Render()
+                n_vp_render += 1
                 if primeiro_rw_renderizado is None:
                     primeiro_rw_renderizado = rw
         if primeiro_rw_renderizado is not None and is_profile_pending(get_active_hardware_profile()):
@@ -405,7 +413,13 @@ def enriquecer_hud_e_aplicar_protocolo(
         if primeiro_visivel is not None and hasattr(main_window, "gerenciador_layouts"):
             main_window.gerenciador_layouts.definir_quadrante_ativo(primeiro_visivel)
 
-    # Libera a fila diferida de thumbnails somente após o primeiro render da série ativa
+    if trace_id is not None:
+        profiler.record_series_stage(
+            trace_id, "first_vtk_render", (time.perf_counter() - t_render) * 1000.0,
+            f"final render ({n_vp_render} vp visíveis)", accumulate=True,
+        )
+        profiler.finish_series_load(trace_id, log_summary=True, modality=str(meta_enriquecida.get("Modality", "") or ""))
+
     list_series_w = getattr(main_window, "list_series", None)
     if list_series_w is not None and hasattr(list_series_w, "iniciar_fila_thumbnails"):
         list_series_w.iniciar_fila_thumbnails(max_concurrent=2)
@@ -414,16 +428,16 @@ def enriquecer_hud_e_aplicar_protocolo(
         try:
             cn = getattr(main_window, "coordenador_navegacao", None)
             if cn is not None and hasattr(cn, "navegador_3d") and cn.navegador_3d.volume_ator:
-                mapper_3d = cn.navegador_3d.volume_ator.GetMapper()
-                if mapper_3d:
-                    mapper_3d.Update()
+                m3d = cn.navegador_3d.volume_ator.GetMapper()
+                if m3d:
+                    m3d.Update()
             lay = getattr(getattr(main_window, "coordenador_exibicao", None), "widget_layout_ativo", None)
             vis = getattr(lay, "visoes", {}) if lay is not None and _qt_obj_vivo(lay) else {}
             q3d = vis.get("3D")
             if q3d is not None and _qt_obj_vivo(q3d) and not q3d.isHidden():
-                inter_3d = getattr(q3d, "interactor", None)
-                if inter_3d is not None and _qt_obj_vivo(inter_3d) and inter_3d.GetRenderWindow():
-                    inter_3d.GetRenderWindow().Render()
+                i3d = getattr(q3d, "interactor", None)
+                if i3d is not None and _qt_obj_vivo(i3d) and i3d.GetRenderWindow():
+                    i3d.GetRenderWindow().Render()
         except RuntimeError:
             pass
 

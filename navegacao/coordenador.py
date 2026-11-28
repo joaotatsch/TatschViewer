@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 import logging
+import time
 from typing import Any, Callable, Dict, List, Optional
 from PyQt6.QtCore import QObject
 from vtkmodules.vtkCommonDataModel import vtkImageData
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 
+from core.load_profiler import get_load_profiler
 from core.protocols import ViewerShellProtocol
 from core.render_scheduler import RenderScheduler
 from exibicao.hardware_profile import (
@@ -181,11 +183,13 @@ class CoordenadorNavegacao(QObject):
         quadrantes_interactors: Dict[str, Any],
         janelamento_callback: Optional[Callable[[float, float], None]] = None,
         espessura_callback: Optional[Callable[[float], None]] = None,
+        trace_id: Optional[str] = None,
     ) -> None:
         """
         Distribui o volume para os quadrantes 2D e configura o 3D apenas quando visível
         (Lazy OpenGL para economizar VRAM/GPU em modos 1-up e 3-up).
         """
+        t_setup_ini = time.perf_counter()
         if hasattr(self, "filtros_eventos") and self.filtros_eventos:
             for _nome, filtro in list(self.filtros_eventos.items()):
                 try:
@@ -251,15 +255,35 @@ class CoordenadorNavegacao(QObject):
         self.operador_crosshair = OperadorCrosshair()
         self.operador_crosshair.inicializar(todos_renderers)
 
+        if trace_id is not None:
+            get_load_profiler().record_series_stage(
+                trace_id,
+                "vtk_pipeline_setup",
+                (time.perf_counter() - t_setup_ini) * 1000.0,
+                f"MPR setup ({len(renderers_2d)} viewports 2D)",
+                accumulate=True,
+            )
+
+        t_render_ini = time.perf_counter()
+        n_rend = 0
         primeiro_rw_renderizado: Any = None
         for quadrante in quadrantes_interactors.values():
             if not quadrante.isHidden() and quadrante.interactor and quadrante.interactor.GetRenderWindow():
                 rw = quadrante.interactor.GetRenderWindow()
                 rw.Render()
+                n_rend += 1
                 if primeiro_rw_renderizado is None:
                     primeiro_rw_renderizado = rw
         if primeiro_rw_renderizado is not None and is_profile_pending(get_active_hardware_profile()):
             detect_hardware_profile(primeiro_rw_renderizado)
+        if trace_id is not None and n_rend > 0:
+            get_load_profiler().record_series_stage(
+                trace_id,
+                "first_vtk_render",
+                (time.perf_counter() - t_render_ini) * 1000.0,
+                f"init render ({n_rend} vp)",
+                accumulate=True,
+            )
 
     def alternar_modo_navegacao(self, modo: str) -> None:
         """Alterna as ferramentas e interações do usuário de acordo com o modo ativo."""

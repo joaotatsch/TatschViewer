@@ -108,6 +108,7 @@ HIDDEN_IMPORTS = [
     'core',
     'core.gpu_probe',
     'core.hanging_protocols',
+    'core.load_profiler',
     'core.logging_config',
     'core.memory_cache',
     'core.navigation_bindings',

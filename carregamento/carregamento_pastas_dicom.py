@@ -23,6 +23,7 @@ from carregamento.mr_series_split import (
     extrair_echo_time,
     extrair_temporal_pos,
 )
+from core.load_profiler import get_load_profiler
 from core.session_cache import get_session_index_dir
 from core.utils_profiling import log_stage_timing, profiler_time
 
@@ -207,7 +208,7 @@ def _listar_arquivos_recursivo(caminho_pasta: str) -> List[str]:
 
 class CarregadorPastasDicom:
     def __init__(self) -> None:
-        pass
+        self.last_scan_trace_id: Optional[str] = None
 
     @staticmethod
     def _obter_caminho_cache(caminho_pasta: str) -> str:
@@ -221,11 +222,19 @@ class CarregadorPastasDicom:
         caminho_pasta: str,
         progress_callback: Optional[Callable[[int, int], bool]] = None,
     ) -> List[Dict[str, Any]]:
+        profiler = get_load_profiler()
+        trace_id = profiler.begin_scan()
+        self.last_scan_trace_id = trace_id
         t0 = time.perf_counter()
+
+        t_walk = time.perf_counter()
         arquivos = _listar_arquivos_recursivo(caminho_pasta)
+        walk_ms = (time.perf_counter() - t_walk) * 1000.0
+        profiler.record_scan_stage(trace_id, "fs_walk", walk_ms, f"{len(arquivos)} arquivos", files_count=len(arquivos))
 
         caminho_cache = self._obter_caminho_cache(caminho_pasta)
         if os.path.exists(caminho_cache):
+            t_cache = time.perf_counter()
             try:
                 with open(caminho_cache, "r", encoding="utf-8") as f:
                     dados = json.load(f)
@@ -234,6 +243,16 @@ class CarregadorPastasDicom:
                     and dados.get("qtd_arquivos") == len(arquivos)
                 ):
                     series_cache: List[Dict[str, Any]] = list(dados.get("series", []))
+                    cache_ms = (time.perf_counter() - t_cache) * 1000.0
+                    profiler.record_scan_stage(trace_id, "header_scan", 0.0, "index_cache_hit", index_cache_hit=True, workers=0)
+                    profiler.record_scan_stage(
+                        trace_id, "grouping_sort", cache_ms, f"{len(series_cache)} séries (cache índice)",
+                        series_count=len(series_cache),
+                    )
+                    profiler.finish_scan(
+                        trace_id, log_summary=True, files_count=len(arquivos),
+                        series_count=len(series_cache), index_cache_hit=True, workers=0,
+                    )
                     log_stage_timing(
                         "scan",
                         (time.perf_counter() - t0) * 1000.0,
@@ -245,7 +264,10 @@ class CarregadorPastasDicom:
 
         grupos: Dict[Tuple[str, Any, bool], List[Dict[str, Any]]] = {}
 
+        t_hdr = time.perf_counter()
+        n_workers = 1
         with concurrent.futures.ThreadPoolExecutor() as executor:
+            n_workers = int(getattr(executor, "_max_workers", os.cpu_count() or 1))
             futures = [executor.submit(_ler_meta_rapido, f) for f in arquivos]
             total = len(futures)
             processados = 0
@@ -265,7 +287,18 @@ class CarregadorPastasDicom:
                         return []
             if progress_callback:
                 progress_callback(total, total)
+        hdr_ms = (time.perf_counter() - t_hdr) * 1000.0
+        avg_ms = hdr_ms / max(1, len(arquivos))
+        profiler.record_scan_stage(
+            trace_id,
+            "header_scan",
+            hdr_ms,
+            f"{len(arquivos)} arq · {avg_ms:.2f} ms/arq · {n_workers} workers",
+            workers=n_workers,
+            index_cache_hit=False,
+        )
 
+        t_grp = time.perf_counter()
         series_encontradas: List[Dict[str, Any]] = []
         for chave, itens_grupo in grupos.items():
             uid, iop, is_scout = chave
@@ -362,6 +395,22 @@ class CarregadorPastasDicom:
         except Exception as exc:
             logger.warning("Erro ao salvar cache de índice DICOM: %s", exc)
 
+        grp_ms = (time.perf_counter() - t_grp) * 1000.0
+        profiler.record_scan_stage(
+            trace_id,
+            "grouping_sort",
+            grp_ms,
+            f"{len(series_encontradas)} séries",
+            series_count=len(series_encontradas),
+        )
+        profiler.finish_scan(
+            trace_id,
+            log_summary=True,
+            files_count=len(arquivos),
+            series_count=len(series_encontradas),
+            workers=n_workers,
+            index_cache_hit=False,
+        )
         log_stage_timing(
             "scan",
             (time.perf_counter() - t0) * 1000.0,

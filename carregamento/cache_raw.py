@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from core.load_profiler import get_load_profiler
 from core.session_cache import (
     enforce_session_cache_quota,
     get_session_volumes_dir,
@@ -109,6 +110,8 @@ def salvar_cache_raw_async(
         caminho_raw = prefixo + ".raw"
         caminho_json = prefixo + ".json"
         caminho_tmp = prefixo + ".tmp"
+        profiler = get_load_profiler()
+        profiler.mark_background_start("cache_raw_write")
         try:
             os.makedirs(os.path.dirname(prefixo), exist_ok=True)
             arr_contig: Any = np_array if np_array.flags["C_CONTIGUOUS"] else np.ascontiguousarray(np_array)
@@ -145,6 +148,8 @@ def salvar_cache_raw_async(
                     os.remove(caminho_tmp)
                 except OSError:
                     pass
+        finally:
+            profiler.mark_background_end("cache_raw_write")
 
     threading.Thread(target=_gravar, name="SessionCacheWriter", daemon=True).start()
 

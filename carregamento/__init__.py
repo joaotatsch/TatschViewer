@@ -33,11 +33,12 @@ class CoordenadorCarregamento:
         series_id: str = "",
         ignorar_cache: bool = False,
         slice_index: Optional[Dict[str, Dict[str, Any]]] = None,
+        trace_id: Optional[str] = None,
     ) -> Tuple[Any, Any, Any, Dict[str, Any]]:
         uid_solicitado = series_id.split("_")[0] if series_id else ""
 
         vtk_image, bundle_ou_sitk, np_array, propriedades = self.carregador_dicom.carregar_serie(
-            caminho_serie, series_id, ignorar_cache, slice_index=slice_index
+            caminho_serie, series_id, ignorar_cache, slice_index=slice_index, trace_id=trace_id
         )
 
         uid_processado = propriedades.get("SeriesInstanceUID", "")
@@ -48,7 +49,7 @@ class CoordenadorCarregamento:
                 uid_solicitado,
             )
             vtk_image, bundle_ou_sitk, np_array, propriedades = self.carregador_dicom.carregar_serie(
-                caminho_serie, series_id, ignorar_cache=True, slice_index=slice_index
+                caminho_serie, series_id, ignorar_cache=True, slice_index=slice_index, trace_id=trace_id
             )
 
         vtk_image.SeriesInstanceUID = propriedades.get("SeriesInstanceUID", "")

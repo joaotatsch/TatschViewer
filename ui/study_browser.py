@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from carregamento.thumbnails import gerar_thumbnail_bytes_dicom, gerar_thumbnail_bytes_sitk
+from core.load_profiler import get_load_profiler
 from core.study_grouping import agrupar_series_por_estudo, numero_serie_sort_key
 from core.task_runner import TaskContext, TaskRunner
 from core.utils_profiling import log_stage_timing
@@ -177,22 +178,15 @@ class StudyBrowserWidget(QTreeWidget):
     itemDoubleClicked = pyqtSignal(object)  # emite SeriesBrowserItemAdapter
 
     def __init__(
-        self,
-        parent: Optional[QWidget] = None,
-        task_runner: Optional[TaskRunner] = None,
-        dicom_thumb_fn: Optional[ThumbDicomFn] = None,
-        sitk_thumb_fn: Optional[ThumbSitkFn] = None,
+        self, parent: Optional[QWidget] = None, task_runner: Optional[TaskRunner] = None,
+        dicom_thumb_fn: Optional[ThumbDicomFn] = None, sitk_thumb_fn: Optional[ThumbSitkFn] = None,
     ) -> None:
         super().__init__(parent)
         self._task_runner = task_runner
         self._dicom_thumb_fn: ThumbDicomFn = dicom_thumb_fn or gerar_thumbnail_bytes_dicom
         self._sitk_thumb_fn: ThumbSitkFn = sitk_thumb_fn or gerar_thumbnail_bytes_sitk
-        self.setHeaderHidden(True)
-        self.setIndentation(10)
-        self.setAnimated(True)
-        self.setDragEnabled(True)
-        self.setDefaultDropAction(Qt.DropAction.CopyAction)
-        self.setUniformRowHeights(False)
+        self.setHeaderHidden(True); self.setIndentation(10); self.setAnimated(True)
+        self.setDragEnabled(True); self.setDefaultDropAction(Qt.DropAction.CopyAction); self.setUniformRowHeights(False)
         for sb in (self.verticalScrollBar(), self.horizontalScrollBar()):
             if sb is not None:
                 sb.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
@@ -203,18 +197,14 @@ class StudyBrowserWidget(QTreeWidget):
         self._adapters: Dict[int, SeriesBrowserItemAdapter] = {}
         self._series_by_key: Dict[str, Dict[str, Any]] = {}
         self._cards_by_key: Dict[str, SeriesCardWidget] = {}
-
         self._thumb_queue: List[Tuple[str, str]] = []
-        self._thumb_in_flight: int = 0
+        self._thumb_in_flight = self._thumb_generation = self._thumb_total = 0
         self._thumb_max_concurrent: int = 2
-        self._thumb_generation: int = 0
-        self._thumb_started: bool = False
+        self._thumb_started = self._thumb_bg_marked = False
         self._thumb_t0: float = 0.0
-        self._thumb_total: int = 0
         self._thumb_fallback_timer = QTimer(self)
         self._thumb_fallback_timer.setSingleShot(True)
         self._thumb_fallback_timer.timeout.connect(self.iniciar_fila_thumbnails)
-
         super().itemDoubleClicked.connect(self._on_tree_double_clicked)
 
     def set_task_runner(self, runner: TaskRunner) -> None:
@@ -229,17 +219,15 @@ class StudyBrowserWidget(QTreeWidget):
 
     def clear(self) -> None:
         super().clear()
-        self._study_nodes.clear()
-        self._study_headers.clear()
-        self._series_items.clear()
-        self._adapters.clear()
-        self._series_by_key.clear()
-        self._cards_by_key.clear()
+        self._study_nodes.clear(); self._study_headers.clear(); self._series_items.clear()
+        self._adapters.clear(); self._series_by_key.clear(); self._cards_by_key.clear()
         self._thumb_generation += 1
         self._thumb_queue.clear()
-        self._thumb_in_flight = 0
+        self._thumb_in_flight = self._thumb_total = 0
         self._thumb_started = False
-        self._thumb_total = 0
+        if self._thumb_bg_marked:
+            self._thumb_bg_marked = False
+            get_load_profiler().mark_background_end("thumbnails")
         self._thumb_fallback_timer.stop()
 
     def _obter_ou_criar_no_estudo(
@@ -330,6 +318,9 @@ class StudyBrowserWidget(QTreeWidget):
         while self._thumb_in_flight < self._thumb_max_concurrent and self._thumb_queue:
             series_key, caminho_mid = self._thumb_queue.pop(0)
             self._thumb_in_flight += 1
+            if not self._thumb_bg_marked:
+                self._thumb_bg_marked = True
+                get_load_profiler().mark_background_start("thumbnails")
 
             def _worker(ctx: TaskContext, path: str = caminho_mid) -> Optional[Tuple[bytes, int, int]]:
                 ctx.check_cancelled()
@@ -353,6 +344,9 @@ class StudyBrowserWidget(QTreeWidget):
                     self._drenar_fila_thumbnails()
                 elif self._thumb_in_flight == 0 and self._thumb_started:
                     self._thumb_started = False
+                    if self._thumb_bg_marked:
+                        self._thumb_bg_marked = False
+                        get_load_profiler().mark_background_end("thumbnails")
                     log_stage_timing(
                         "thumbnails",
                         (time.perf_counter() - self._thumb_t0) * 1000.0,

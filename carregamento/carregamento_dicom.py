@@ -2,7 +2,7 @@
 """
 Facade do Carregador DICOM 1-Pass Zero-Copy (`CarregadorDicom`).
 Orquestra `carregamento.cache_raw`, `carregamento.dedup_4d`, `carregamento.decodificador_pixels`
-e `carregamento.auditoria_fase` preservando 100% da interface pública e re-exports.
+e `carregamento.auditoria_fase` com telemetria ponta a ponta (`LoadProfiler`).
 """
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ from carregamento.dedup_4d import (
     classificar_magnitude as _classificar_magnitude,  # noqa: F401 (re-export)
     deduplicar_fatias_4d,
 )
+from core.load_profiler import get_load_profiler, transfer_syntax_label
 from core.utils_profiling import log_stage_timing, profiler_time
 from core.volume_bridge import VolumeBundle, VolumeGeometry
 
@@ -97,6 +98,7 @@ class CarregadorDicom:
         series_id: str = "",
         ignorar_cache: bool = False,
         slice_index: Optional[Dict[str, Dict[str, Any]]] = None,
+        trace_id: Optional[str] = None,
     ) -> Tuple[Any, Any, Any, Dict[str, Any]]:
         """Carrega uma série DICOM em 1 passagem (buffer pré-alocado + zero cópia VTK + SimpleITK lazy)."""
         if not isinstance(diretorio_ou_arquivos, list) or not diretorio_ou_arquivos:
@@ -105,11 +107,18 @@ class CarregadorDicom:
         self._last_used_compressed_fallback = False
         self._last_reused_scan_index = False
 
+        profiler = get_load_profiler()
+        owns_trace = trace_id is None
+        tid = profiler.begin_series_load(series_id or "serie") if owns_trace else trace_id
+
         prefixo = self._caminho_cache_raw(diretorio_ou_arquivos, series_id)
+        t_cache = time.perf_counter()
         if not ignorar_cache:
             cache = self.carregar_cache_raw(prefixo)
             if cache is not None:
+                cache_ms = (time.perf_counter() - t_cache) * 1000.0
                 _vtk_cached, np_array, meta = cache
+                t_bridge = time.perf_counter()
                 orig_lps = meta.get("origin_lps")
                 if orig_lps and len(orig_lps) >= 3:
                     geom = VolumeGeometry.create(
@@ -134,33 +143,94 @@ class CarregadorDicom:
                     geometry=geom,
                     metadata=props_hidratadas,
                 )
-                return bundle_cache.vtk_image, bundle_cache, bundle_cache.np_array, props_hidratadas
+                vtk_img_cache = bundle_cache.vtk_image
+                bridge_ms = (time.perf_counter() - t_bridge) * 1000.0
+
+                nbytes = int(np_array.nbytes)
+                mb_s = (nbytes / (1024.0 * 1024.0)) / max(1e-6, cache_ms / 1000.0)
+                shape_t = tuple(int(x) for x in np_array.shape)
+                n_sl = int(shape_t[0]) if shape_t else 1
+                profiler.record_series_stage(
+                    tid,
+                    "cache_lookup",
+                    cache_ms,
+                    f"session disk cache hit (cache_raw, {mb_s:.1f} MB/s)",
+                    cache_status="disk_cache_hit",
+                    modality=str(props_hidratadas.get("Modality", "") or ""),
+                )
+                profiler.record_series_stage(
+                    tid,
+                    "pixel_decode",
+                    0.0,
+                    f"path=cache_raw | {n_sl} fatias | {np_array.dtype}",
+                    decode_path="cache_raw",
+                    transfer_syntax_name="Session Disk Cache (.raw)",
+                    num_slices=n_sl,
+                    shape=shape_t,
+                    dtype=str(np_array.dtype),
+                    bytes_decoded=nbytes,
+                    mb_per_sec=mb_s,
+                )
+                profiler.record_series_stage(
+                    tid,
+                    "volume_bridge_and_wl",
+                    bridge_ms,
+                    f"VolumeBundle + HUD RAM ({np_array.dtype})",
+                )
+                if owns_trace:
+                    profiler.finish_series_load(tid, log_summary=True)
+                return vtk_img_cache, bundle_cache, bundle_cache.np_array, props_hidratadas
+
+        cache_miss_ms = (time.perf_counter() - t_cache) * 1000.0
+        profiler.record_series_stage(
+            tid,
+            "cache_lookup",
+            cache_miss_ms,
+            "bypass (ignorar_cache)" if ignorar_cache else "cold load (miss)",
+            cache_status="cold",
+        )
 
         t_dedup = time.perf_counter()
         arquivos_limpos, z_pos_por_arquivo, reused = deduplicar_fatias_4d(
             diretorio_ou_arquivos, slice_index=slice_index
         )
         self._last_reused_scan_index = reused
+        dedup_only_ms = (time.perf_counter() - t_dedup) * 1000.0
         log_stage_timing(
             "dedup_4d",
-            (time.perf_counter() - t_dedup) * 1000.0,
+            dedup_only_ms,
             f"reused_index={reused}, {len(arquivos_limpos)} slices",
         )
 
         import pydicom
 
-        t_decode = time.perf_counter()
         ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
         propriedades = extrair_propriedades_pydicom(ds_ref)
         is_mr = propriedades.get("Modality", "") == "MR"
+        tsuid_raw = str(getattr(getattr(ds_ref, "file_meta", None), "TransferSyntaxUID", "") or "").strip()
+        tsuid_label = transfer_syntax_label(tsuid_raw)
+        dedup_meta_ms = (time.perf_counter() - t_dedup) * 1000.0
+        profiler.record_series_stage(
+            tid,
+            "dedup_and_meta",
+            dedup_meta_ms,
+            f"reused_index={reused}, {len(arquivos_limpos)} fatias, {tsuid_label}",
+            modality=str(propriedades.get("Modality", "") or ""),
+            transfer_syntax_uid=tsuid_raw,
+            transfer_syntax_name=tsuid_label,
+        )
 
+        t_decode = time.perf_counter()
+        decode_stats: Dict[str, Any] = {}
         if len(arquivos_limpos) == 1:
-            np_array, spacing, origin, direction, used_fb = carregar_arquivo_unico_ou_multiframe(arquivos_limpos[0])
+            np_array, spacing, origin, direction, used_fb = carregar_arquivo_unico_ou_multiframe(
+                arquivos_limpos[0], decode_stats=decode_stats
+            )
             self._last_used_compressed_fallback = used_fb
             np_array = normalizar_volume_dtype(np_array, is_mr=is_mr, ds_ref=ds_ref)
         else:
             np_array, spacing, origin, direction, arquivos_limpos, used_fb = decodificar_pilha_1pass(
-                arquivos_limpos, ds_ref, is_mr, z_pos_por_arquivo
+                arquivos_limpos, ds_ref, is_mr, z_pos_por_arquivo, decode_stats=decode_stats
             )
             self._last_used_compressed_fallback = used_fb
 
@@ -170,19 +240,37 @@ class CarregadorDicom:
             np_array = np.ascontiguousarray(np_array)
         self._buffer_keep_alive = np_array
         propriedades["ScalarDtype"] = str(np_array.dtype)
+        decode_ms = (time.perf_counter() - t_decode) * 1000.0
+
+        decode_path = str(decode_stats.get("decode_path") or ("sitk_fallback" if used_fb else "fast_path_buffer"))
+        nbytes_dec = int(np_array.nbytes)
+        mb_per_sec = (nbytes_dec / (1024.0 * 1024.0)) / max(1e-6, decode_ms / 1000.0)
+        shape_vol = tuple(int(x) for x in np_array.shape)
+        n_slices_vol = int(shape_vol[0]) if shape_vol else 1
         log_stage_timing(
             "decode_pixels",
-            (time.perf_counter() - t_decode) * 1000.0,
-            f"shape={tuple(np_array.shape)}, dtype={np_array.dtype}, compressed_fb={self._last_used_compressed_fallback}",
+            decode_ms,
+            f"path={decode_path}, shape={shape_vol}, dtype={np_array.dtype}, {mb_per_sec:.1f} MB/s",
+        )
+        profiler.record_series_stage(
+            tid,
+            "pixel_decode",
+            decode_ms,
+            f"path={decode_path} | {mb_per_sec:.1f} MB/s | {n_slices_vol} fatias | {np_array.dtype} | {tsuid_label}",
+            decode_path=decode_path,
+            transfer_syntax_uid=tsuid_raw,
+            transfer_syntax_name=tsuid_label,
+            num_slices=n_slices_vol,
+            shape=shape_vol,
+            dtype=str(np_array.dtype),
+            bytes_decoded=nbytes_dec,
+            mb_per_sec=mb_per_sec,
         )
 
         t_win = time.perf_counter()
         aplicar_auto_window_mr_serie(np_array, propriedades)
-        log_stage_timing(
-            "windowing",
-            (time.perf_counter() - t_win) * 1000.0,
-            f"modality={propriedades.get('Modality', '')}",
-        )
+        win_ms = (time.perf_counter() - t_win) * 1000.0
+        log_stage_timing("windowing", win_ms, f"modality={propriedades.get('Modality', '')}")
 
         t_vtk = time.perf_counter()
         geom = VolumeGeometry.create(spacing=spacing, origin_lps=origin, direction_lps=direction)
@@ -194,10 +282,14 @@ class CarregadorDicom:
             metadata=propriedades,
         )
         vtk_img = bundle.vtk_image
-        log_stage_timing(
-            "vtk_upload",
-            (time.perf_counter() - t_vtk) * 1000.0,
-            f"dims={vtk_img.GetDimensions()}",
+        vtk_ms = (time.perf_counter() - t_vtk) * 1000.0
+        log_stage_timing("vtk_upload", vtk_ms, f"dims={vtk_img.GetDimensions()}")
+
+        profiler.record_series_stage(
+            tid,
+            "volume_bridge_and_wl",
+            win_ms + vtk_ms,
+            f"windowing={win_ms:.1f} ms + bridge={vtk_ms:.1f} ms ({propriedades.get('Modality', '') or 'N/A'})",
         )
 
         self.salvar_cache_raw(
@@ -209,5 +301,8 @@ class CarregadorDicom:
             prefixo,
             origin_lps=geom.origin_lps,
         )
+
+        if owns_trace:
+            profiler.finish_series_load(tid, log_summary=True)
 
         return vtk_img, bundle, bundle.np_array, propriedades
