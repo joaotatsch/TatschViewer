@@ -365,6 +365,9 @@ class GerenciadorEventosArquivos(QObject):
 
         dim = vtk_image.GetDimensions()
         self.sinal_status_mensagem.emit(f"Série carregada: {series_id} | Resolução: {dim[0]}x{dim[1]}x{dim[2]}")
+        ga = getattr(self.main_window, "gerenciador_atlas", None)
+        if ga is not None and getattr(ga, "ativo", False):
+            ga.on_volume_alterado()
         self.prefetch.registrar_cache_serie(series_id, resultado_tupla, is_active=True)
         self.prefetch.agendar_cache_preditivo(series_id, delay_ms=1200)
 

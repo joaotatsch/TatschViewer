@@ -381,7 +381,37 @@ def mover_acao_direta_2d(filtro: Any, ev: Any, cfg: MouseNavigationConfig) -> No
         executar_stack_scroll_direto(filtro, dy, cfg=cfg)
 
 
+def tentar_clique_atlas_2d(filtro: Any, x_qt: float, y_qt: float) -> bool:
+    """Se o Atlas Educativo estiver ativo, resolve clique 2D -> mundo RAS e consulta o atlas."""
+    win = filtro._obter_viewer_host() if hasattr(filtro, "_obter_viewer_host") else None
+    ga = getattr(win, "gerenciador_atlas", None)
+    if ga is None or not getattr(ga, "ativo", False):
+        return False
+    inter = getattr(filtro, "interactor", None)
+    if inter is None:
+        return False
+    rw = inter.GetRenderWindow()
+    renderer = rw.GetRenderers().GetFirstRenderer() if rw is not None else None
+    plano = filtro.navegador_2d.planos.get(filtro.nome_visao) if getattr(filtro, "navegador_2d", None) else None
+    if renderer is None or plano is None:
+        return False
+    from navegacao.hit_test_2d import display_to_plane_world
+
+    dpr = float(inter.devicePixelRatioF())
+    x_vtk = float(x_qt) * dpr
+    y_vtk = (float(inter.height()) - float(y_qt)) * dpr
+    pos_w = display_to_plane_world(renderer, x_vtk, y_vtk, plano.GetOrigin(), plano.GetNormal())
+    if pos_w is None:
+        return False
+    return bool(ga.on_clique_mundo(pos_w[0], pos_w[1], pos_w[2], visao=str(filtro.nome_visao)))
+
+
 def finalizar_acao_direta_2d(filtro: Any) -> None:
+    from PyQt6.QtCore import Qt
+
+    if not filtro._arraste_confirmado and filtro._botao_acao_direta == Qt.MouseButton.LeftButton:
+        px, py = getattr(filtro, "_press_pos_xy", (0.0, 0.0))
+        tentar_clique_atlas_2d(filtro, px, py)
     if (
         filtro._acao_direta_ativa == "zoom"
         and filtro._arraste_confirmado

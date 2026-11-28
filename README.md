@@ -30,7 +30,8 @@ O projeto foi concebido e desenvolvido pelo **Dr. João Fellipe Santos Tatsch**,
 * **Layout Inicial 3-Up (`Ax, Sag e Cor`) com 3D Lazy OpenGL:** Abre diretamente em MPR 3-Up sem consumir VRAM/OpenGL 3D até o usuário selecionar `Ax, Sag, Cor + 3D`, `Só 3D` ou Dissecção 3D.
 * **MPR, Reslice Oblíquo, Crosshair (Mira `C`), MIP/MinIP/Average e Multitelas:** Comparação lado a lado com *Drag & Drop* do **Study Browser** agrupado por estudo e sincronização anatômica em milímetros (`🔗`).
 
-### 📐 Medições, Dissecção 3D & Privacidade LGPD/PS3.15
+### 📐 Medições, Atlas Educativo, Dissecção 3D & Privacidade LGPD/PS3.15
+* **Atlas Educativo & Territórios Arteriais (`core/atlas_catalog.py`, `core/atlas_engine.py`, `ui/atlas_sidebar.py`):** Carregado sob demanda em espaço MNI152 (zero impacto no startup) com 3 camadas interativas — **Estruturas Nobres + Homúnculo de Penfield** (M1, Cápsula Interna, Núcleos da Base, S1/V1/A1, Tálamo, Tronco Encefálico e Cerebelo), **Modo Destaque ASPECTS** (C, L, IC, I, M1–M6) e **Territórios Arteriais** (ACA, ACM cortical/lenticuloestriadas, ACP, Coroideia Anterior, Vertebrobasilar, SCA, AICA, PICA e Watershed) — com transparência ajustável, registro intracraniano automático e barra lateral direita recolhível exibindo função principal, irrigação arterial e correlação na emergência ao clicar no 2D ou 3D.
 * **Régua Linear e ROI Elíptica:** Distância em mm, área em mm² e estatísticas HU/SI (média, mínimo, máximo e desvio-padrão).
 * **Subtração Óssea 3D (Rápida & DSA Digital), Bounding Box e Bisturi 3D (Lasso):** Isolamento vascular e recorte volumétrico interativo com perfil adaptativo de GPU (`DEDICATED_GPU` / `INTEGRATED_GPU` / `SOFTWARE_FALLBACK`).
 * **Anonimizador DICOM PS3.15 & Cache de Sessão Zero-PHI:** Remoção de PHI e tags privados em exportações, redação de logs e limpeza automática do cache temporário ao encerrar.

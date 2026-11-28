@@ -321,6 +321,31 @@ def _draw_mouse_right(p: QPainter, fg: QColor, _accent: QColor) -> None:
     _draw_mouse_button(p, fg, QColor("#f59e0b"), "right")
 
 
+def _draw_atlas(p: QPainter, fg: QColor, accent: QColor) -> None:
+    # Encéfalo estilizado em 2 hemisférios com sulcos + destaque de território vascular
+    p.setPen(_pen(fg, 1.7))
+    p.setBrush(QBrush(QColor(0, 168, 255, 42)))
+    left_hemi = QPainterPath()
+    left_hemi.moveTo(11.4, 4.4)
+    left_hemi.cubicTo(6.2, 4.0, 3.8, 7.6, 4.4, 12.2)
+    left_hemi.cubicTo(4.0, 16.6, 6.8, 19.8, 11.4, 19.2)
+    left_hemi.closeSubpath()
+    p.drawPath(left_hemi)
+
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    right_hemi = QPainterPath()
+    right_hemi.moveTo(12.6, 4.4)
+    right_hemi.cubicTo(17.8, 4.0, 20.2, 7.6, 19.6, 12.2)
+    right_hemi.cubicTo(20.0, 16.6, 17.2, 19.8, 12.6, 19.2)
+    right_hemi.closeSubpath()
+    p.drawPath(right_hemi)
+
+    p.setPen(_pen(accent, 1.5))
+    p.drawArc(QRectF(5.8, 7.2, 4.4, 4.2), 20 * 16, 180 * 16)
+    p.drawArc(QRectF(13.8, 11.8, 4.2, 4.2), 190 * 16, 160 * 16)
+    p.drawPoint(QPointF(8.2, 14.5))
+
+
 _SVG_FILES: Dict[str, str] = {
     "mouse_left": "mouse_left.svg",
     "mouse_middle": "mouse_middle.svg",
@@ -347,6 +372,7 @@ _DRAWERS: Dict[str, Callable[[QPainter, QColor, QColor], None]] = {
     "mouse_left": _draw_mouse_left,
     "mouse_middle": _draw_mouse_middle,
     "mouse_right": _draw_mouse_right,
+    "atlas": _draw_atlas,
 }
 
 

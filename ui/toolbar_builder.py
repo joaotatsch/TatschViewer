@@ -248,6 +248,12 @@ def construir_toolbar(main_window: Any) -> None:
     main_window.menu_subtracao.addAction(main_window.action_disseccao_3d)
     main_window.btn_subtracao_ossea.setMenu(main_window.menu_subtracao)
 
+    main_window.btn_atlas = novo_botao_acao(
+        top_bar.left_container, tr("btn_atlas"), obter_icone_toolbar("atlas"), tr("tip_atlas"), checkable=True
+    )
+    main_window.btn_atlas.setObjectName("btn_atlas")
+    main_window.btn_atlas.toggled.connect(main_window.gerenciador_atlas.alternar_modo_atlas)
+
     main_window.action_caixa_recorte = QAction(tr("disseccao_caixa"), main_window)
     main_window.action_caixa_recorte.setCheckable(True)
     main_window.action_caixa_recorte.triggered.connect(
@@ -325,6 +331,7 @@ def construir_toolbar(main_window: Any) -> None:
         criar_separador_barra(top_bar.left_container),
         main_window.btn_mip,
         main_window.btn_subtracao_ossea,
+        main_window.btn_atlas,
     ):
         left_lay.addWidget(widget)
 
@@ -340,6 +347,7 @@ def construir_toolbar(main_window: Any) -> None:
             main_window.btn_reslice,
             main_window.btn_regua,
             main_window.btn_elipse,
+            main_window.btn_atlas,
         ],
         nivel2=[
             main_window.btn_abrir_menu,
@@ -358,6 +366,7 @@ def retraduzir_toolbar(main_window: Any) -> None:
         ("btn_abrir_menu", "btn_abrir_menu", "tip_abrir"),
         ("btn_layout", "btn_layout_menu", "btn_layout"),
         ("btn_subtracao_ossea", "btn_vascular", "btn_subtracao"),
+        ("btn_atlas", "btn_atlas", "tip_atlas"),
     ):
         w = getattr(main_window, attr, None)
         if w is not None:

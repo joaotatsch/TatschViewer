@@ -6,6 +6,7 @@ Intercepta Shift + Clique Esquerdo para janelamento 3D e delega ferramentas 3D (
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Tuple
 
 from PyQt6.QtCore import QEvent, QObject, Qt
@@ -50,6 +51,7 @@ class FiltroEventosDicom3D(QObject):
         self.ultimo_pos_y: float = 0.0
         self.arrastando_janelamento = False
         self.arrastando_bisturi = False
+        self._atlas_press_xy: Optional[Tuple[float, float]] = None
 
         self._ferramenta_ativa = "Normal"
         from .ferramentas import FerramentaBisturi
@@ -103,6 +105,8 @@ class FiltroEventosDicom3D(QObject):
                         self.ultimo_pos_x = float(ev.position().x())
                         self.ultimo_pos_y = float(ev.position().y())
                         return True
+                    if ev.button() == Qt.MouseButton.LeftButton and self.ferramenta_ativa == "Normal":
+                        self._atlas_press_xy = (float(ev.position().x()), float(ev.position().y()))
                 elif ev.type() == QEvent.Type.MouseButtonDblClick:
                     return False
                 elif ev.type() == QEvent.Type.MouseMove:
@@ -137,6 +141,26 @@ class FiltroEventosDicom3D(QObject):
                     if getattr(self, "arrastando_bisturi", False):
                         self.arrastando_bisturi = False
                         return True
+                    if ev.button() == Qt.MouseButton.LeftButton and self._atlas_press_xy is not None:
+                        px, py = self._atlas_press_xy
+                        self._atlas_press_xy = None
+                        rx, ry = float(ev.position().x()), float(ev.position().y())
+                        if math.hypot(rx - px, ry - py) < 4.0:
+                            coord_3d = self.coordenador or self.parent()
+                            win = getattr(coord_3d, "viewer_host", None)
+                            ga = getattr(win, "gerenciador_atlas", None)
+                            if ga is not None and getattr(ga, "ativo", False):
+                                from navegacao.atlas_overlay import pick_world_3d
+
+                                dpr = float(self.interactor.devicePixelRatioF())
+                                x_vtk = rx * dpr
+                                y_vtk = (float(self.interactor.height()) - ry) * dpr
+                                vol = getattr(self.navegador_3d, "volume_ativo", None)
+                                fb = tuple(float(v) for v in vol.GetBounds()) if (vol is not None and hasattr(vol, "GetBounds")) else None
+                                fb_t = (fb[0], fb[1], fb[2], fb[3], fb[4], fb[5]) if (fb is not None and len(fb) == 6) else None
+                                hit_w = pick_world_3d(self.interactor, x_vtk, y_vtk, fallback_bounds=fb_t)
+                                if hit_w is not None:
+                                    ga.on_clique_mundo(hit_w[0], hit_w[1], hit_w[2], visao="3D")
         except Exception:
             logger.exception("Erro no filtro de eventos 3D")
             return False

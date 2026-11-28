@@ -95,6 +95,7 @@ class FerramentaNormal(FerramentaBase):
             # 3. Interação no fundo: Ctrl = Rotação 2D; senão respeita modo W / Z / P
             filtro.ultimo_pos_x = event.position().x()
             filtro.ultimo_pos_y = event.position().y()
+            filtro._normal_press_xy = (float(filtro.ultimo_pos_x), float(filtro.ultimo_pos_y))
             if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
                 filtro.arrastando_rotacao = True
                 return True
@@ -379,6 +380,12 @@ class FerramentaNormal(FerramentaBase):
                 filtro.interactor.setCursor(Qt.CursorShape.OpenHandCursor)
                 return True
 
+            px, py = getattr(filtro, "_normal_press_xy", (-1e9, -1e9))
+            rx, ry = float(event.position().x()), float(event.position().y())
+            if abs(rx - px) < 4.0 and abs(ry - py) < 4.0 and not getattr(filtro, "alvo_arraste", None):
+                from ..acoes_diretas_2d import tentar_clique_atlas_2d
+
+                tentar_clique_atlas_2d(filtro, rx, ry)
             filtro.arrastando_janelamento = False
             filtro.arrastando_rotacao = False
             filtro.arrastando_zoom = False

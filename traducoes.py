@@ -935,6 +935,22 @@ class Tradutor:
             "btn_relatorio_copiado": {
                 "pt": "✓ Relatório Copiado!",
                 "en": "✓ Report Copied!"
+            },
+            "btn_atlas": {
+                "pt": "Atlas",
+                "en": "Atlas"
+            },
+            "tip_atlas": {
+                "pt": "Atlas Educativo Neuroanatômico (Penfield, ASPECTS e Territórios Arteriais)",
+                "en": "Educational Neuroanatomy Atlas (Penfield, ASPECTS & Arterial Territories)"
+            },
+            "lbl_atlas_dock": {
+                "pt": "Atlas Educativo",
+                "en": "Educational Atlas"
+            },
+            "tip_recolher_atlas": {
+                "pt": "Recolher Painel do Atlas (mantém sobreposição ativa)",
+                "en": "Collapse Atlas Panel (keeps overlay active)"
             }
         }
 

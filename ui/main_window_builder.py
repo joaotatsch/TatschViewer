@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 from core.protocols import ViewerShellProtocol
 from core.utils_profiling import profiler_time
 from traducoes import tr
+from ui.atlas_sidebar import AtlasEducationalSidebar
 from ui.responsive_top_bar import (
     ResponsiveTopBar,  # noqa: F401 (re-export)
     construir_tela_boas_vindas,
@@ -45,6 +46,7 @@ class UIBuilder:
         UIBuilder._construir_area_central(mw)
         UIBuilder._construir_toolbar(mw)
         UIBuilder._construir_painel_lateral(mw)
+        UIBuilder._construir_painel_atlas(mw)
         UIBuilder._conectar_barra_contextual(mw)
 
     _criar_icone_cd = staticmethod(criar_icone_cd)
@@ -117,6 +119,57 @@ class UIBuilder:
         )
 
     @staticmethod
+    def _construir_painel_atlas(main_window: Any) -> None:
+        """Barra lateral direita recolhível do Atlas Educativo (oculta até ativação sob demanda)."""
+        dock = QDockWidget(tr("lbl_atlas_dock"), main_window)
+        dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetMovable | QDockWidget.DockWidgetFeature.DockWidgetClosable
+        )
+        dock.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
+        dock.setMinimumWidth(272)
+
+        title_w = QWidget(dock)
+        title_w.setStyleSheet("background-color: #14181f; border-bottom: 1px solid #252c38;")
+        lay_t = QHBoxLayout(title_w)
+        lay_t.setContentsMargins(10, 5, 6, 5)
+        lay_t.setSpacing(6)
+
+        main_window.lbl_dock_atlas_titulo = QLabel(tr("lbl_atlas_dock"), title_w)
+        main_window.lbl_dock_atlas_titulo.setStyleSheet(
+            "color: #d8dee9; font-weight: 700; font-size: 12px; border: none;"
+        )
+        lay_t.addWidget(main_window.lbl_dock_atlas_titulo, 1)
+
+        main_window.btn_recolher_atlas = QToolButton(title_w)
+        main_window.btn_recolher_atlas.setText("»")
+        main_window.btn_recolher_atlas.setToolTip(tr("tip_recolher_atlas"))
+        main_window.btn_recolher_atlas.setFixedSize(22, 22)
+        main_window.btn_recolher_atlas.setCursor(Qt.CursorShape.PointingHandCursor)
+        main_window.btn_recolher_atlas.setStyleSheet(
+            "QToolButton { background: transparent; color: #9aa6b8; border: 1px solid transparent; "
+            "border-radius: 4px; font-weight: 700; font-size: 13px; }"
+            "QToolButton:hover { background: #222936; color: #ffffff; border-color: #3c4b64; }"
+        )
+        main_window.btn_recolher_atlas.clicked.connect(dock.hide)
+        lay_t.addWidget(main_window.btn_recolher_atlas)
+        dock.setTitleBarWidget(title_w)
+
+        sidebar = AtlasEducationalSidebar(dock)
+        ga = getattr(main_window, "gerenciador_atlas", None)
+        if ga is not None:
+            sidebar.layer_changed.connect(ga.definir_camada)
+            sidebar.opacity_changed.connect(ga.definir_opacidade)
+            sidebar.offsets_changed.connect(ga.ajustar_offsets)
+            sidebar.realign_requested.connect(ga.realinhar_automaticamente)
+            sidebar.structure_clicked.connect(ga.on_estrutura_selecionada_painel)
+
+        dock.setWidget(sidebar)
+        main_window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+        dock.hide()
+        main_window.dock_atlas = dock
+        main_window.atlas_sidebar = sidebar
+
+    @staticmethod
     def _conectar_barra_contextual(main_window: Any) -> None:
         barra = main_window.coordenador_exibicao.barra_contextual
         gf = main_window.gerenciador_ferramentas
@@ -142,6 +195,12 @@ class UIBuilder:
             main_window.lbl_dock_titulo.setText(tr("lbl_series_dock"))
         if hasattr(main_window, "btn_recolher_dock"):
             main_window.btn_recolher_dock.setToolTip(tr("tip_recolher_painel"))
+        if getattr(main_window, "dock_atlas", None) is not None:
+            main_window.dock_atlas.setWindowTitle(tr("lbl_atlas_dock"))
+        if getattr(main_window, "lbl_dock_atlas_titulo", None) is not None:
+            main_window.lbl_dock_atlas_titulo.setText(tr("lbl_atlas_dock"))
+        if getattr(main_window, "btn_recolher_atlas", None) is not None:
+            main_window.btn_recolher_atlas.setToolTip(tr("tip_recolher_atlas"))
 
         for attr, chave in (
             ("lbl_boas_vindas_sub", "boas_vindas_subtitulo"),

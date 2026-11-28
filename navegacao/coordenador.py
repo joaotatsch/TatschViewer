@@ -121,6 +121,9 @@ class CoordenadorNavegacao(QObject):
         rw = quadrante_3d.interactor.GetRenderWindow()
         if rw:
             self.render_scheduler.request_render(rw)
+        ga = getattr(self.viewer_host, "gerenciador_atlas", None)
+        if ga is not None and getattr(ga, "ativo", False):
+            ga.on_3d_ativado()
         return True
 
     def garantir_3d_inicializado(self) -> bool:

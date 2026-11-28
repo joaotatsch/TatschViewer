@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox,
 
 import traducoes
 from carregamento.threads_copia_cd import ThreadCopiarCD
+from controladores.gerenciador_atlas import GerenciadorAtlas
 from controladores.gerenciador_cd import GerenciadorCD
 from controladores.gerenciador_eventos_arquivos import GerenciadorEventosArquivos
 from controladores.gerenciador_eventos_teclado import FiltroTeclado
@@ -106,6 +107,9 @@ class MainWindow(QMainWindow):
 
     coordenador_exibicao: Any = None
     dock_series: Any = None
+    dock_atlas: Any = None
+    atlas_sidebar: Any = None
+    btn_atlas: Any = None
     spin_espessura: Any = None
     btn_presets: Any = None
     btn_crosshair: Any = None
@@ -154,6 +158,7 @@ class MainWindow(QMainWindow):
         self.gerenciador_ferramentas = GerenciadorFerramentas(self, store=self.store)
         self.gerenciador_layouts = GerenciadorLayouts(self, store=self.store)
         self.gerenciador_cd = GerenciadorCD(self)
+        self.gerenciador_atlas = GerenciadorAtlas(self)
 
         self.active_quadrante: Any = None
         self.filtro_teclado = FiltroTeclado(self, store=self.store)
