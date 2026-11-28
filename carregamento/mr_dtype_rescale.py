@@ -1,16 +1,55 @@
 # -*- coding: utf-8 -*-
 """
 Rescale DICOM (padrão, Enhanced MR `PixelValueTransformationSequence` e Philips privado
-`ScaleSlope` 2005,100E) e seleção/promoção segura de `dtype` sem truncamento para RM/CT.
+`ScaleSlope` 2005,100E), fast-path sem compressão via `np.frombuffer` sobre `PixelData`
+e seleção/promoção segura de `dtype` sem truncamento para RM/CT.
 """
 from __future__ import annotations
 
-from typing import Any, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 import numpy as np
+from pydicom.tag import Tag
 
 TAG_PHILIPS_SCALE_INTERCEPT: Tuple[int, int] = (0x2005, 0x100D)
 TAG_PHILIPS_SCALE_SLOPE: Tuple[int, int] = (0x2005, 0x100E)
+
+UNCOMPRESSED_LE_TRANSFER_SYNTAXES = frozenset(
+    {
+        "1.2.840.10008.1.2",    # Implicit VR Little Endian
+        "1.2.840.10008.1.2.1",  # Explicit VR Little Endian
+    }
+)
+
+# Tags mínimas para decodificação 1-pass sem parsear cabeçalhos privados gigantes (ex.: CSA)
+DECODE_SPECIFIC_TAGS: Tuple[Any, ...] = (
+    Tag(0x0008, 0x0060),  # Modality
+    Tag(0x0028, 0x0002),  # SamplesPerPixel
+    Tag(0x0028, 0x0004),  # PhotometricInterpretation
+    Tag(0x0028, 0x0006),  # PlanarConfiguration
+    Tag(0x0028, 0x0008),  # NumberOfFrames
+    Tag(0x0028, 0x0010),  # Rows
+    Tag(0x0028, 0x0011),  # Columns
+    Tag(0x0028, 0x0100),  # BitsAllocated
+    Tag(0x0028, 0x0101),  # BitsStored
+    Tag(0x0028, 0x0102),  # HighBit
+    Tag(0x0028, 0x0103),  # PixelRepresentation
+    Tag(0x0028, 0x1052),  # RescaleIntercept
+    Tag(0x0028, 0x1053),  # RescaleSlope
+    Tag(0x5200, 0x9229),  # SharedFunctionalGroupsSequence
+    Tag(*TAG_PHILIPS_SCALE_INTERCEPT),
+    Tag(*TAG_PHILIPS_SCALE_SLOPE),
+    Tag(0x7FE0, 0x0010),  # PixelData
+)
+
+_UNCOMPRESSED_DTYPE_MAP: Dict[Tuple[int, int], np.dtype[Any]] = {
+    (8, 0): np.dtype("<u1"),
+    (8, 1): np.dtype("<i1"),
+    (16, 0): np.dtype("<u2"),
+    (16, 1): np.dtype("<i2"),
+    (32, 0): np.dtype("<u4"),
+    (32, 1): np.dtype("<i4"),
+}
 
 
 def extrair_rescale_fatores(ds: Any, is_mr: bool) -> Tuple[float, float, bool]:
@@ -63,6 +102,109 @@ def aplicar_rescale_array(raw: np.ndarray, ds: Any, is_mr: bool) -> np.ndarray:
         out_i: np.ndarray = raw.astype(np.int32) + int(round(intercept))
         return out_i
     return raw
+
+
+def decodificar_fatia_uncompressed_fast(
+    ds: Any,
+    *,
+    is_mr: bool,
+    out: Optional[np.ndarray] = None,
+) -> Optional[np.ndarray]:
+    """
+    Fast-path direto via `np.frombuffer` sobre `PixelData` para Transfer Syntaxes
+    Little Endian sem compressão (`ImplicitVRLittleEndian` / `ExplicitVRLittleEndian`).
+    Quando `out` é fornecido com shape/dtype compatíveis, grava diretamente no buffer
+    pré-alocado sem cópia intermediária. Retorna `None` para sintaxes comprimidas/RGB/BigEndian.
+    """
+    tsuid = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
+    tsuid_str = str(tsuid or "").strip()
+    if tsuid_str:
+        if tsuid_str not in UNCOMPRESSED_LE_TRANSFER_SYNTAXES:
+            return None
+    elif not bool(getattr(ds, "is_little_endian", True)):
+        return None
+
+    spp = int(getattr(ds, "SamplesPerPixel", 1) or 1)
+    if spp != 1:
+        return None
+    photo = str(getattr(ds, "PhotometricInterpretation", "MONOCHROME2") or "MONOCHROME2").strip().upper()
+    if photo not in ("MONOCHROME1", "MONOCHROME2"):
+        return None
+
+    nf_raw = getattr(ds, "NumberOfFrames", 1)
+    try:
+        num_frames = int(str(nf_raw).strip()) if nf_raw not in (None, "") else 1
+    except (TypeError, ValueError):
+        return None
+    if num_frames != 1:
+        return None
+
+    rows = int(getattr(ds, "Rows", 0) or 0)
+    cols = int(getattr(ds, "Columns", 0) or 0)
+    bits_alloc = int(getattr(ds, "BitsAllocated", 0) or 0)
+    bits_stored = int(getattr(ds, "BitsStored", bits_alloc) or bits_alloc)
+    high_bit = int(getattr(ds, "HighBit", bits_stored - 1) if getattr(ds, "HighBit", None) is not None else bits_stored - 1)
+    pixel_rep = int(getattr(ds, "PixelRepresentation", 0) or 0)
+
+    src_dtype = _UNCOMPRESSED_DTYPE_MAP.get((bits_alloc, pixel_rep))
+    if src_dtype is None or rows <= 0 or cols <= 0:
+        return None
+
+    raw_bytes = getattr(ds, "PixelData", None)
+    expected_bytes = rows * cols * src_dtype.itemsize
+    if not isinstance(raw_bytes, (bytes, bytearray, memoryview)) or len(raw_bytes) < expected_bytes:
+        return None
+
+    raw_view = np.frombuffer(raw_bytes, dtype=src_dtype, count=rows * cols).reshape((rows, cols))
+    needs_bit_mask = 0 < bits_stored < bits_alloc
+    if needs_bit_mask and high_bit != bits_stored - 1:
+        return None
+
+    slope, intercept, usa_float_mr = extrair_rescale_fatores(ds, is_mr=is_mr)
+    is_identity = abs(slope - 1.0) <= 1e-7 and abs(intercept) <= 1e-7 and not usa_float_mr
+    can_write_out = out is not None and out.shape == (rows, cols)
+
+    if needs_bit_mask:
+        if pixel_rep == 0:
+            mask = (1 << bits_stored) - 1
+            if is_identity and can_write_out and out is not None and out.dtype == raw_view.dtype:
+                np.bitwise_and(raw_view, mask, out=out)
+                return out
+            raw: np.ndarray = np.bitwise_and(raw_view, mask)
+        else:
+            shift = bits_alloc - bits_stored
+            raw = np.right_shift(np.left_shift(raw_view, shift), shift)
+    else:
+        raw = raw_view
+
+    if is_identity:
+        if can_write_out and out is not None and not requer_promocao_dtype(raw, out.dtype, is_mr=is_mr):
+            if raw.dtype == out.dtype:
+                np.copyto(out, raw)
+            else:
+                out[:] = converter_fatia_para_dtype(raw, out.dtype)
+            return out
+        return np.array(raw, copy=True) if raw is raw_view else raw
+
+    if not usa_float_mr and abs(slope - 1.0) <= 1e-7 and abs(intercept - round(intercept)) <= 1e-7:
+        int_inc = int(round(intercept))
+        if can_write_out and out is not None and out.dtype == np.int16 and not is_mr:
+            tmp_i32 = raw.astype(np.int32)
+            tmp_i32 += int_inc
+            np.clip(tmp_i32, -32768, 32767, out=tmp_i32)
+            np.copyto(out, tmp_i32, casting="unsafe")
+            return out
+        out_i: np.ndarray = raw.astype(np.int32) + int_inc
+        return out_i
+
+    if can_write_out and out is not None and out.dtype == np.float32:
+        np.multiply(raw, np.float32(slope), out=out, casting="unsafe")
+        if abs(intercept) > 1e-7:
+            np.add(out, np.float32(intercept), out=out)
+        return out
+
+    out_f: np.ndarray = raw.astype(np.float32) * np.float32(slope) + np.float32(intercept)
+    return out_f
 
 
 def escolher_dtype_volume(

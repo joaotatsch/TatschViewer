@@ -227,10 +227,10 @@ def test_serializacao_persistencia_e_perfis_mouse_navigation_config(tmp_path: Pa
     assert loaded == cfg_custom
     assert loaded.profile == "custom"
 
-    # Arquivo corrompido cai com segurança no perfil OHIF padrão
+    # Arquivo corrompido cai com segurança no perfil RadiAnt padrão
     corrupt_file = tmp_path / "corrupt.json"
     corrupt_file.write_text("{json invalido", encoding="utf-8")
-    assert load_navigation_config(str(corrupt_file)) == preset_config("ohif")
+    assert load_navigation_config(str(corrupt_file)) == preset_config("radiant")
 
     # Clamping e sanitização de ações desconhecidas
     sanitized = MouseNavigationConfig.from_dict(
@@ -241,7 +241,7 @@ def test_serializacao_persistencia_e_perfis_mouse_navigation_config(tmp_path: Pa
             "drag_threshold_px": 100,
         }
     )
-    assert sanitized.left_drag == "active_tool"
+    assert sanitized.left_drag == "window_level"
     assert sanitized.wl_sensitivity == pytest.approx(10.0)
     assert sanitized.zoom_sensitivity == pytest.approx(0.001)
     assert sanitized.drag_threshold_px == 32
@@ -394,7 +394,7 @@ def test_filtro_eventos_despacho_ohif_radiant_notebook_horos_com_regua_ativa(qap
     assert coord.operador_projecao.espessuras["Axial"] == pytest.approx(2.0)
     assert coord.operador_projecao.modos["Axial"] == "MIP"
 
-    assert recebidos == ["radiant", "notebook", "horos", "custom"]
+    assert recebidos == ["ohif", "radiant", "notebook", "horos", "custom"]
 
 
 def test_navigation_settings_dialog_perfis_aviso_active_tool_e_aplicacao(
@@ -405,8 +405,8 @@ def test_navigation_settings_dialog_perfis_aviso_active_tool_e_aplicacao(
     cfg_path = tmp_path / "nav_dlg.json"
     dlg = NavigationSettingsDialog(store, config_path=str(cfg_path), persist_on_apply=True)
 
-    # Inicialmente OHIF -> aviso oculto
-    assert dlg.construir_config_atual().profile == "ohif"
+    # Inicialmente RadiAnt -> aviso oculto (Shift+Esq aponta para active_tool)
+    assert dlg.construir_config_atual().profile == "radiant"
     assert dlg.lbl_aviso_active_tool.isHidden() is True
 
     # Trocar para perfil Horos via botão rápido
@@ -430,9 +430,9 @@ def test_navigation_settings_dialog_perfis_aviso_active_tool_e_aplicacao(
     assert aplicada.wl_sensitivity == pytest.approx(3.5)
     assert load_navigation_config(str(cfg_path)) == aplicada
 
-    # Restaurar Padrão volta para OHIF e oculta o alerta
+    # Restaurar Padrão volta para RadiAnt e oculta o alerta
     dlg.restaurar_padrao()
     rest = dlg.construir_config_atual()
-    assert rest == preset_config("ohif")
+    assert rest == preset_config("radiant")
     assert dlg.lbl_aviso_active_tool.isHidden() is True
     dlg.close()

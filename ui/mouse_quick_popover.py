@@ -39,6 +39,12 @@ _CURTO_DRAG_PT: Dict[str, str] = {
     "zoom": "Zoom",
     "pan": "Pan",
     "stack_scroll": "Fatias",
+    "crosshair": "Mira",
+    "reslice": "Reslice",
+    "regua": "Régua",
+    "elipse": "Elipse",
+    "bisturi": "Bisturi",
+    "semente": "Semente",
 }
 
 _CURTO_DRAG_EN: Dict[str, str] = {
@@ -47,6 +53,12 @@ _CURTO_DRAG_EN: Dict[str, str] = {
     "zoom": "Zoom",
     "pan": "Pan",
     "stack_scroll": "Scroll",
+    "crosshair": "Crosshair",
+    "reslice": "Reslice",
+    "regua": "Ruler",
+    "elipse": "Ellipse",
+    "bisturi": "Scalpel",
+    "semente": "Seed",
 }
 
 _QSS_POPOVER_MOUSE = """
@@ -388,7 +400,7 @@ class MouseQuickPopover(QFrame):
         self.store.set_active_tool("Normal")
         self.store.set_left_mouse_mode("W")
         self.store.set_navigation_config(
-            preset_config("ohif"),
+            preset_config("radiant"),
             persist=self._persist_changes,
             config_path=self._config_path,
         )

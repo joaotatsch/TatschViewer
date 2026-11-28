@@ -46,22 +46,19 @@ def _contem_alguma(texto: str, palavras: Sequence[str]) -> bool:
 DEFAULT_HANGING_PROTOCOLS: List[HangingProtocol] = [
     HangingProtocol(
         id="dsa_subtracao",
-        name="DSA / Subtração Vascular (Ax, Sag, Cor + 3D)",
+        name="DSA / Subtração Vascular Virtual (Ax, Sag, Cor + 3D)",
         priority=120,
         layout_mode="4-up",
         default_preset="angio_tc",
         preset_3d="angio",
         sync_scroll=False,
-        matcher=lambda _all, active: (
-            bool(active.get("virtual"))
-            or _contem_alguma(_texto_clinico(active), ("[SUB]", "SUBTRACAO", "DSA"))
-        ),
+        matcher=lambda _all, active: bool(active.get("virtual")),
     ),
     HangingProtocol(
         id="angio_tc_4up",
-        name="Angio-TC Vascular (Ax, Sag, Cor + 3D)",
+        name="Angio-TC Vascular (Ax, Sag e Cor)",
         priority=100,
-        layout_mode="4-up",
+        layout_mode="3-up-1plus2",
         default_preset="angio_tc",
         preset_3d="anatomico",
         sync_scroll=False,
@@ -98,12 +95,12 @@ DEFAULT_HANGING_PROTOCOLS: List[HangingProtocol] = [
     ),
     HangingProtocol(
         id="rm_multiparametrica_2x2",
-        name="RM Multiparamétrica 2×2 Sincronizada",
+        name="RM Multiparamétrica (Ax, Sag e Cor)",
         priority=70,
-        layout_mode="2x2",
+        layout_mode="3-up-1plus2",
         default_preset=None,
         preset_3d=None,
-        sync_scroll=True,
+        sync_scroll=False,
         matcher=lambda all_series, active: (
             _modalidade(active) == "MR"
             and sum(1 for s in all_series if not str(s.get("SeriesID", "")).endswith("_SCOUT")) >= 2

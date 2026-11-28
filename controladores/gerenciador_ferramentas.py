@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """
 Gerenciador de Ferramentas Clínicas do TatschViewer 2.0:
-presets (CT em HU e RM relativos ao histograma), projeção MIP/MinIP/Average, modos do botão
-esquerdo, ferramentas modais 2D, cancelamento (`Esc`), reset de câmera (`R`/`Shift+R`) e dissecção 3D.
+presets (delegados a `controladores.presets_e_camera`), projeção MIP/MinIP/Average,
+atribuição direta RadiAnt (clique Esq/Meio/Dir nos botões da toolbar), sincronização de
+overlays 2D/3D (Crosshair/Reslice), ferramentas modais 3D/Semente e cancelamento (`Esc`).
 """
 from __future__ import annotations
 
@@ -12,12 +13,20 @@ from typing import Any, Dict, Optional
 from PyQt6.QtCore import Qt
 
 from controladores.gerenciador_disseccao_3d import GerenciadorDisseccao3D
-from core.navigation_bindings import MouseNavigationConfig
+from controladores.presets_e_camera import (
+    aplicar_preset_clinico_ou_mr,
+    atualizar_tooltip_presets,
+    formatar_wl_curto,
+    resetar_camera_viewport,
+)
+from core.navigation_bindings import (
+    DIRECT_TOOL_ACTIONS,
+    TOOL_NAME_TO_ACTION,
+    MouseNavigationConfig,
+)
 from core.protocols import ViewerShellProtocol
 from core.viewer_store import ViewerStore
-from processamento_imagem.windowing_mr import calcular_preset_mr_relativo
-from traducoes import tr
-from ui.config_presets import PRESETS_CLINICOS, is_preset_mr, obter_preset_clinico, obter_preset_mr
+from ui.config_presets import PRESETS_CLINICOS
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +37,7 @@ _ATTR_POR_FERRAMENTA: Dict[str, str] = {
 _MODAIS_CHECKABLE = (
     "btn_crosshair", "btn_regua", "btn_elipse", "btn_reslice", "action_caixa_recorte", "action_bisturi_desenhar",
 )
+_MODAIS_TEMPORARIAS = frozenset({"Bisturi", "CropBox", "Semente", "SementeDSA"})
 
 
 def _obter_barra_contextual(main_window: ViewerShellProtocol) -> Any:
@@ -35,31 +45,10 @@ def _obter_barra_contextual(main_window: ViewerShellProtocol) -> Any:
     return getattr(coord_exib, "barra_contextual", None) if coord_exib else None
 
 
-def _formatar_wl_curto(ww: float, wl: float) -> str:
-    if abs(ww) < 0.05:
-        return f"W:{ww:.4f} / L:{wl:.4f}"
-    if abs(ww) < 10.0:
-        return f"W:{ww:.3f} / L:{wl:.3f}"
-    return f"W:{int(round(ww))} / L:{int(round(wl))}"
-
-
 def _atualizar_left_drag_sem_persistir(store: ViewerStore, acao: str) -> None:
     atual = store.get_navigation_config()
-    if atual.left_drag == acao:
-        return
-    dados = {**atual.to_dict(), "left_drag": acao, "profile": "custom"}
-    parcial = MouseNavigationConfig(**dados)
-    store.set_navigation_config(MouseNavigationConfig(**{**parcial.to_dict(), "profile": parcial.detect_profile_name()}), persist=False)
-
-
-def _sincronizar_btn_medir(main_window: ViewerShellProtocol) -> None:
-    btn_medir = getattr(main_window, "btn_medir", None)
-    if btn_medir is None or not hasattr(btn_medir, "setChecked"):
-        return
-    regua, elipse = getattr(main_window, "btn_regua", None), getattr(main_window, "btn_elipse", None)
-    btn_medir.blockSignals(True)
-    btn_medir.setChecked(bool((regua and regua.isChecked()) or (elipse and elipse.isChecked())))
-    btn_medir.blockSignals(False)
+    if atual.left_drag != acao:
+        store.set_navigation_config(atual.with_button_action("left_drag", acao), persist=False)
 
 
 class GerenciadorFerramentas:
@@ -73,19 +62,38 @@ class GerenciadorFerramentas:
         self.disseccao = GerenciadorDisseccao3D(self)
         try:
             self.store.left_mouse_mode_changed.connect(self._on_store_left_mouse_mode_changed)
+            self.store.navigation_config_changed.connect(self._on_store_navigation_config_changed)
         except Exception:
             pass
 
     def _on_store_left_mouse_mode_changed(self, modo_norm: str) -> None:
         self.main_window.modo_interacao_esquerdo = modo_norm
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
-        if coord_nav is not None:
-            for filtro in getattr(coord_nav, "filtros_eventos", {}).values():
-                if hasattr(filtro, "modo_esquerdo"):
-                    filtro.modo_esquerdo = modo_norm
-            nav2d = getattr(coord_nav, "navegador_2d", None)
-            if nav2d is not None and hasattr(nav2d, "set_modo_esquerdo_indicador"):
-                nav2d.set_modo_esquerdo_indicador(modo_norm)
+        if coord_nav is None:
+            return
+        for filtro in getattr(coord_nav, "filtros_eventos", {}).values():
+            if hasattr(filtro, "modo_esquerdo"):
+                filtro.modo_esquerdo = modo_norm
+        nav2d = getattr(coord_nav, "navegador_2d", None)
+        if nav2d is not None and hasattr(nav2d, "set_modo_esquerdo_indicador"):
+            nav2d.set_modo_esquerdo_indicador(modo_norm)
+
+    def _on_store_navigation_config_changed(self, cfg: MouseNavigationConfig) -> None:
+        """Sincroniza overlays visuais 2D/3D (Crosshair/Reslice) quando bindings mudam."""
+        coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
+        if coord_nav is None:
+            return
+        crosshair_on = cfg.has_direct_tool_action("crosshair") or (
+            cfg.has_active_tool_binding() and self.store.active_tool == "Crosshair"
+        )
+        reslice_on = cfg.has_direct_tool_action("reslice") or (
+            cfg.has_active_tool_binding() and self.store.active_tool == "Reslice"
+        )
+        if hasattr(coord_nav, "operador_crosshair") and hasattr(coord_nav.operador_crosshair, "ator"):
+            coord_nav.operador_crosshair.ator.SetVisibility(crosshair_on)
+        if getattr(coord_nav, "operador_projecao", None):
+            coord_nav.operador_projecao.set_reslice_ativo(reslice_on)
+        self._renderizar_visoes_ativas(ignorar_3d=False)
 
     def _renderizar_visoes_ativas(self, ignorar_3d: bool = False) -> None:
         coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
@@ -104,15 +112,23 @@ class GerenciadorFerramentas:
 
     def _ativar_ferramenta_no_store(self, nome_ferramenta: str) -> None:
         self.store.set_active_tool(nome_ferramenta)
-        if nome_ferramenta != "Normal":
-            cfg = self.store.get_navigation_config()
-            if cfg.left_drag != "active_tool" and cfg.profile != "radiant":
+        if nome_ferramenta == "Normal":
+            return
+        cfg = self.store.get_navigation_config()
+        if nome_ferramenta in _MODAIS_TEMPORARIAS:
+            if cfg.left_drag != "active_tool":
                 if self._left_drag_salvo_antes_ferramenta is None:
                     self._left_drag_salvo_antes_ferramenta = cfg.left_drag
                 _atualizar_left_drag_sem_persistir(self.store, "active_tool")
+            return
+        acao_dir = TOOL_NAME_TO_ACTION.get(nome_ferramenta)
+        if acao_dir is not None and cfg.left_drag not in ("active_tool", acao_dir):
+            if self._left_drag_salvo_antes_ferramenta is None and cfg.left_drag not in DIRECT_TOOL_ACTIONS:
+                self._left_drag_salvo_antes_ferramenta = cfg.left_drag
+            _atualizar_left_drag_sem_persistir(self.store, acao_dir)
 
     def _restaurar_ferramenta_normal_no_store(self) -> None:
-        for attr in _MODAIS_CHECKABLE:
+        for attr in ("action_caixa_recorte", "action_bisturi_desenhar", "action_adicionar_semente"):
             btn = getattr(self.main_window, attr, None)
             if btn is not None and hasattr(btn, "isChecked") and btn.isChecked():
                 return
@@ -120,85 +136,51 @@ class GerenciadorFerramentas:
         if self._left_drag_salvo_antes_ferramenta is not None:
             alvo = self._left_drag_salvo_antes_ferramenta
             self._left_drag_salvo_antes_ferramenta = None
-            if self.store.get_navigation_config().left_drag == "active_tool":
+            cur_left = self.store.get_navigation_config().left_drag
+            if cur_left == "active_tool" or cur_left in DIRECT_TOOL_ACTIONS:
                 _atualizar_left_drag_sem_persistir(self.store, alvo)
+
+    def on_radiant_binding_applied(self, campo: str, action_id: str) -> None:
+        """Sincroniza estado de ferramentas ao atribuir ação diretamente em um botão da toolbar."""
+        if campo != "left_drag":
+            return
+        self._left_drag_salvo_antes_ferramenta = None
+        for nome in ("action_caixa_recorte", "action_bisturi_desenhar", "action_adicionar_semente"):
+            btn = getattr(self.main_window, nome, None)
+            if btn is not None and hasattr(btn, "isChecked") and btn.isChecked():
+                btn.setChecked(False)
+                if nome == "action_caixa_recorte":
+                    self.disseccao.on_box_adjust_toggled(False)
+                elif nome == "action_bisturi_desenhar":
+                    self.disseccao.on_bisturi_toggled(False)
+        self.on_toolbar_left_action_selected(action_id)
 
     def on_toolbar_left_action_selected(self, acao: str) -> None:
         self._left_drag_salvo_antes_ferramenta = None
         if acao == "active_tool":
             return
-        self._desativar_outras_ferramentas(ignorar=None)
         self.store.set_active_tool("Normal")
         modo_esq = {"window_level": "W", "zoom": "Z", "pan": "P"}.get(acao)
         if modo_esq is not None:
             self.main_window.modo_interacao_esquerdo = modo_esq
             self.store.set_left_mouse_mode(modo_esq)
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
-        if coord_nav is not None:
-            for filtro in getattr(coord_nav, "filtros_eventos", {}).values():
-                if modo_esq is not None and hasattr(filtro, "modo_esquerdo"):
-                    filtro.modo_esquerdo = modo_esq
-                if hasattr(filtro, "ferramenta_ativa") and filtro.ferramenta_ativa != "Normal":
-                    filtro.ferramenta_ativa = "Normal"
-                if hasattr(filtro, "modo_crosshair") and filtro.modo_crosshair:
-                    filtro.modo_crosshair = False
-            nav2d = getattr(coord_nav, "navegador_2d", None)
-            if modo_esq is not None and nav2d is not None and hasattr(nav2d, "set_modo_esquerdo_indicador"):
-                nav2d.set_modo_esquerdo_indicador(modo_esq)
-            self._renderizar_visoes_ativas(ignorar_3d=True)
+        if coord_nav is None:
+            return
+        for filtro in getattr(coord_nav, "filtros_eventos", {}).values():
+            if modo_esq is not None and hasattr(filtro, "modo_esquerdo"):
+                filtro.modo_esquerdo = modo_esq
+            if hasattr(filtro, "ferramenta_ativa") and filtro.ferramenta_ativa != "Normal":
+                filtro.ferramenta_ativa = "Normal"
+            if hasattr(filtro, "modo_crosshair") and filtro.modo_crosshair:
+                filtro.modo_crosshair = False
+        nav2d = getattr(coord_nav, "navegador_2d", None)
+        if modo_esq is not None and nav2d is not None and hasattr(nav2d, "set_modo_esquerdo_indicador"):
+            nav2d.set_modo_esquerdo_indicador(modo_esq)
+        self._renderizar_visoes_ativas(ignorar_3d=True)
 
     def on_preset_changed(self, chave_preset: Any) -> None:
-        try:
-            if not isinstance(chave_preset, str):
-                return
-            prop = getattr(self.main_window, "_prop_dicom_ref", None) or self.store.active_metadata or {}
-            is_mr = isinstance(prop, dict) and str(prop.get("Modality", "") or "").strip().upper() == "MR"
-
-            if chave_preset == "customizado":
-                if hasattr(self.main_window, "btn_presets"):
-                    self.main_window.btn_presets.setToolTip(f"Preset: {tr('preset_customizado')}")
-                return
-
-            if is_preset_mr(chave_preset) or is_mr:
-                chave_mr = chave_preset if is_preset_mr(chave_preset) else "mr_auto"
-                dados_mr = obter_preset_mr(chave_mr) or {"nome": "Auto RM", "tr_key": "preset_mr_auto"}
-                vol_ref = getattr(self.main_window, "_np_view_ref", None)
-                if vol_ref is None:
-                    vol_ref = getattr(self.main_window, "vtk_image_ativa", None)
-                res_mr = calcular_preset_mr_relativo(
-                    vol_ref,
-                    chave_mr,
-                    descricao=str(prop.get("Description", "") if isinstance(prop, dict) else ""),
-                    metadata=prop if isinstance(prop, dict) else None,
-                )
-                if res_mr is None:
-                    return
-                ww, wl = res_mr
-                nome = str(tr(str(dados_mr.get("tr_key", "preset_mr_auto"))))
-                wl_str = _formatar_wl_curto(ww, wl)
-                if hasattr(self.main_window, "btn_presets"):
-                    self.main_window.btn_presets.setToolTip(f"Preset RM: {nome} ({wl_str})")
-                self.aplicar_ww_wl(ww, wl)
-                coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
-                if coord_nav is not None:
-                    if chave_mr == "mr_tof" and hasattr(coord_nav, "definir_preset_3d"):
-                        coord_nav.definir_preset_3d("mr_tof")
-                    elif hasattr(coord_nav, "definir_transfer_3d"):
-                        coord_nav.definir_transfer_3d(ww, wl, is_mr=True)
-                self.store.set_status_message(f"Preset RM aplicado: {nome} ({wl_str})")
-                return
-
-            preset = obter_preset_clinico(chave_preset)
-            if preset is None:
-                return
-            ww, wl, nome = float(preset["ww"]), float(preset["wl"]), str(preset["nome"])
-            if hasattr(self.main_window, "btn_presets"):
-                self.main_window.btn_presets.setToolTip(f"Preset: {nome} (W:{int(ww)} / L:{int(wl)})")
-            self.aplicar_ww_wl(ww, wl)
-            self.store.set_status_message(f"Preset aplicado: {nome} (W: {int(ww)} / L: {int(wl)})")
-        except Exception:
-            logger.exception("Falha ao aplicar preset '%s'", chave_preset)
-            self.store.set_status_message("Falha ao aplicar preset em múltiplas telas.")
+        aplicar_preset_clinico_ou_mr(self.main_window, self.store, chave_preset, self.aplicar_ww_wl)
 
     aplicar_preset_por_nome = on_preset_changed
 
@@ -221,9 +203,8 @@ class GerenciadorFerramentas:
             (p for k, p in PRESETS_CLINICOS.items() if k != "customizado" and int(ww) == int(p["ww"]) and int(wl) == int(p["wl"])),
             None,
         )
-        if hasattr(self.main_window, "btn_presets"):
-            tip = f"Preset: {preset_ok['nome']}" if preset_ok else f"Preset: Customizado ({_formatar_wl_curto(ww, wl)})"
-            self.main_window.btn_presets.setToolTip(tip)
+        tip = f"Preset: {preset_ok['nome']}" if preset_ok else f"Preset: Customizado ({formatar_wl_curto(ww, wl)})"
+        atualizar_tooltip_presets(self.main_window, tip)
 
     def on_mouse_espessura_changed(self, esp_val: float) -> None:
         valor_int = max(0, min(50, int(round(esp_val))))
@@ -254,8 +235,7 @@ class GerenciadorFerramentas:
             if spin is not None:
                 spin.blockSignals(True); spin.setValue(esp); spin.blockSignals(False)
         elif modo == "Normal" and esp != 0:
-            self.main_window.ultima_espessura_mip = esp
-            esp = 0
+            self.main_window.ultima_espessura_mip, esp = esp, 0
             if spin is not None:
                 spin.blockSignals(True); spin.setValue(0); spin.blockSignals(False)
         elif modo != "Normal" and esp > 0:
@@ -319,18 +299,23 @@ class GerenciadorFerramentas:
         for nome in (*_MODAIS_CHECKABLE, "action_adicionar_semente"):
             btn = getattr(self.main_window, nome, None)
             if btn is not None and nome != ignorar and hasattr(btn, "isChecked") and btn.isChecked():
-                btn.setChecked(False)
+                btn.blockSignals(True); btn.setChecked(False); btn.blockSignals(False)
                 if nome == "action_caixa_recorte":
                     self.disseccao.on_box_adjust_toggled(False)
                 elif nome == "action_bisturi_desenhar":
                     self.disseccao.on_bisturi_toggled(False)
 
     def cancelar_ferramenta_ativa(self) -> bool:
-        cancelou = any(
-            getattr(self.main_window, a, None) is not None
-            and hasattr(getattr(self.main_window, a), "isChecked")
-            and getattr(self.main_window, a).isChecked()
-            for a in _MODAIS_CHECKABLE
+        cfg_atual = self.store.get_navigation_config()
+        cancelou = (
+            cfg_atual.left_drag in DIRECT_TOOL_ACTIONS
+            or self.store.active_tool != "Normal"
+            or any(
+                getattr(self.main_window, a, None) is not None
+                and hasattr(getattr(self.main_window, a), "isChecked")
+                and getattr(self.main_window, a).isChecked()
+                for a in _MODAIS_CHECKABLE
+            )
         )
         self._desativar_outras_ferramentas(ignorar=None)
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
@@ -352,9 +337,8 @@ class GerenciadorFerramentas:
         if coord_nav is not None and hasattr(coord_nav, "limpar_bisturi_todas_telas"):
             coord_nav.limpar_bisturi_todas_telas(render=False)
         self._restaurar_ferramenta_normal_no_store()
-        btn_medir = getattr(self.main_window, "btn_medir", None)
-        if btn_medir is not None:
-            btn_medir.setChecked(False)
+        if self.store.get_navigation_config().left_drag in DIRECT_TOOL_ACTIONS:
+            _atualizar_left_drag_sem_persistir(self.store, "window_level")
         if cancelou:
             self._renderizar_visoes_ativas(ignorar_3d=False)
             self.store.set_status_message("Ferramenta cancelada — navegação normal ativa.")
@@ -374,49 +358,14 @@ class GerenciadorFerramentas:
         self.store.set_status_message("Todas as medições foram removidas.")
 
     def resetar_camera_ativo(self, reset_geral: bool = False) -> None:
-        coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
-        if coord_nav is None:
-            return
-        nav2d, nav3d = getattr(coord_nav, "navegador_2d", None), getattr(coord_nav, "navegador_3d", None)
-        if reset_geral:
-            if nav2d is not None and hasattr(nav2d, "resetar_camera_visao"):
-                for visao in list(nav2d.renderers_2d.keys()):
-                    nav2d.resetar_camera_visao(visao)
-            if nav3d is not None and hasattr(nav3d, "resetar_camera"):
-                nav3d.resetar_camera()
-            prop = getattr(self.main_window, "_prop_dicom_ref", None) or {}
-            if "WindowWidth" in prop and "WindowCenter" in prop:
-                try:
-                    self.aplicar_ww_wl(float(prop["WindowWidth"]), float(prop["WindowCenter"]))
-                except (ValueError, TypeError):
-                    pass
-            elif prop.get("Modality", "") == "MR":
-                self.on_preset_changed("mr_auto")
-            else:
-                self.on_preset_changed("cerebro")
-            self._renderizar_visoes_ativas(ignorar_3d=False)
-            self.store.set_status_message("Reset geral aplicado (câmeras + janelamento).")
-            return
-        quad = getattr(self.main_window, "active_quadrante", None)
-        if quad is None:
-            coord_exib = getattr(self.main_window, "coordenador_exibicao", None)
-            visoes = getattr(getattr(coord_exib, "widget_layout_ativo", None), "visoes", {}) if coord_exib else {}
-            quad = next((q for q in visoes.values() if not q.isHidden()), None)
-        if quad is None:
-            return
-        nome_raw = str(getattr(quad, "nome", ""))
-        if "3D" in nome_raw.upper():
-            if nav3d is not None and hasattr(nav3d, "resetar_camera"):
-                nav3d.resetar_camera()
-            self.store.set_status_message("Câmera 3D resetada.")
-            return
-        if nav2d is not None and hasattr(nav2d, "resetar_camera_visao"):
-            chave = nome_raw if nome_raw in nav2d.renderers_2d else nome_raw.capitalize()
-            if chave not in nav2d.renderers_2d and nav2d.renderers_2d:
-                chave = next(iter(nav2d.renderers_2d.keys()))
-            nav2d.resetar_camera_visao(chave)
-            self._renderizar_visoes_ativas(ignorar_3d=True)
-            self.store.set_status_message(f"Câmera do viewport {chave} resetada.")
+        resetar_camera_viewport(
+            self.main_window,
+            self.store,
+            reset_geral=reset_geral,
+            aplicar_ww_wl_fn=self.aplicar_ww_wl,
+            on_preset_fn=self.on_preset_changed,
+            renderizar_fn=self._renderizar_visoes_ativas,
+        )
 
     def alternar_ferramenta_modal(self, nome_ferramenta: str, checked: bool) -> None:
         attr = _ATTR_POR_FERRAMENTA.get(nome_ferramenta)
@@ -425,8 +374,9 @@ class GerenciadorFerramentas:
             self._ativar_ferramenta_no_store(nome_ferramenta)
         else:
             self._restaurar_ferramenta_normal_no_store()
-        if nome_ferramenta in ("Regua", "Elipse"):
-            _sincronizar_btn_medir(self.main_window)
+            acao_dir = TOOL_NAME_TO_ACTION.get(nome_ferramenta)
+            if acao_dir is not None and self.store.get_navigation_config().left_drag == acao_dir:
+                _atualizar_left_drag_sem_persistir(self.store, "window_level")
         coord_nav = getattr(self.main_window, "coordenador_navegacao", None)
         if coord_nav is None:
             return

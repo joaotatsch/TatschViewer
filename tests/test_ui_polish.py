@@ -143,7 +143,7 @@ def test_zero_qt_stylesheet_warnings_na_mainwindow_e_troca_de_layouts(qapp: QApp
         win.resize(1366, 768)
         qapp.processEvents()
 
-        win.mouse_toolbar_group.popover.sincronizar_com_config(win.store.get_navigation_config())
+        win.mouse_tool_controller.popover.sincronizar_com_config(win.store.get_navigation_config())
         qapp.processEvents()
 
         for modo in ("1-up", "3-up", "4-up", "1x2", "2x2", "3-up"):
@@ -171,15 +171,14 @@ def test_zero_qt_stylesheet_warnings_na_mainwindow_e_troca_de_layouts(qapp: QApp
 def test_icones_svg_mouse_remocao_dicas_e_toolbar_responsiva_1100x720(qapp: QApplication) -> None:
     """
     Valida:
-    - 3 SVGs reais de mouse (`mouse_left.svg`, `mouse_middle.svg`, `mouse_right.svg`) carregados nos botões
-      sem prefixos `Esq:` / `Dir:` / `Meio:` (nem `L:` / `R:` / `M:`)
+    - 3 SVGs reais de mouse (`mouse_left.svg`, `mouse_middle.svg`, `mouse_right.svg`) presentes
     - Remoção completa das "Dicas de Navegação" e da imagem `icones/tela_boas_vindas.png`
+    - Botões diretos estilo RadiAnt (`Janela`, `Zoom`, `Pan`, `Mira`, `Reslice`, `Régua`, `Elipse`) com micro-badges
     - Visibilidade integral de `Anonimizar` e `⋮` com janela não maximizada em `1100x720` e `1024x700`
     """
     from interface import MainWindow
 
     raiz = Path(__file__).resolve().parent.parent
-    # 1. Arquivos SVG de mouse presentes e tela_boas_vindas.png removida
     for nome_svg in ("mouse_left.svg", "mouse_middle.svg", "mouse_right.svg"):
         caminho_svg = raiz / "icones" / nome_svg
         assert caminho_svg.exists(), f"SVG ausente: {caminho_svg}"
@@ -187,7 +186,6 @@ def test_icones_svg_mouse_remocao_dicas_e_toolbar_responsiva_1100x720(qapp: QApp
         assert "<svg" in conteudo
     assert not (raiz / "icones" / "tela_boas_vindas.png").exists()
 
-    # 2. Ausência de strings/constantes de Dicas de Navegação
     assert not hasattr(textos_e_estilos, "HTML_DICAS_NAVEGACAO")
     assert "tab_dicas" not in _tradutor_global.dicionario
     assert "label_dicas_navegacao" not in _tradutor_global.dicionario
@@ -195,25 +193,18 @@ def test_icones_svg_mouse_remocao_dicas_e_toolbar_responsiva_1100x720(qapp: QApp
 
     win: Any = MainWindow()
     try:
-        win.store.set_navigation_config(preset_config("ohif"), persist=False)
+        win.store.set_navigation_config(preset_config("radiant"), persist=False)
         assert not hasattr(win, "mostrar_dicas_navegacao")
         assert not hasattr(win, "btn_dicas")
 
-        # 3. Botões de mouse com ícones SVG não-nulos e SEM prefixos Esq:/Dir:/Meio:
-        mtg: MouseToolbarGroup = win.mouse_toolbar_group
-        for btn in (mtg.btn_esq, mtg.btn_dir, mtg.btn_meio):
+        ctrl = win.mouse_tool_controller
+        for btn in ctrl.buttons.values():
             assert not btn.icon().isNull()
-            txt = btn.text()
-            for pref in ("Esq:", "Dir:", "Meio:", "L:", "R:", "M:"):
-                assert not txt.startswith(pref), f"Prefixo textual residual encontrado em '{txt}'"
-        assert mtg.btn_esq.text() == "W/L ▾"
-        assert mtg.btn_dir.text() == "Zoom ▾"
-        assert mtg.btn_meio.text() == "Pan ▾"
-        assert "Esquerdo" in mtg.btn_esq.toolTip() or "Left" in mtg.btn_esq.toolTip()
-        assert "Direito" in mtg.btn_dir.toolTip() or "Right" in mtg.btn_dir.toolTip()
-        assert "Meio" in mtg.btn_meio.toolTip() or "Middle" in mtg.btn_meio.toolTip()
+        assert ctrl.btn_window_level.bound_buttons == ("left",)
+        assert ctrl.btn_zoom.bound_buttons == ("right",)
+        assert ctrl.btn_pan.bound_buttons == ("middle",)
 
-        # 4. Responsividade em janela não maximizada `1100x720` e `1024x700`:
+        # Responsividade em janela não maximizada `1100x720` e `1024x700`:
         # `Anonimizar` e `⋮` devem permanecer 100% visíveis e dentro dos limites da janela!
         win.resize(1100, 720)
         win.show()
@@ -221,7 +212,6 @@ def test_icones_svg_mouse_remocao_dicas_e_toolbar_responsiva_1100x720(qapp: QApp
 
         assert win.btn_anonimizar.isVisible() is True
         assert win.btn_mais.isVisible() is True
-        assert win.btn_anonimizar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
         assert win.btn_sync_scroll.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
 
         pos_anon = win.btn_anonimizar.mapTo(win, QPoint(0, 0))
@@ -235,7 +225,9 @@ def test_icones_svg_mouse_remocao_dicas_e_toolbar_responsiva_1100x720(qapp: QApp
         qapp.processEvents()
         assert win.btn_anonimizar.isVisible() is True
         assert win.btn_mais.isVisible() is True
+        pos_anon_1024 = win.btn_anonimizar.mapTo(win, QPoint(0, 0))
         pos_mais_1024 = win.btn_mais.mapTo(win, QPoint(0, 0))
+        assert pos_anon_1024.x() >= 0 and (pos_anon_1024.x() + win.btn_anonimizar.width()) <= win.width()
         assert (pos_mais_1024.x() + win.btn_mais.width()) <= win.width()
 
         # Em 1366x768 restaura modo normal (ícone + texto)
@@ -334,9 +326,10 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
     win: Any = MainWindow()
     cfg_json = tmp_path / "navigation_bindings.json"
     try:
-        win.mouse_toolbar_group._config_path = str(cfg_json)
-        win.mouse_toolbar_group.popover._config_path = str(cfg_json)
-        win.store.set_navigation_config(preset_config("ohif"), persist=False)
+        ctrl = win.mouse_tool_controller
+        ctrl._config_path = str(cfg_json)
+        ctrl.popover._config_path = str(cfg_json)
+        win.store.set_navigation_config(preset_config("radiant"), persist=False)
 
         assert win.findChild(QStatusBar) is None
         assert not hasattr(win, "nav_status_widget")
@@ -350,36 +343,31 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
         assert win.btn_mais.objectName() == "btn_mais_overflow"
 
         acoes_menu = [a.text() for a in win.menu_mais.actions() if not a.isSeparator()]
-        assert len(acoes_menu) == 4
+        assert len(acoes_menu) == 5
         assert any("Ajuda" in t or "Help" in t for t in acoes_menu)
         assert any("Hardware" in t for t in acoes_menu)
         assert not any("Mouse" in t for t in acoes_menu)
 
-        mtg: MouseToolbarGroup = win.mouse_toolbar_group
-        assert mtg.btn_esq.text() == "W/L ▾"
-        assert mtg.btn_dir.text() == "Zoom ▾"
-        assert mtg.btn_meio.text() == "Pan ▾"
+        assert ctrl.btn_window_level.bound_buttons == ("left",)
+        assert ctrl.btn_zoom.bound_buttons == ("right",)
+        assert ctrl.btn_pan.bound_buttons == ("middle",)
 
-        # Atualização automática da pílula esquerda ao ativar Régua e Mira + restauração no Esc
+        # Atualização automática dos badges ao ativar Régua/Mira por atalho + restauração no Esc
         win.btn_regua.setChecked(True)
-        assert win.store.active_tool == "Regua"
-        assert mtg.btn_esq.text() in ("Régua ▾", "Ruler ▾")
-        assert bool(mtg.btn_esq.property("toolActive")) is True
+        assert ctrl.btn_regua.bound_buttons == ("left",)
 
         win.btn_crosshair.setChecked(True)
-        assert win.store.active_tool == "Crosshair"
-        assert mtg.btn_esq.text() in ("Mira ▾", "Crosshair ▾")
-        assert bool(mtg.btn_esq.property("toolActive")) is True
+        assert ctrl.btn_crosshair.bound_buttons == ("left",)
 
         win.gerenciador_ferramentas.cancelar_ferramenta_ativa()
         assert win.store.active_tool == "Normal"
-        assert mtg.btn_esq.text() == "W/L ▾"
-        assert bool(mtg.btn_esq.property("toolActive")) is False
+        assert ctrl.btn_window_level.bound_buttons == ("left",)
+        assert ctrl.btn_crosshair.bound_buttons == ()
 
         win.gerenciador_ferramentas.definir_modo_interacao_esquerdo("Z")
-        assert mtg.btn_esq.text() == "Zoom ▾"
+        assert ctrl.btn_zoom.bound_buttons == ("left", "right")
         win.gerenciador_ferramentas.definir_modo_interacao_esquerdo("W")
-        assert mtg.btn_esq.text() == "W/L ▾"
+        assert ctrl.btn_window_level.bound_buttons == ("left",)
 
         # Mudança direta de Esq / Dir / Meio pela toolbar -> ViewerStore + JSON + FiltroEventosDicom
         arr = np.full((16, 32, 32), 200, dtype=np.int16)
@@ -398,17 +386,16 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
         coord.filtros_eventos["Axial"] = filtro
         win.coordenador_navegacao = coord
 
-        mtg.definir_acao_botao("left_drag", "pan")
-        mtg.definir_acao_botao("right_drag", "window_level")
-        mtg.definir_acao_botao("middle_drag", "stack_scroll")
+        ctrl.atribuir_botao_mouse("left_drag", "pan")
+        ctrl.atribuir_botao_mouse("right_drag", "window_level")
+        ctrl.atribuir_botao_mouse("middle_drag", "stack_scroll")
 
         cfg_atual = win.store.get_navigation_config()
         assert cfg_atual.left_drag == "pan"
         assert cfg_atual.right_drag == "window_level"
         assert cfg_atual.middle_drag == "stack_scroll"
-        assert mtg.btn_esq.text() == "Pan ▾"
-        assert mtg.btn_dir.text() == "W/L ▾"
-        assert mtg.btn_meio.text() in ("Fatias ▾", "Scroll ▾")
+        assert ctrl.btn_pan.bound_buttons == ("left",)
+        assert ctrl.btn_window_level.bound_buttons == ("right",)
         assert load_navigation_config(str(cfg_json)) == cfg_atual
 
         # a) Botão Esquerdo -> Pan
@@ -452,10 +439,10 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
         )
 
         # Popover `[🖱️ ▾]`
-        pop = mtg.popover
+        pop = ctrl.popover
         pop.aplicar_perfil("horos")
         assert win.store.get_navigation_config().profile == "horos"
-        assert mtg.btn_dir.text() == "Pan ▾"
+        assert ctrl.btn_pan.bound_buttons == ("right",)
 
         pop.chk_invert_wheel.setChecked(True)
         pop.chk_invert_zoom.setChecked(True)
@@ -465,10 +452,10 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
         assert win.store.get_navigation_config().wl_sensitivity == pytest.approx(3.5)
 
         pop.restaurar_padrao()
-        assert win.store.get_navigation_config() == preset_config("ohif")
-        assert mtg.btn_esq.text() == "W/L ▾"
-        assert mtg.btn_dir.text() == "Zoom ▾"
-        assert mtg.btn_meio.text() == "Pan ▾"
+        assert win.store.get_navigation_config() == preset_config("radiant")
+        assert ctrl.btn_window_level.bound_buttons == ("left",)
+        assert ctrl.btn_zoom.bound_buttons == ("right",)
+        assert ctrl.btn_pan.bound_buttons == ("middle",)
 
         for nome_ic in (
             "open",

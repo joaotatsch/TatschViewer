@@ -44,6 +44,7 @@ HIDDEN_IMPORTS = [
     'ui.contextual_bars',
     'ui.mouse_quick_popover',
     'ui.mouse_toolbar_group',
+    'ui.multi_button_tool',
     'ui.navigation_settings_dialog',
     'ui.navigation_status_bar',
     'ui.responsive_top_bar',
@@ -129,6 +130,7 @@ HIDDEN_IMPORTS = [
     'controladores.gerenciador_layouts',
     'controladores.gerenciador_prefetch',
     'controladores.gerenciador_processamento',
+    'controladores.presets_e_camera',
     'controladores.utils_disco',
 ]
 

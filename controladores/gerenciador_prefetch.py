@@ -339,34 +339,21 @@ def enriquecer_hud_e_aplicar_protocolo(
         nav2d.atualizar_projecao_overlay("Normal", 0.0)
 
     protocolo = HangingProtocolEngine().select_protocol(series_carregadas, meta_enriquecida)
+    modo_layout_alvo = protocolo.layout_mode if meta_enriquecida.get("virtual") else "3-up-1plus2"
 
     if hasattr(main_window, "coordenador_exibicao") and hasattr(main_window.coordenador_exibicao, "widget_layout_ativo"):
         main_window.coordenador_exibicao.show()
         main_window.setCentralWidget(main_window.coordenador_exibicao)
         if not getattr(main_window, "_layout_explicitamente_escolhido", False):
-            logger.info("Hanging Protocol selecionado: %s -> %s", protocolo.id, protocolo.layout_mode)
-            if protocolo.layout_mode in ("1-up", "3-up", "3-up-1plus2", "4-up", "3d"):
-                main_window.gerenciador_layouts.on_visualizacao_changed(protocolo.layout_mode)
+            logger.info("Hanging Protocol selecionado: %s -> %s", protocolo.id, modo_layout_alvo)
+            if modo_layout_alvo in ("1-up", "3-up", "3-up-1plus2", "4-up", "3d"):
+                main_window.gerenciador_layouts.on_visualizacao_changed(modo_layout_alvo)
             else:
-                main_window.gerenciador_layouts.alterar_layout_modo(protocolo.layout_mode)
+                main_window.gerenciador_layouts.alterar_layout_modo(modo_layout_alvo)
             if getattr(main_window, "btn_sync_scroll", None) is not None:
                 main_window.btn_sync_scroll.setChecked(protocolo.sync_scroll)
             else:
                 main_window.gerenciador_layouts.on_sync_scroll_toggled(protocolo.sync_scroll)
-            if protocolo.layout_mode == "2x2" and len(series_carregadas) >= 2:
-                layout_dyn = main_window.coordenador_exibicao.widget_layout_ativo
-                visoes_dyn = list(getattr(layout_dyn, "visoes", {}).values())
-                selecionadas = HangingProtocolEngine.select_series_for_multiview(series_carregadas, max_slots=len(visoes_dyn))
-                for quad_alvo, serie_extra in zip(visoes_dyn[1:], [s for s in selecionadas if s.get("SeriesID") != series_id]):
-                    prefetch.carregar_serie_no_quadrante(
-                        {
-                            "id": serie_extra.get("SeriesID"),
-                            "dir": serie_extra.get("Directory"),
-                            "files": serie_extra.get("Files", []),
-                            "slice_index": serie_extra.get("SliceIndex"),
-                        },
-                        quad_alvo,
-                    )
 
     is_mr_ui = meta_enriquecida.get("Modality", "") == "MR"
     ww_3d, wl_3d = 500.0, 150.0
@@ -379,13 +366,7 @@ def enriquecer_hud_e_aplicar_protocolo(
             ww_3d, wl_3d = float(p_cfg["ww"]), float(p_cfg["wl"])
     elif "WindowWidth" in meta_enriquecida and "WindowCenter" in meta_enriquecida:
         ww_3d, wl_3d = float(meta_enriquecida["WindowWidth"]), float(meta_enriquecida["WindowCenter"])
-        coord_cur = getattr(main_window, "coordenador_navegacao", None)
-        nav2d_cur = getattr(coord_cur, "navegador_2d", None) if coord_cur is not None else None
-        if protocolo.layout_mode == "2x2" and nav2d_cur is not None and "TELA 1" in getattr(nav2d_cur, "atores", {}):
-            store.set_window_level(ww_3d, wl_3d)
-            nav2d_cur.atualizar_janelamento("TELA 1", ww_3d, wl_3d)
-        else:
-            main_window.gerenciador_ferramentas.aplicar_ww_wl(ww_3d, wl_3d)
+        main_window.gerenciador_ferramentas.aplicar_ww_wl(ww_3d, wl_3d)
     elif not is_mr_ui:
         main_window.gerenciador_ferramentas.aplicar_preset_por_nome("angio_tc")
 
@@ -423,6 +404,11 @@ def enriquecer_hud_e_aplicar_protocolo(
             detect_hardware_profile(primeiro_rw_renderizado)
         if primeiro_visivel is not None and hasattr(main_window, "gerenciador_layouts"):
             main_window.gerenciador_layouts.definir_quadrante_ativo(primeiro_visivel)
+
+    # Libera a fila diferida de thumbnails somente após o primeiro render da série ativa
+    list_series_w = getattr(main_window, "list_series", None)
+    if list_series_w is not None and hasattr(list_series_w, "iniciar_fila_thumbnails"):
+        list_series_w.iniciar_fila_thumbnails(max_concurrent=2)
 
     def _deferred_update_3d() -> None:
         try:

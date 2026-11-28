@@ -132,12 +132,12 @@ class GerenciadorEventosArquivos(QObject):
         thread.start()
 
     def _iniciar_carregamento_primeira_serie(self, series: List[Dict[str, Any]], msg_status: str) -> None:
+        self.main_window._layout_explicitamente_escolhido = False
+        self.store.layout_explicitly_chosen = False
         if hasattr(self.main_window, "popular_lista_series_ui"):
             self.main_window.popular_lista_series_ui(series)
         self.sinal_status_mensagem.emit(msg_status)
-        self._iniciar_thread_carregamento(
-            series[0]["Files"], series[0]["SeriesID"], slice_index=series[0].get("SliceIndex")
-        )
+        self._iniciar_thread_carregamento(series[0]["Files"], series[0]["SeriesID"], slice_index=series[0].get("SliceIndex"))
 
     def carregar_diretorio_dicom(self, diretorio: str) -> None:
         if not diretorio:

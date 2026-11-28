@@ -39,7 +39,7 @@ class ViewerStateSnapshot:
     window_level: float
     series_count: int
     active_jobs_count: int
-    navigation_profile: str = "ohif"
+    navigation_profile: str = "radiant"
 
 
 class ViewerStore(QObject):
@@ -88,7 +88,7 @@ class ViewerStore(QObject):
         self.window_width: float = 2000.0
         self.window_level: float = 400.0
         self.navigation_config: MouseNavigationConfig = (
-            navigation_config if navigation_config is not None else preset_config("ohif")
+            navigation_config if navigation_config is not None else preset_config("radiant")
         )
 
         self.active_jobs: Dict[str, str] = {}

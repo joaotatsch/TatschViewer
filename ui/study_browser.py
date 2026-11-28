@@ -2,8 +2,8 @@
 """
 Study Browser clínico (inspiração OHIF):
 - Agrupamento hierárquico por Estudo (delegado a `core.study_grouping`).
-- Cards com thumbnail assíncrona 64x64 (gerada via `TaskRunner` + `carregamento.thumbnails`),
-  badge de modalidade (`CT`/`MR`/`SUB`), descrição em até 2 linhas e contagem de fatias + espessura.
+- Cards com thumbnail assíncrona 64x64 em fila diferida com limite de concorrência
+  (`iniciar_fila_thumbnails`, `max_concurrent=2`) para não disputar I/O com a série principal.
 - Drag & Drop explícito via `QMimeData` (`application/x-tatschviewer-series`) levando `series_key`.
 - Facade compatível com a interface legada de `QListWidget` (`count`, `item`, `currentItem`,
   `setCurrentRow`, `addItem`, `clear`).
@@ -11,9 +11,10 @@ Study Browser clínico (inspiração OHIF):
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QByteArray, QMimeData, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QByteArray, QMimeData, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QDrag, QImage, QPixmap
 from PyQt6.QtWidgets import (
     QHBoxLayout, QLabel, QListWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -22,11 +23,10 @@ from PyQt6.QtWidgets import (
 from carregamento.thumbnails import gerar_thumbnail_bytes_dicom, gerar_thumbnail_bytes_sitk
 from core.study_grouping import agrupar_series_por_estudo, numero_serie_sort_key
 from core.task_runner import TaskContext, TaskRunner
+from core.utils_profiling import log_stage_timing
 from ui.textos_e_estilos import QSS_SCROLLBAR_VIEWPORT
 
 SERIES_MIME_TYPE: str = "application/x-tatschviewer-series"
-
-# Aliases de retrocompatibilidade
 _numero_serie_sort_key = numero_serie_sort_key
 _agrupar_series_por_estudo = agrupar_series_por_estudo
 
@@ -93,13 +93,8 @@ class SeriesCardWidget(QWidget):
     """Card compacto de série no Study Browser (thumbnail 52x52 com badge sobreposta + descrição + meta)."""
 
     def __init__(
-        self,
-        descricao: str,
-        modalidade: str,
-        num_fatias: int,
-        espessura_mm: str = "",
-        virtual: bool = False,
-        parent: Optional[QWidget] = None,
+        self, descricao: str, modalidade: str, num_fatias: int,
+        espessura_mm: str = "", virtual: bool = False, parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -109,7 +104,6 @@ class SeriesCardWidget(QWidget):
 
         self._thumb_box = QWidget(self)
         self._thumb_box.setFixedSize(52, 52)
-
         self.lbl_thumb = QLabel(self._thumb_box)
         self.lbl_thumb.setGeometry(0, 0, 52, 52)
         self.lbl_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -125,7 +119,6 @@ class SeriesCardWidget(QWidget):
             "rgba(0, 122, 204, 230)" if modalidade == "CT" else
             "rgba(61, 70, 86, 230)"
         )
-
         self.lbl_badge = QLabel(badge_text, self._thumb_box)
         self.lbl_badge.setStyleSheet(
             f"background-color:{badge_bg}; color:#ffffff; border-radius:3px; "
@@ -139,7 +132,6 @@ class SeriesCardWidget(QWidget):
         col_info = QVBoxLayout()
         col_info.setContentsMargins(0, 1, 0, 1)
         col_info.setSpacing(2)
-
         self.lbl_desc = QLabel(descricao, self)
         self.lbl_desc.setWordWrap(True)
         self.lbl_desc.setMaximumHeight(32)
@@ -178,8 +170,8 @@ class SeriesBrowserItemAdapter:
 
 class StudyBrowserWidget(QTreeWidget):
     """
-    Painel lateral clínico (Study Browser) agrupado por Estudo, com thumbnails
-    assíncronas, scrollbar escura e Drag & Drop via `QMimeData` com `series_key` explícito.
+    Painel lateral clínico (Study Browser) agrupado por Estudo, com fila diferida de
+    thumbnails (`max_concurrent=2`), scrollbar escura e Drag & Drop via `QMimeData`.
     """
 
     itemDoubleClicked = pyqtSignal(object)  # emite SeriesBrowserItemAdapter
@@ -201,12 +193,9 @@ class StudyBrowserWidget(QTreeWidget):
         self.setDragEnabled(True)
         self.setDefaultDropAction(Qt.DropAction.CopyAction)
         self.setUniformRowHeights(False)
-        vsb = self.verticalScrollBar()
-        if vsb is not None:
-            vsb.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
-        hsb = self.horizontalScrollBar()
-        if hsb is not None:
-            hsb.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
+        for sb in (self.verticalScrollBar(), self.horizontalScrollBar()):
+            if sb is not None:
+                sb.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
 
         self._study_nodes: Dict[str, QTreeWidgetItem] = {}
         self._study_headers: Dict[str, StudyHeaderWidget] = {}
@@ -214,6 +203,17 @@ class StudyBrowserWidget(QTreeWidget):
         self._adapters: Dict[int, SeriesBrowserItemAdapter] = {}
         self._series_by_key: Dict[str, Dict[str, Any]] = {}
         self._cards_by_key: Dict[str, SeriesCardWidget] = {}
+
+        self._thumb_queue: List[Tuple[str, str]] = []
+        self._thumb_in_flight: int = 0
+        self._thumb_max_concurrent: int = 2
+        self._thumb_generation: int = 0
+        self._thumb_started: bool = False
+        self._thumb_t0: float = 0.0
+        self._thumb_total: int = 0
+        self._thumb_fallback_timer = QTimer(self)
+        self._thumb_fallback_timer.setSingleShot(True)
+        self._thumb_fallback_timer.timeout.connect(self.iniciar_fila_thumbnails)
 
         super().itemDoubleClicked.connect(self._on_tree_double_clicked)
 
@@ -235,14 +235,16 @@ class StudyBrowserWidget(QTreeWidget):
         self._adapters.clear()
         self._series_by_key.clear()
         self._cards_by_key.clear()
+        self._thumb_generation += 1
+        self._thumb_queue.clear()
+        self._thumb_in_flight = 0
+        self._thumb_started = False
+        self._thumb_total = 0
+        self._thumb_fallback_timer.stop()
 
     def _obter_ou_criar_no_estudo(
-        self,
-        study_key: str,
-        study_desc: str,
-        study_date: str = "",
-        qtd_series: int = 0,
-        icone: str = "📁",
+        self, study_key: str, study_desc: str, study_date: str = "",
+        qtd_series: int = 0, icone: str = "📁",
     ) -> QTreeWidgetItem:
         if study_key not in self._study_nodes:
             node = QTreeWidgetItem(self, [""])
@@ -250,14 +252,7 @@ class StudyBrowserWidget(QTreeWidget):
             tem_sub = bool(study_date or qtd_series > 0)
             node.setSizeHint(0, QSize(210, 38 if tem_sub else 26))
             node.setToolTip(0, f"{study_desc}\n{study_date}" if study_date else study_desc)
-
-            header = StudyHeaderWidget(
-                descricao=study_desc,
-                data_fmt=study_date,
-                qtd_series=qtd_series,
-                icone_prefixo=icone,
-                parent=self,
-            )
+            header = StudyHeaderWidget(study_desc, study_date, qtd_series, icone, parent=self)
             self.setItemWidget(node, 0, header)
             self._study_nodes[study_key] = node
             self._study_headers[study_key] = header
@@ -282,17 +277,11 @@ class StudyBrowserWidget(QTreeWidget):
 
                 child = QTreeWidgetItem(study_node)
                 child.setSizeHint(0, QSize(210, 62))
-
                 payload: Dict[str, Any] = {
-                    "id": s_id,
-                    "series_key": s_id,
-                    "dir": s.get("Directory", ""),
-                    "files": files,
-                    "slice_index": s.get("SliceIndex"),
-                    "modality": modality,
-                    "description": desc_serie,
-                    "slice_thickness": thick,
-                    "num_frames": num_frames,
+                    "id": s_id, "series_key": s_id, "dir": s.get("Directory", ""),
+                    "files": files, "slice_index": s.get("SliceIndex"),
+                    "modality": modality, "description": desc_serie,
+                    "slice_thickness": thick, "num_frames": num_frames,
                 }
                 child.setData(0, Qt.ItemDataRole.UserRole, payload)
                 child.setToolTip(
@@ -300,14 +289,8 @@ class StudyBrowserWidget(QTreeWidget):
                     f"Série {num_serie}: {desc_serie}\nModalidade: {modality or 'N/A'}\n"
                     f"Imagens: {num_frames}\nEspessura: {thick or 'N/A'} mm\nID: {s_id}",
                 )
-
                 card = SeriesCardWidget(
-                    descricao=f"#{num_serie} {desc_serie}",
-                    modalidade=modality,
-                    num_fatias=num_frames,
-                    espessura_mm=thick,
-                    virtual=False,
-                    parent=self,
+                    f"#{num_serie} {desc_serie}", modality, num_frames, thick, virtual=False, parent=self
                 )
                 self.setItemWidget(child, 0, card)
 
@@ -318,35 +301,67 @@ class StudyBrowserWidget(QTreeWidget):
                 self._cards_by_key[s_id] = card
 
                 if files:
-                    self._agendar_thumbnail_arquivo(s_id, files[len(files) // 2])
+                    self._thumb_queue.append((s_id, files[len(files) // 2]))
 
+        self._thumb_total = len(self._thumb_queue)
         if self._series_items:
             self.setCurrentRow(0)
+        if self._thumb_queue and self._task_runner is not None:
+            # Aguarda renderização da 1ª série (`iniciar_fila_thumbnails`); fallback de segurança 1.5s
+            self._thumb_fallback_timer.start(1500)
 
-    def _agendar_thumbnail_arquivo(self, series_key: str, caminho_mid: str) -> None:
+    def iniciar_fila_thumbnails(self, max_concurrent: int = 2) -> None:
+        """Libera a fila de thumbnails após o primeiro render com concorrência controlada."""
+        self._thumb_fallback_timer.stop()
+        self._thumb_max_concurrent = max(1, int(max_concurrent))
+        if not self._thumb_queue or self._task_runner is None:
+            return
+        if not self._thumb_started:
+            self._thumb_started = True
+            self._thumb_t0 = time.perf_counter()
+        self._drenar_fila_thumbnails()
+
+    def _drenar_fila_thumbnails(self) -> None:
         if self._task_runner is None:
             return
-
+        gen = self._thumb_generation
         thumb_fn = self._dicom_thumb_fn
 
-        def _worker(ctx: TaskContext) -> Optional[Tuple[bytes, int, int]]:
-            ctx.check_cancelled()
-            return thumb_fn(caminho_mid, 64)
+        while self._thumb_in_flight < self._thumb_max_concurrent and self._thumb_queue:
+            series_key, caminho_mid = self._thumb_queue.pop(0)
+            self._thumb_in_flight += 1
 
-        handle = self._task_runner.submit(_worker, name=f"thumb_{series_key[:8]}")
+            def _worker(ctx: TaskContext, path: str = caminho_mid) -> Optional[Tuple[bytes, int, int]]:
+                ctx.check_cancelled()
+                return thumb_fn(path, 64)
 
-        def _on_thumb(res: Any, skey: str = series_key) -> None:
-            if res is None:
-                return
-            card = self._cards_by_key.get(skey)
-            if card is not None:
-                try:
-                    raw_b, w, h = res
-                    card.set_thumbnail_data(raw_b, w, h)
-                except RuntimeError:
-                    pass
+            handle = self._task_runner.submit(_worker, name=f"thumb_{series_key[:8]}")
 
-        handle.signals.finished.connect(_on_thumb)
+            def _concluir_slot(res: Any = None, skey: str = series_key, expected_gen: int = gen) -> None:
+                if expected_gen != self._thumb_generation:
+                    return
+                self._thumb_in_flight = max(0, self._thumb_in_flight - 1)
+                if res is not None:
+                    card = self._cards_by_key.get(skey)
+                    if card is not None:
+                        try:
+                            raw_b, w, h = res
+                            card.set_thumbnail_data(raw_b, w, h)
+                        except RuntimeError:
+                            pass
+                if self._thumb_queue:
+                    self._drenar_fila_thumbnails()
+                elif self._thumb_in_flight == 0 and self._thumb_started:
+                    self._thumb_started = False
+                    log_stage_timing(
+                        "thumbnails",
+                        (time.perf_counter() - self._thumb_t0) * 1000.0,
+                        f"{self._thumb_total} series, max_concurrent={self._thumb_max_concurrent}",
+                    )
+
+            handle.signals.finished.connect(_concluir_slot)
+            handle.signals.error.connect(lambda _msg, cb=_concluir_slot: cb(None))
+            handle.signals.cancelled.connect(lambda cb=_concluir_slot: cb(None))
 
     def addItem(self, item_or_label: Any) -> None:
         """Suporte compatível para adição de séries virtuais (`[SUB]`) geradas em RAM."""
@@ -355,9 +370,7 @@ class StudyBrowserWidget(QTreeWidget):
             dados = item_or_label.data(Qt.ItemDataRole.UserRole) or {}
             tooltip = item_or_label.toolTip()
         else:
-            texto = str(item_or_label)
-            dados = {}
-            tooltip = ""
+            texto, dados, tooltip = str(item_or_label), {}, ""
 
         study_node = self._obter_ou_criar_no_estudo("__virtual__", "Séries Virtuais (RAM)", "", qtd_series=0, icone="⚡")
         child = QTreeWidgetItem(study_node)
@@ -373,13 +386,7 @@ class StudyBrowserWidget(QTreeWidget):
 
         sitk_img = dados.get("sitk_image") if isinstance(dados, dict) else None
         num_slices = int(sitk_img.GetSize()[2]) if sitk_img is not None and sitk_img.GetDimension() >= 3 else 1
-        card = SeriesCardWidget(
-            descricao=texto,
-            modalidade="SUB",
-            num_fatias=num_slices,
-            virtual=True,
-            parent=self,
-        )
+        card = SeriesCardWidget(texto, "SUB", num_slices, virtual=True, parent=self)
         if sitk_img is not None:
             res_thumb = self._sitk_thumb_fn(sitk_img, 64)
             if res_thumb is not None:
@@ -406,9 +413,7 @@ class StudyBrowserWidget(QTreeWidget):
 
     def currentItem(self) -> Optional[SeriesBrowserItemAdapter]:  # type: ignore[override]
         cur = super().currentItem()
-        if cur is not None:
-            return self._adapters.get(id(cur))
-        return None
+        return self._adapters.get(id(cur)) if cur is not None else None
 
     def setCurrentRow(self, row: int) -> None:
         if 0 <= row < len(self._series_items):
@@ -429,7 +434,6 @@ class StudyBrowserWidget(QTreeWidget):
         dados = cur.data(0, Qt.ItemDataRole.UserRole)
         if not isinstance(dados, dict):
             return
-
         series_key = str(dados.get("series_key") or dados.get("id") or "")
         payload_mime: Dict[str, Any] = {
             "series_key": series_key,
@@ -438,7 +442,6 @@ class StudyBrowserWidget(QTreeWidget):
         }
         mime = QMimeData()
         mime.setData(SERIES_MIME_TYPE, QByteArray(json.dumps(payload_mime).encode("utf-8")))
-
         drag = QDrag(self)
         drag.setMimeData(mime)
         card = self._cards_by_key.get(series_key)

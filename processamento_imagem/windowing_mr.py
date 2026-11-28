@@ -3,7 +3,7 @@
 Pipeline estatístico de Ressonância Magnética (MR):
 - Classificação de sequências clínicas (`MriSequenceClassifier`): T1, T1+C, T2, FLAIR,
   DWI, ADC, SWI/T2*, TOF/MRA, PHASE e GENERIC.
-- Filtragem de fundo preto/ar orientada ao foreground (estimativa robusta do piso de ruído).
+- Filtragem de fundo preto/ar orientada ao foreground com subamostragem uniforme (`<= 250k` voxels).
 - Validação de tags DICOM `WindowCenter`/`WindowWidth` contra o histograma real do foreground.
 - Auto-windowing calibrado por classe de sequência e presets dinâmicos relativos de RM.
 """
@@ -15,6 +15,9 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 
 logger = logging.getLogger(__name__)
+
+# Teto de voxels subamostrados para manter o auto-windowing MR abaixo de 20 ms
+MAX_WINDOWING_SAMPLES: int = 250_000
 
 # Percentis (p_low, p_high) calibrados sobre o foreground (sem fundo/ar) por sequência de RM
 SEQ_PERCENTIS_MR: Dict[str, Tuple[float, float]] = {
@@ -164,7 +167,8 @@ def _estimar_piso_ruido_bordas(arr: np.ndarray) -> Optional[float]:
     else:
         return None
 
-    cantos = cantos[np.isfinite(cantos)]
+    if not np.issubdtype(arr.dtype, np.integer):
+        cantos = cantos[np.isfinite(cantos)]
     if cantos.size < 8:
         return None
     med = float(np.median(cantos))
@@ -173,29 +177,30 @@ def _estimar_piso_ruido_bordas(arr: np.ndarray) -> Optional[float]:
     return max(p95, med + 3.5 * 1.4826 * mad)
 
 
-def extrair_voxels_foreground_mr(volume_ou_array: Any, seq_type: str = "GENERIC") -> np.ndarray:
-    """
-    Extrai amostra 1D (`float64`) dos voxels de tecido (foreground), excluindo o fundo
-    preto/ar e o ruído de fundo de forma invariante à escala (de ADC `0–0.003` a RM 16 bits).
-    """
-    arr = _resolver_array_numpy(volume_ou_array)
-    if arr is None or arr.size == 0:
-        return np.empty(0, dtype=np.float64)
+def _extrair_amostra_e_foreground(
+    arr: np.ndarray,
+    seq_type: str = "GENERIC",
+    max_samples: int = MAX_WINDOWING_SAMPLES,
+) -> Tuple[float, np.ndarray]:
+    """Subamostra o volume em passagem única (`<= max_samples` voxels) e devolve `(v_min, fg)`."""
+    if arr.size == 0:
+        return 0.0, np.empty(0, dtype=np.float64)
 
-    step = max(1, arr.size // 400_000)
+    step = max(1, (arr.size + max_samples - 1) // max_samples)
     flat = np.asarray(arr).ravel()[::step].astype(np.float64, copy=False)
-    flat = flat[np.isfinite(flat)]
+    if not np.issubdtype(arr.dtype, np.integer):
+        flat = flat[np.isfinite(flat)]
     if flat.size == 0:
-        return flat
+        return 0.0, flat
 
     v_min = float(np.min(flat))
     v_max = float(np.max(flat))
     if v_max <= v_min:
-        return flat
+        return v_min, flat
 
     if seq_type == "PHASE":
         nz = flat[np.abs(flat) > 1e-9]
-        return nz if nz.size >= 32 else flat
+        return v_min, (nz if nz.size >= 32 else flat)
 
     p995 = float(np.percentile(flat, 99.5))
     hi_ref = p995 if p995 > v_min else v_max
@@ -215,6 +220,18 @@ def extrair_voxels_foreground_mr(volume_ou_array: Any, seq_type: str = "GENERIC"
         fg = flat[flat > (v_min + 1e-6 * span)]
     if fg.size < 8:
         fg = flat
+    return v_min, fg
+
+
+def extrair_voxels_foreground_mr(volume_ou_array: Any, seq_type: str = "GENERIC") -> np.ndarray:
+    """
+    Extrai amostra 1D (`float64`, `<= 250k` voxels) dos tecidos (foreground), excluindo o
+    fundo preto/ar e o ruído de fundo de forma invariante à escala (de ADC a RM 16 bits).
+    """
+    arr = _resolver_array_numpy(volume_ou_array)
+    if arr is None or arr.size == 0:
+        return np.empty(0, dtype=np.float64)
+    _, fg = _extrair_amostra_e_foreground(arr, seq_type=seq_type)
     return fg
 
 
@@ -246,16 +263,25 @@ def validar_ww_wl_dicom_mr(dicom_ww: Any, dicom_wl: Any, fg_voxels: np.ndarray) 
     return float(ww), float(wl)
 
 
-def calcular_estatisticas_mr(volume_ou_array: Any, seq_type: str = "GENERIC") -> Optional[Dict[str, float]]:
-    """Calcula estatísticas dinâmicas de foreground do volume MR para W/L e renderização."""
-    arr = _resolver_array_numpy(volume_ou_array)
-    if arr is None or arr.size == 0:
-        return None
-    fg = extrair_voxels_foreground_mr(arr, seq_type=seq_type)
+def calcular_estatisticas_mr(
+    volume_ou_array: Any,
+    seq_type: str = "GENERIC",
+    *,
+    _fg_precomp: Optional[np.ndarray] = None,
+    _vol_min_precomp: Optional[float] = None,
+) -> Optional[Dict[str, float]]:
+    """Calcula estatísticas dinâmicas de foreground do volume MR em passagem subamostrada única."""
+    if _fg_precomp is not None and _vol_min_precomp is not None:
+        fg, v_min = _fg_precomp, float(_vol_min_precomp)
+    else:
+        arr = _resolver_array_numpy(volume_ou_array)
+        if arr is None or arr.size == 0:
+            return None
+        v_min, fg = _extrair_amostra_e_foreground(arr, seq_type=seq_type)
+
     if fg.size == 0:
         return None
     p01, p50, p99 = np.percentile(fg, [1.0, 50.0, 99.0])
-    v_min = float(np.nanmin(arr))
     dyn_range = max(1e-6, float(p99 - p01))
     return {
         "volume_min": v_min,
@@ -273,18 +299,23 @@ def calcular_auto_window_mr(
     descricao: str = "",
     metadata: Optional[Dict[str, Any]] = None,
     validar_dicom: bool = True,
+    _fg_precomp: Optional[np.ndarray] = None,
 ) -> Optional[Tuple[float, float]]:
     """
     Calcula `(window_width, window_level)` de RM orientado ao foreground (excluindo fundo preto/ar),
     calibrado por classe de sequência (`MriSequenceClassifier`) e validando tags DICOM quando presentes.
     """
-    arr = _resolver_array_numpy(np_array)
-    if arr is None or arr.size == 0:
-        return None
-
     meta = metadata or {}
     seq_type = MriSequenceClassifier.classificar(descricao or str(meta.get("Description", "")), meta)
-    fg = extrair_voxels_foreground_mr(arr, seq_type=seq_type)
+
+    if _fg_precomp is not None:
+        fg = _fg_precomp
+    else:
+        arr = _resolver_array_numpy(np_array)
+        if arr is None or arr.size == 0:
+            return None
+        _, fg = _extrair_amostra_e_foreground(arr, seq_type=seq_type)
+
     if fg.size == 0:
         return None
 
@@ -298,8 +329,7 @@ def calcular_auto_window_mr(
     if p_hi <= p_lo:
         p_hi = p_hi_default
 
-    val_lo = float(np.percentile(fg, p_lo))
-    val_hi = float(np.percentile(fg, p_hi))
+    val_lo, val_hi = (float(v) for v in np.percentile(fg, [p_lo, p_hi]))
     if val_hi <= val_lo:
         val_lo = float(np.min(fg))
         val_hi = float(np.max(fg))
@@ -332,7 +362,7 @@ def calcular_preset_mr_relativo(
         return calcular_auto_window_mr(arr, descricao=descricao, metadata=meta, validar_dicom=False)
 
     seq_type = MriSequenceClassifier.classificar(descricao or str(meta.get("Description", "")), meta)
-    fg = extrair_voxels_foreground_mr(arr, seq_type=seq_type)
+    _, fg = _extrair_amostra_e_foreground(arr, seq_type=seq_type)
     if fg.size == 0:
         return None
 
@@ -359,11 +389,13 @@ def aplicar_auto_window_mr_serie(np_array: np.ndarray, propriedades: Dict[str, A
         propriedades["SequenceType"] = seq_type
         propriedades["ScalarDtype"] = str(np_array.dtype)
 
-        fg = extrair_voxels_foreground_mr(np_array, seq_type=seq_type)
+        v_min, fg = _extrair_amostra_e_foreground(np_array, seq_type=seq_type)
         if fg.size == 0:
             return
 
-        stats = calcular_estatisticas_mr(np_array, seq_type=seq_type)
+        stats = calcular_estatisticas_mr(
+            np_array, seq_type=seq_type, _fg_precomp=fg, _vol_min_precomp=v_min
+        )
         if stats is not None:
             propriedades["VolumeMin"] = stats["volume_min"]
             propriedades["MrDynamicMin"] = stats["fg_min"]
@@ -383,7 +415,9 @@ def aplicar_auto_window_mr_serie(np_array: np.ndarray, propriedades: Dict[str, A
             logger.info("MR Windowing DICOM validado: seq=%s WW=%.4g WL=%.4g", seq_type, ww_ok, wl_ok)
             return
 
-        res = calcular_auto_window_mr(np_array, descricao=descricao, metadata=propriedades, validar_dicom=False)
+        res = calcular_auto_window_mr(
+            np_array, descricao=descricao, metadata=propriedades, validar_dicom=False, _fg_precomp=fg
+        )
         if res is not None:
             ww_calc, wl_calc = res
             propriedades["WindowWidth"] = ww_calc

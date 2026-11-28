@@ -104,7 +104,7 @@ def test_hanging_protocols_selecao_completa() -> None:
 
     p_angio = engine.select_protocol([], {"Modality": "CT", "Description": "ANGIO TC VASOS CERVICAIS"})
     assert p_angio.id == "angio_tc_4up"
-    assert p_angio.layout_mode == "4-up"
+    assert p_angio.layout_mode == "3-up-1plus2"
     assert p_angio.default_preset == "angio_tc"
     assert p_angio.preset_3d == "anatomico"
 
@@ -128,8 +128,8 @@ def test_hanging_protocols_selecao_completa() -> None:
     ]
     p_mr = engine.select_protocol(mr_series, {"Modality": "MR", "Description": "AX FLAIR"})
     assert p_mr.id == "rm_multiparametrica_2x2"
-    assert p_mr.layout_mode == "2x2"
-    assert p_mr.sync_scroll is True
+    assert p_mr.layout_mode == "3-up-1plus2"
+    assert p_mr.sync_scroll is False
 
     top4 = engine.select_series_for_multiview(mr_series, max_slots=4)
     assert len(top4) == 4

@@ -26,10 +26,18 @@ class FerramentaElipse(FerramentaBase):
                     else filtro.navegador_2d.volume_ativo
                 )
 
-                ctx_visao = getattr(filtro.navegador_2d, "_contexto_por_visao", {}).get(
-                    filtro.nome_visao,
-                    getattr(filtro.navegador_2d, "_contexto_serie", {}),
+                hud_nav = getattr(filtro.navegador_2d, "hud", None)
+                ctx_mapa = (
+                    getattr(filtro.navegador_2d, "_contexto_por_visao", None)
+                    or getattr(hud_nav, "_contexto_por_visao", None)
+                    or {}
                 )
+                ctx_padrao = (
+                    getattr(filtro.navegador_2d, "_contexto_serie", None)
+                    or getattr(hud_nav, "_contexto_serie", None)
+                    or {}
+                )
+                ctx_visao = ctx_mapa.get(filtro.nome_visao, ctx_padrao)
                 modalidade = str((ctx_visao or {}).get("Modality", "CT") or "CT")
 
                 filtro.arrastando_regua = True

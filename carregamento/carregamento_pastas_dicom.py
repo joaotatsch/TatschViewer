@@ -3,29 +3,67 @@ from __future__ import annotations
 
 import concurrent.futures
 import hashlib
-import io
 import json
 import logging
 import os
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import pydicom
+from pydicom.tag import Tag
 
 from carregamento.mr_series_split import (
-    MR_SCAN_EXTRA_TAGS,
+    TAG_B_VALUE_STD,
+    TAG_GE_B_VALUE,
+    TAG_PHILIPS_B_VALUE,
+    TAG_SIEMENS_B_VALUE,
     dividir_subseries_mr,
     extrair_b_value,
     extrair_echo_time,
     extrair_temporal_pos,
 )
 from core.session_cache import get_session_index_dir
-from core.utils_profiling import profiler_time
+from core.utils_profiling import log_stage_timing, profiler_time
 
 logger = logging.getLogger(__name__)
 
 _MODALIDADES_2D_SINGLE_SLICE = frozenset({"CR", "DX", "MG", "XA", "RF", "DR"})
 _INDEX_SCHEMA_VERSION = 2
+
+# Pré-resolvido como `Tag` uma única vez para que `pydicom.dcmread(..., specific_tags=...)`
+# pule cabeçalhos privados gigantes (ex.: Siemens CSA 0029,1010) via `seek()` em 1 passagem.
+SCAN_SPECIFIC_TAGS: Tuple[Any, ...] = (
+    Tag(0x0008, 0x0005),  # SpecificCharacterSet
+    Tag(0x0008, 0x0008),  # ImageType
+    Tag(0x0008, 0x0020),  # StudyDate
+    Tag(0x0008, 0x0060),  # Modality
+    Tag(0x0008, 0x1030),  # StudyDescription
+    Tag(0x0008, 0x103E),  # SeriesDescription
+    Tag(0x0018, 0x0050),  # SliceThickness
+    Tag(0x0018, 0x0081),  # EchoTime
+    Tag(0x0018, 0x0086),  # EchoNumbers
+    Tag(0x0018, 0x0088),  # SpacingBetweenSlices
+    Tag(0x0018, 0x1030),  # ProtocolName
+    Tag(*TAG_B_VALUE_STD),      # (0018, 9087) DiffusionBValue
+    Tag(*TAG_SIEMENS_B_VALUE),  # (0019, 100C) Siemens b-value
+    Tag(0x0020, 0x000D),  # StudyInstanceUID
+    Tag(0x0020, 0x000E),  # SeriesInstanceUID
+    Tag(0x0020, 0x0011),  # SeriesNumber
+    Tag(0x0020, 0x0013),  # InstanceNumber
+    Tag(0x0020, 0x0032),  # ImagePositionPatient
+    Tag(0x0020, 0x0037),  # ImageOrientationPatient
+    Tag(0x0020, 0x0052),  # FrameOfReferenceUID
+    Tag(0x0020, 0x0100),  # TemporalPositionIdentifier
+    Tag(0x0020, 0x0105),  # NumberOfTemporalPositions
+    Tag(0x0028, 0x0002),  # SamplesPerPixel
+    Tag(0x0028, 0x0008),  # NumberOfFrames
+    Tag(0x0028, 0x0010),  # Rows
+    Tag(0x0028, 0x0011),  # Columns
+    Tag(0x0028, 0x0030),  # PixelSpacing
+    Tag(*TAG_GE_B_VALUE),       # (0043, 1039) GE b-value
+    Tag(*TAG_PHILIPS_B_VALUE),  # (2001, 1003) Philips b-value
+)
 
 
 def _parse_int_safe(val: Any, default: int = 0) -> int:
@@ -40,66 +78,13 @@ def _parse_int_safe(val: Any, default: int = 0) -> int:
 @profiler_time
 def _ler_meta_rapido(caminho: str) -> Optional[Dict[str, Any]]:
     try:
-        try:
-            with open(caminho, "rb") as f:
-                chunk = f.read(4096)
-        except Exception:
-            return None
-
-        specific_tags: List[Any] = [
-            "SeriesInstanceUID",
-            "SeriesDescription",
-            "SeriesNumber",
-            "InstanceNumber",
-            "EchoNumbers",
-            "ImageType",
-            "ImageOrientationPatient",
-            "ImagePositionPatient",
-            "PixelSpacing",
-            "SpacingBetweenSlices",
-            "ProtocolName",
-            "Modality",
-            "NumberOfFrames",
-            "Rows",
-            "Columns",
-            "SamplesPerPixel",
-            "FrameOfReferenceUID",
-            "StudyInstanceUID",
-            "StudyDescription",
-            "StudyDate",
-            "SliceThickness",
-            *MR_SCAN_EXTRA_TAGS,
-        ]
-
-        try:
-            ds = pydicom.dcmread(
-                io.BytesIO(chunk),
-                stop_before_pixels=True,
-                force=True,
-                specific_tags=specific_tags,
-            )
-            uid = getattr(ds, "SeriesInstanceUID", "")
-            mod_fast = str(getattr(ds, "Modality", "") or "").strip().upper()
-            if (
-                not uid
-                or mod_fast == "MR"
-                or not hasattr(ds, "ImageOrientationPatient")
-                or not hasattr(ds, "ImagePositionPatient")
-                or not hasattr(ds, "SeriesNumber")
-            ):
-                raise ValueError("Lendo cabeçalho completo para MR ou tags ausentes nos primeiros 4KB.")
-        except Exception:
-            try:
-                ds = pydicom.dcmread(
-                    caminho,
-                    stop_before_pixels=True,
-                    force=True,
-                    specific_tags=specific_tags,
-                )
-                uid = getattr(ds, "SeriesInstanceUID", "")
-            except Exception:
-                return None
-
+        ds = pydicom.dcmread(
+            caminho,
+            stop_before_pixels=True,
+            force=True,
+            specific_tags=list(SCAN_SPECIFIC_TAGS),
+        )
+        uid = getattr(ds, "SeriesInstanceUID", "")
         if not uid:
             return None
 
@@ -236,6 +221,7 @@ class CarregadorPastasDicom:
         caminho_pasta: str,
         progress_callback: Optional[Callable[[int, int], bool]] = None,
     ) -> List[Dict[str, Any]]:
+        t0 = time.perf_counter()
         arquivos = _listar_arquivos_recursivo(caminho_pasta)
 
         caminho_cache = self._obter_caminho_cache(caminho_pasta)
@@ -248,6 +234,11 @@ class CarregadorPastasDicom:
                     and dados.get("qtd_arquivos") == len(arquivos)
                 ):
                     series_cache: List[Dict[str, Any]] = list(dados.get("series", []))
+                    log_stage_timing(
+                        "scan",
+                        (time.perf_counter() - t0) * 1000.0,
+                        f"cache_hit, {len(arquivos)} files -> {len(series_cache)} series",
+                    )
                     return series_cache
             except Exception as exc:
                 logger.warning("Erro ao ler cache de índice DICOM: %s", exc)
@@ -371,4 +362,9 @@ class CarregadorPastasDicom:
         except Exception as exc:
             logger.warning("Erro ao salvar cache de índice DICOM: %s", exc)
 
+        log_stage_timing(
+            "scan",
+            (time.perf_counter() - t0) * 1000.0,
+            f"{len(arquivos)} files -> {len(series_encontradas)} series",
+        )
         return series_encontradas

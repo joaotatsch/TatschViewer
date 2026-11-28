@@ -176,9 +176,9 @@ class ResponsiveTopBar(QWidget):
     def atualizar_densidade(self, largura_px: int) -> None:
         if largura_px <= 0:
             return
-        if largura_px < 940:
+        if largura_px < 960:
             nivel = 2
-        elif largura_px < 1180:
+        elif largura_px < 1260:
             nivel = 1
         else:
             nivel = 0

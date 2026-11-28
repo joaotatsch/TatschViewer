@@ -100,6 +100,61 @@ QToolBar QToolButton:checked, QToolBar QPushButton:checked {
     border: 1px solid #00a8ff;
     color: #ffffff;
 }
+QToolBar QToolButton[mouseBound="none"] {
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: #dbe2ec;
+}
+QToolBar QToolButton[mouseBound="none"]:hover {
+    background-color: #222936;
+    border: 1px solid #3c4b64;
+    color: #ffffff;
+}
+QToolBar QToolButton[mouseBound="left"] {
+    background-color: rgba(0, 168, 255, 36);
+    border: 1px solid #00a8ff;
+    color: #ffffff;
+}
+QToolBar QToolButton[mouseBound="right"] {
+    background-color: rgba(245, 158, 11, 24);
+    border: 1px solid #d97706;
+    color: #fffbeb;
+}
+QToolBar QToolButton[mouseBound="middle"] {
+    background-color: rgba(16, 185, 129, 24);
+    border: 1px solid #10b981;
+    color: #ecfdf5;
+}
+QToolBar QToolButton[mouseBound="multi"] {
+    background-color: rgba(0, 168, 255, 38);
+    border: 1px solid #38bdf8;
+    color: #ffffff;
+}
+QToolBar QToolButton[splitMouseTool="true"] {
+    padding-right: 16px;
+}
+QToolBar QToolButton[splitMouseTool="true"]::menu-button {
+    width: 14px;
+    border-left: 1px solid #2f3b4d;
+    border-top-right-radius: 5px;
+    border-bottom-right-radius: 5px;
+    background-color: transparent;
+}
+QToolBar QToolButton[splitMouseTool="true"]::menu-button:hover {
+    background-color: rgba(0, 168, 255, 45);
+}
+QToolBar QToolButton#btn_mouse_popover {
+    background-color: #1a2230;
+    color: #dbe2ec;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 3px 5px;
+}
+QToolBar QToolButton#btn_mouse_popover:hover {
+    background-color: #243044;
+    border: 1px solid #00a8ff;
+    color: #ffffff;
+}
 QToolBar QToolButton#btn_mais_overflow {
     background-color: #1c2330;
     color: #eef4fc;

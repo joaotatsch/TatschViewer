@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """
 Filtro de eventos PyQt6 para visualizadores 2D (`FiltroEventosDicom`).
-Delega ações diretas 2D (W/L, Zoom, Pan, Stack Scroll, Roda, Hit-Test) para `navegacao.acoes_diretas_2d`
-e re-exporta `FiltroEventosDicom3D` de `navegacao.filtro_eventos_3d`.
+Delega ações diretas 2D (W/L, Zoom, Pan, Stack Scroll, Roda, Hit-Test) para `navegacao.acoes_diretas_2d`,
+suporta atribuição direta de ferramentas (`crosshair`, `reslice`, `regua`, `elipse`, `bisturi`, `semente`)
+em qualquer botão do mouse via `_DelegatedMouseEvent`, e re-exporta `FiltroEventosDicom3D`.
 """
 from __future__ import annotations
 
@@ -15,7 +16,12 @@ from vtkmodules.vtkCommonDataModel import vtkCellArray
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleImage
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 
-from core.navigation_bindings import MouseNavigationConfig, preset_config
+from core.navigation_bindings import (
+    ACTION_TO_TOOL_NAME,
+    DIRECT_NAV_ACTIONS,
+    MouseNavigationConfig,
+    preset_config,
+)
 from core.protocols import CoordenadorNavegacaoProtocol, InteractorProtocol, ScrollSyncHostProtocol
 from navegacao.acoes_diretas_2d import (
     avancar_fatias,
@@ -53,6 +59,17 @@ class _DelegatedMouseEvent:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._wrapped, name)
+
+
+def _despachar_ferramenta_press(filtro: "FiltroEventosDicom", ev: Any, tool_obj: Any) -> bool:
+    filtro._botao_ferramenta_ativa = ev.button()
+    filtro._ferramenta_botao_ativa = tool_obj
+    ev_eff = ev if ev.button() == Qt.MouseButton.LeftButton else _DelegatedMouseEvent(ev)
+    if tool_obj.on_mouse_press(ev_eff, filtro):
+        return True
+    filtro._botao_ferramenta_ativa = None
+    filtro._ferramenta_botao_ativa = None
+    return False
 
 
 class FiltroEventosDicom(QObject):
@@ -110,6 +127,7 @@ class FiltroEventosDicom(QObject):
         self._acao_direta_ativa: Optional[str] = None
         self._botao_acao_direta: Optional[Qt.MouseButton] = None
         self._botao_ferramenta_ativa: Optional[Qt.MouseButton] = None
+        self._ferramenta_botao_ativa: Any = None
         self._press_pos_xy: Tuple[float, float] = (0.0, 0.0)
         self._arraste_confirmado: bool = False
         self._stack_scroll_acum_px: float = 0.0
@@ -182,12 +200,13 @@ class FiltroEventosDicom(QObject):
         cfg_attr = getattr(store, "navigation_config", None) if store is not None else None
         if isinstance(cfg_attr, MouseNavigationConfig):
             return cfg_attr
-        return preset_config("ohif")
+        return preset_config("radiant")
 
     def _on_navigation_config_changed(self, _cfg: Any) -> None:
         self._acao_direta_ativa = None
         self._botao_acao_direta = None
         self._botao_ferramenta_ativa = None
+        self._ferramenta_botao_ativa = None
         self._arraste_confirmado = False
         self._stack_scroll_acum_px = 0.0
 
@@ -333,15 +352,16 @@ class FiltroEventosDicom(QObject):
                 if ev_type == QEvent.Type.MouseButtonPress:
                     mods = ev.modifiers() if hasattr(ev, "modifiers") else Qt.KeyboardModifier.NoModifier
                     acao = cfg.resolve_drag_action(ev.button(), mods)
-                    if acao in ("window_level", "zoom", "pan", "stack_scroll"):
+                    if acao in DIRECT_NAV_ACTIONS:
                         iniciar_acao_direta_2d(self, ev, cfg, acao)
                         return True
-                    if acao == "active_tool" and hasattr(self, "ferramenta_atual"):
-                        self._botao_ferramenta_ativa = ev.button()
-                        ev_eff = ev if ev.button() == Qt.MouseButton.LeftButton else _DelegatedMouseEvent(ev)
-                        if self.ferramenta_atual.on_mouse_press(ev_eff, self):
+                    if acao in ACTION_TO_TOOL_NAME:
+                        tool_obj = self.ferramentas.get(ACTION_TO_TOOL_NAME[acao])
+                        if tool_obj is not None and _despachar_ferramenta_press(self, ev, tool_obj):
                             return True
-                        self._botao_ferramenta_ativa = None
+                    if acao == "active_tool" and hasattr(self, "ferramenta_atual"):
+                        if _despachar_ferramenta_press(self, ev, self.ferramenta_atual):
+                            return True
                     return False
 
                 if ev_type == QEvent.Type.MouseButtonDblClick:
@@ -351,13 +371,19 @@ class FiltroEventosDicom(QObject):
                     if self._acao_direta_ativa is not None:
                         mover_acao_direta_2d(self, ev, cfg)
                         return True
-                    if hasattr(self, "ferramenta_atual"):
+                    if self._ferramenta_botao_ativa is not None:
                         ev_eff = (
                             _DelegatedMouseEvent(ev)
                             if self._botao_ferramenta_ativa not in (None, Qt.MouseButton.LeftButton)
                             else ev
                         )
-                        if self.ferramenta_atual.on_mouse_move(ev_eff, self):
+                        if self._ferramenta_botao_ativa.on_mouse_move(ev_eff, self):
+                            return True
+                    if cfg.has_direct_tool_action("reslice") and self.operador_interacao_reslice is not None:
+                        if self.ferramentas["Reslice"].on_mouse_move(ev, self):
+                            return True
+                    if hasattr(self, "ferramenta_atual"):
+                        if self.ferramenta_atual.on_mouse_move(ev, self):
                             return True
 
                 elif ev_type == QEvent.Type.MouseButtonRelease:
@@ -366,16 +392,21 @@ class FiltroEventosDicom(QObject):
                     ):
                         finalizar_acao_direta_2d(self)
                         return True
-                    if hasattr(self, "ferramenta_atual"):
+                    if self._ferramenta_botao_ativa is not None and (
+                        ev.button() == self._botao_ferramenta_ativa or ev.buttons() == Qt.MouseButton.NoButton
+                    ):
+                        tool_rel = self._ferramenta_botao_ativa
                         ev_eff = (
                             _DelegatedMouseEvent(ev)
                             if self._botao_ferramenta_ativa not in (None, Qt.MouseButton.LeftButton)
-                            and ev.button() == self._botao_ferramenta_ativa
                             else ev
                         )
-                        if ev.button() == self._botao_ferramenta_ativa:
-                            self._botao_ferramenta_ativa = None
-                        if self.ferramenta_atual.on_mouse_release(ev_eff, self):
+                        self._botao_ferramenta_ativa = None
+                        self._ferramenta_botao_ativa = None
+                        if tool_rel.on_mouse_release(ev_eff, self):
+                            return True
+                    elif hasattr(self, "ferramenta_atual"):
+                        if self.ferramenta_atual.on_mouse_release(ev, self):
                             return True
                     if any(
                         getattr(self, f, False)

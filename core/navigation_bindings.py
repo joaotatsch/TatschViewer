@@ -3,8 +3,8 @@
 Módulo Configurável de Navegação e Mapeamento de Mouse do TatschViewer 2.0.
 
 Define `MouseNavigationConfig` (serializável em JSON em `AppDataLocation/TatschViewer/navigation_bindings.json`),
-os perfis clínicos prontos (`ohif`, `radiant`, `horos`, `notebook`), validação/clamping de parâmetros
-de ergonomia e resolução de ações de arraste, roda e cursor dinâmico.
+os perfis clínicos prontos (`radiant` como padrão inicial, `ohif`, `horos`, `notebook`), validação/clamping de
+parâmetros de ergonomia e resolução direta de ações de navegação e ferramentas clínicas por botão do mouse.
 """
 from __future__ import annotations
 
@@ -18,13 +18,39 @@ from PyQt6.QtCore import Qt
 
 logger = logging.getLogger(__name__)
 
-# Ações válidas para gatilhos de arraste 2D
-DRAG_ACTIONS: Tuple[str, ...] = (
-    "active_tool",
+# Ações diretas de navegação 2D e ferramentas clínicas vinculáveis a qualquer botão
+DIRECT_NAV_ACTIONS: Tuple[str, ...] = (
     "window_level",
     "zoom",
     "pan",
     "stack_scroll",
+)
+
+DIRECT_TOOL_ACTIONS: Tuple[str, ...] = (
+    "crosshair",
+    "reslice",
+    "regua",
+    "elipse",
+    "bisturi",
+    "semente",
+)
+
+ACTION_TO_TOOL_NAME: Dict[str, str] = {
+    "crosshair": "Crosshair",
+    "reslice": "Reslice",
+    "regua": "Regua",
+    "elipse": "Elipse",
+    "bisturi": "Bisturi",
+    "semente": "Semente",
+}
+
+TOOL_NAME_TO_ACTION: Dict[str, str] = {v: k for k, v in ACTION_TO_TOOL_NAME.items()}
+
+# Ações válidas para gatilhos de arraste 2D
+DRAG_ACTIONS: Tuple[str, ...] = (
+    "active_tool",
+    *DIRECT_NAV_ACTIONS,
+    *DIRECT_TOOL_ACTIONS,
 )
 
 # Ações válidas para gatilhos da roda do mouse
@@ -34,10 +60,12 @@ WHEEL_ACTIONS: Tuple[str, ...] = (
     "slab_thickness",
 )
 
-# Nomes canônicos dos perfis embutidos
+# Nomes canônicos dos perfis embutidos (RadiAnt é o padrão clínico inicial)
+DEFAULT_PROFILE: str = "radiant"
+
 PRESET_NAMES: Tuple[str, ...] = (
-    "ohif",
     "radiant",
+    "ohif",
     "horos",
     "notebook",
 )
@@ -80,12 +108,12 @@ def _validar_wheel(val: Any, padrao: str) -> str:
 class MouseNavigationConfig:
     """Configuração imutável e serializável do mapeamento de mouse 2D e ergonomia."""
 
-    profile: str = "ohif"
-    left_drag: str = "active_tool"
+    profile: str = DEFAULT_PROFILE
+    left_drag: str = "window_level"
     right_drag: str = "zoom"
     middle_drag: str = "pan"
     shift_left_drag: str = "active_tool"
-    ctrl_left_drag: str = "active_tool"
+    ctrl_left_drag: str = "pan"
     wheel: str = "scroll_slices"
     ctrl_wheel: str = "zoom"
     wl_sensitivity: float = DEFAULT_WL_SENSITIVITY
@@ -104,6 +132,42 @@ class MouseNavigationConfig:
             self.shift_left_drag,
             self.ctrl_left_drag,
         )
+
+    def has_direct_tool_action(self, action: str) -> bool:
+        """Retorna True se `action` está atribuída diretamente a qualquer botão/modificador."""
+        return action in (
+            self.left_drag,
+            self.right_drag,
+            self.middle_drag,
+            self.shift_left_drag,
+            self.ctrl_left_drag,
+        )
+
+    def buttons_for_action(self, action: str) -> Tuple[str, ...]:
+        """Retorna tupla ordenada (`left`, `middle`, `right`) dos botões vinculados a `action`."""
+        res = []
+        if self.left_drag == action:
+            res.append("left")
+        if self.middle_drag == action:
+            res.append("middle")
+        if self.right_drag == action:
+            res.append("right")
+        return tuple(res)
+
+    def with_button_action(self, field_name: str, action: str) -> "MouseNavigationConfig":
+        """Retorna nova configuração com `field_name` atribuído a `action` e perfil re-detectado."""
+        if field_name not in ("left_drag", "right_drag", "middle_drag", "shift_left_drag", "ctrl_left_drag"):
+            return self
+        if action not in DRAG_ACTIONS:
+            return self
+        dados = self.to_dict()
+        dados[field_name] = action
+        dados["profile"] = "custom"
+        parcial = MouseNavigationConfig(**dados)
+        detected = parcial.detect_profile_name()
+        if detected != parcial.profile:
+            return MouseNavigationConfig(**{**parcial.to_dict(), "profile": detected})
+        return parcial
 
     def resolve_drag_action(
         self,
@@ -145,6 +209,8 @@ class MouseNavigationConfig:
             return Qt.CursorShape.ClosedHandCursor
         if action == "stack_scroll":
             return Qt.CursorShape.SplitVCursor
+        if action in ("regua", "elipse", "semente", "crosshair"):
+            return Qt.CursorShape.CrossCursor
         return Qt.CursorShape.ArrowCursor
 
     def bindings_tuple(self) -> Tuple[str, str, str, str, str, str, str]:
@@ -172,10 +238,10 @@ class MouseNavigationConfig:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "MouseNavigationConfig":
         if not isinstance(data, Mapping):
-            return preset_config("ohif")
+            return preset_config(DEFAULT_PROFILE)
 
-        raw_profile = str(data.get("profile", "ohif")).strip().lower()
-        base = preset_config(raw_profile) if raw_profile in NAVIGATION_PRESETS else preset_config("ohif")
+        raw_profile = str(data.get("profile", DEFAULT_PROFILE)).strip().lower()
+        base = preset_config(raw_profile) if raw_profile in NAVIGATION_PRESETS else preset_config(DEFAULT_PROFILE)
 
         cfg = cls(
             profile=raw_profile if raw_profile in (*PRESET_NAMES, "custom") else "custom",
@@ -210,16 +276,6 @@ class MouseNavigationConfig:
 
 # Perfis clínicos prontos
 NAVIGATION_PRESETS: Dict[str, MouseNavigationConfig] = {
-    "ohif": MouseNavigationConfig(
-        profile="ohif",
-        left_drag="active_tool",
-        right_drag="zoom",
-        middle_drag="pan",
-        shift_left_drag="active_tool",
-        ctrl_left_drag="active_tool",
-        wheel="scroll_slices",
-        ctrl_wheel="zoom",
-    ),
     "radiant": MouseNavigationConfig(
         profile="radiant",
         left_drag="window_level",
@@ -227,6 +283,16 @@ NAVIGATION_PRESETS: Dict[str, MouseNavigationConfig] = {
         middle_drag="pan",
         shift_left_drag="active_tool",
         ctrl_left_drag="pan",
+        wheel="scroll_slices",
+        ctrl_wheel="zoom",
+    ),
+    "ohif": MouseNavigationConfig(
+        profile="ohif",
+        left_drag="active_tool",
+        right_drag="zoom",
+        middle_drag="pan",
+        shift_left_drag="active_tool",
+        ctrl_left_drag="active_tool",
         wheel="scroll_slices",
         ctrl_wheel="zoom",
     ),
@@ -259,8 +325,8 @@ def preset_config(
     preserve_ergonomics_from: Optional[MouseNavigationConfig] = None,
 ) -> MouseNavigationConfig:
     """Retorna uma configuração de perfil pronto (opcionalmente preservando sensibilidades/inversões)."""
-    key = str(profile_name or "ohif").strip().lower()
-    base = NAVIGATION_PRESETS.get(key, NAVIGATION_PRESETS["ohif"])
+    key = str(profile_name or DEFAULT_PROFILE).strip().lower()
+    base = NAVIGATION_PRESETS.get(key, NAVIGATION_PRESETS[DEFAULT_PROFILE])
     if preserve_ergonomics_from is None:
         return base
     return MouseNavigationConfig(
@@ -319,14 +385,14 @@ def save_navigation_config(
 
 
 def load_navigation_config(path: Optional[str] = None) -> MouseNavigationConfig:
-    """Carrega `MouseNavigationConfig` do disco ou retorna o perfil padrão `ohif`."""
+    """Carrega `MouseNavigationConfig` do disco ou retorna o perfil padrão `radiant`."""
     try:
         target = resolve_navigation_config_path(path)
         if not os.path.exists(target):
-            return preset_config("ohif")
+            return preset_config(DEFAULT_PROFILE)
         with open(target, "r", encoding="utf-8") as fh:
             raw = json.load(fh)
         return MouseNavigationConfig.from_dict(raw)
     except Exception as exc:
-        logger.warning("Falha ao carregar navigation_bindings.json; restaurando perfil OHIF: %s", exc)
-        return preset_config("ohif")
+        logger.warning("Falha ao carregar navigation_bindings.json; restaurando perfil RadiAnt: %s", exc)
+        return preset_config(DEFAULT_PROFILE)

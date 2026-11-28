@@ -554,12 +554,12 @@ class Tradutor:
                 "en": "Quick Profile"
             },
             "nav_perfil_ohif": {
-                "pt": "OHIF (Padrão)",
-                "en": "OHIF (Default)"
+                "pt": "OHIF",
+                "en": "OHIF"
             },
             "nav_perfil_radiant": {
-                "pt": "RadiAnt",
-                "en": "RadiAnt"
+                "pt": "RadiAnt (Padrão)",
+                "en": "RadiAnt (Default)"
             },
             "nav_perfil_horos": {
                 "pt": "Horos / OsiriX",
@@ -645,6 +645,30 @@ class Tradutor:
                 "pt": "Navegar Fatias (Arrastar Vertical)",
                 "en": "Stack Scroll (Vertical Drag)"
             },
+            "nav_act_crosshair": {
+                "pt": "Mira 3D (Crosshair)",
+                "en": "3D Crosshair"
+            },
+            "nav_act_reslice": {
+                "pt": "Reslice Oblíquo",
+                "en": "Oblique Reslice"
+            },
+            "nav_act_regua": {
+                "pt": "Régua Linear",
+                "en": "Linear Ruler"
+            },
+            "nav_act_elipse": {
+                "pt": "Elipse (ROI)",
+                "en": "Ellipse (ROI)"
+            },
+            "nav_act_bisturi": {
+                "pt": "Bisturi 3D",
+                "en": "3D Scalpel"
+            },
+            "nav_act_semente": {
+                "pt": "Semente Vascular",
+                "en": "Vascular Seed"
+            },
             "nav_whl_scroll_slices": {
                 "pt": "Navegar Fatias",
                 "en": "Scroll Slices"
@@ -686,8 +710,8 @@ class Tradutor:
                 "en": "Invert Zoom direction"
             },
             "nav_btn_restaurar": {
-                "pt": "Restaurar Padrão",
-                "en": "Restore Defaults"
+                "pt": "Restaurar Padrão RadiAnt",
+                "en": "Restore RadiAnt Defaults"
             },
             "nav_btn_aplicar": {
                 "pt": "Aplicar",
@@ -857,8 +881,44 @@ class Tradutor:
                 "en": "Middle Mouse Button: {acao} (click to change)"
             },
             "tip_pill_popover": {
-                "pt": "Perfis rápidos (OHIF/RadiAnt/Horos/Notebook), Roda e Sensibilidade · Perfil: {perfil}",
-                "en": "Quick profiles (OHIF/RadiAnt/Horos/Notebook), Wheel & Sensitivity · Profile: {perfil}"
+                "pt": "Perfis rápidos (RadiAnt/OHIF/Horos/Notebook), Roda e Sensibilidade · Perfil: {perfil}",
+                "en": "Quick profiles (RadiAnt/OHIF/Horos/Notebook), Wheel & Sensitivity · Profile: {perfil}"
+            },
+            "btn_janela_curto": {
+                "pt": "Janela",
+                "en": "W/L"
+            },
+            "btn_regua_curto": {
+                "pt": "Régua",
+                "en": "Ruler"
+            },
+            "btn_elipse_curto": {
+                "pt": "Elipse",
+                "en": "Ellipse"
+            },
+            "mouse_btn_esq_nome": {
+                "pt": "Botão Esquerdo",
+                "en": "Left Button"
+            },
+            "mouse_btn_meio_nome": {
+                "pt": "Botão do Meio",
+                "en": "Middle Button"
+            },
+            "mouse_btn_dir_nome": {
+                "pt": "Botão Direito",
+                "en": "Right Button"
+            },
+            "tip_tool_ativo_em": {
+                "pt": "Ativo em: {botoes}",
+                "en": "Bound to: {botoes}"
+            },
+            "tip_tool_radiant_hint": {
+                "pt": "Clique Esq / Meio / Dir para atribuir ao mouse",
+                "en": "Left / Middle / Right click to bind to mouse"
+            },
+            "tip_tool_radiant_split_hint": {
+                "pt": "Clique Esq / Meio / Dir para atribuir ao mouse · Seta ▾ para Presets",
+                "en": "Left / Middle / Right click to bind to mouse · Arrow ▾ for Presets"
             }
         }
 

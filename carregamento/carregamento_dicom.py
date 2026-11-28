@@ -7,6 +7,7 @@ e `carregamento.auditoria_fase` preservando 100% da interface pública e re-expo
 from __future__ import annotations
 
 import os
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -34,7 +35,7 @@ from carregamento.dedup_4d import (
     classificar_magnitude as _classificar_magnitude,  # noqa: F401 (re-export)
     deduplicar_fatias_4d,
 )
-from core.utils_profiling import profiler_time
+from core.utils_profiling import log_stage_timing, profiler_time
 from core.volume_bridge import VolumeBundle, VolumeGeometry
 
 
@@ -135,13 +136,20 @@ class CarregadorDicom:
                 )
                 return bundle_cache.vtk_image, bundle_cache, bundle_cache.np_array, props_hidratadas
 
+        t_dedup = time.perf_counter()
         arquivos_limpos, z_pos_por_arquivo, reused = deduplicar_fatias_4d(
             diretorio_ou_arquivos, slice_index=slice_index
         )
         self._last_reused_scan_index = reused
+        log_stage_timing(
+            "dedup_4d",
+            (time.perf_counter() - t_dedup) * 1000.0,
+            f"reused_index={reused}, {len(arquivos_limpos)} slices",
+        )
 
         import pydicom
 
+        t_decode = time.perf_counter()
         ds_ref = pydicom.dcmread(arquivos_limpos[0], stop_before_pixels=True, force=True)
         propriedades = extrair_propriedades_pydicom(ds_ref)
         is_mr = propriedades.get("Modality", "") == "MR"
@@ -162,9 +170,21 @@ class CarregadorDicom:
             np_array = np.ascontiguousarray(np_array)
         self._buffer_keep_alive = np_array
         propriedades["ScalarDtype"] = str(np_array.dtype)
+        log_stage_timing(
+            "decode_pixels",
+            (time.perf_counter() - t_decode) * 1000.0,
+            f"shape={tuple(np_array.shape)}, dtype={np_array.dtype}, compressed_fb={self._last_used_compressed_fallback}",
+        )
 
+        t_win = time.perf_counter()
         aplicar_auto_window_mr_serie(np_array, propriedades)
+        log_stage_timing(
+            "windowing",
+            (time.perf_counter() - t_win) * 1000.0,
+            f"modality={propriedades.get('Modality', '')}",
+        )
 
+        t_vtk = time.perf_counter()
         geom = VolumeGeometry.create(spacing=spacing, origin_lps=origin, direction_lps=direction)
         bundle = VolumeBundle(
             series_key=series_id or os.path.basename(prefixo),
@@ -172,6 +192,12 @@ class CarregadorDicom:
             np_array=np_array,
             geometry=geom,
             metadata=propriedades,
+        )
+        vtk_img = bundle.vtk_image
+        log_stage_timing(
+            "vtk_upload",
+            (time.perf_counter() - t_vtk) * 1000.0,
+            f"dims={vtk_img.GetDimensions()}",
         )
 
         self.salvar_cache_raw(
@@ -184,4 +210,4 @@ class CarregadorDicom:
             origin_lps=geom.origin_lps,
         )
 
-        return bundle.vtk_image, bundle, bundle.np_array, propriedades
+        return vtk_img, bundle, bundle.np_array, propriedades

@@ -272,7 +272,7 @@ class NavigationSettingsDialog(QDialog):
         self.carregar_config_na_ui(novo)
 
     def restaurar_padrao(self) -> None:
-        self.carregar_config_na_ui(preset_config("ohif"))
+        self.carregar_config_na_ui(preset_config("radiant"))
 
     def aplicar_configuracao(self) -> MouseNavigationConfig:
         cfg = self.construir_config_atual()

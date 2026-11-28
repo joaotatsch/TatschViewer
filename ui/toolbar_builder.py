@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Construtor e retradutor da barra de ferramentas clínica principal do TatschViewer 2.0.
+Construtor e retradutor da barra de ferramentas clínica principal do TatschViewer 2.0
+com atribuição direta estilo RadiAnt (clique Esquerdo / Meio / Direito nos botões).
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from PyQt6.QtWidgets import QMenu, QToolBar, QToolButton
 from ajuda import GerenciadorAjuda
 from traducoes import tr
 from ui.config_presets import PRESETS_CLINICOS, PRESETS_MR_CLINICOS
-from ui.mouse_toolbar_group import MouseToolbarGroup
+from ui.multi_button_tool import RadiAntMouseToolbarController
 from ui.responsive_top_bar import (
     ICON_SIZE,
     ResponsiveTopBar,
@@ -85,7 +86,7 @@ def atualizar_menu_presets_modalidade(main_window: Any, modalidade: str = "CT") 
 
 
 def construir_toolbar(main_window: Any) -> None:
-    """Constrói a `ResponsiveTopBar` com os grupos clínicos e container direito fixo."""
+    """Constrói a `ResponsiveTopBar` com botões multi-clique estilo RadiAnt e container direito fixo."""
     main_window.toolbar = QToolBar("Barra de Ferramentas Principal", main_window)
     main_window.toolbar.setMovable(False)
     main_window.toolbar.setFloatable(False)
@@ -164,10 +165,23 @@ def construir_toolbar(main_window: Any) -> None:
     main_window.btn_sync_scroll.setObjectName("btn_sync_scroll")
     main_window.btn_sync_scroll.toggled.connect(main_window.gerenciador_layouts.on_sync_scroll_toggled)
 
-    # Grupo 3: Presets (dinâmicos CT / RM) + Projeção MIP/MinIP/Avg
-    main_window.btn_presets = novo_botao_menu(
-        top_bar.left_container, tr("btn_presets_menu"), obter_icone_toolbar("presets"), f"{tr('btn_presets')} (1–6)"
+    # Grupo 3: Ferramentas Diretas Estilo RadiAnt (clique Esq / Meio / Dir atribui ao mouse)
+    ctrl_mouse = RadiAntMouseToolbarController(
+        main_window.store,
+        parent=top_bar.left_container,
+        on_binding_applied=main_window.gerenciador_ferramentas.on_radiant_binding_applied,
     )
+    main_window.mouse_tool_controller = ctrl_mouse
+    main_window.btn_presets = ctrl_mouse.btn_window_level
+    main_window.btn_zoom = ctrl_mouse.btn_zoom
+    main_window.btn_pan = ctrl_mouse.btn_pan
+    main_window.btn_crosshair = ctrl_mouse.btn_crosshair
+    main_window.btn_reslice = ctrl_mouse.btn_reslice
+    main_window.btn_regua = ctrl_mouse.btn_regua
+    main_window.btn_elipse = ctrl_mouse.btn_elipse
+    main_window.btn_mouse_popover = ctrl_mouse.btn_popover
+
+    # Split-button `Janela`: corpo atribui W/L ao mouse; seta `▾` abre presets dinâmicos CT/RM
     main_window.menu_presets = QMenu(main_window.btn_presets)
     atualizar_menu_presets_modalidade(main_window, "CT")
     main_window.btn_presets.setMenu(main_window.menu_presets)
@@ -178,20 +192,18 @@ def construir_toolbar(main_window: Any) -> None:
             )
         )
 
-    main_window.btn_mip = novo_botao_menu(
-        top_bar.left_container, tr("btn_mip_menu"), obter_icone_toolbar("mip"), f"{tr('btn_mip')} (M)"
+    # Compatibilidade com atalhos de teclado (C, L, E) via toggled programático
+    main_window.btn_crosshair.toggled.connect(
+        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Crosshair", checked)
     )
-    main_window.menu_mip = QMenu(main_window.btn_mip)
-    for modo in ("Normal", "MIP", "MinIP", "Average"):
-        act = main_window.menu_mip.addAction(modo)
-        act.triggered.connect(lambda _c=False, m=modo: main_window.gerenciador_ferramentas.on_projecao_changed(m))
-    main_window.btn_mip.setMenu(main_window.menu_mip)
-
-    # Grupo 4: Navegação por Mouse + Resetar Vista
-    main_window.mouse_toolbar_group = MouseToolbarGroup(
-        main_window.store,
-        on_select_left_action=main_window.gerenciador_ferramentas.on_toolbar_left_action_selected,
-        parent=top_bar.left_container,
+    main_window.btn_reslice.toggled.connect(
+        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Reslice", checked)
+    )
+    main_window.btn_regua.toggled.connect(
+        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Regua", checked)
+    )
+    main_window.btn_elipse.toggled.connect(
+        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Elipse", checked)
     )
 
     main_window.btn_reset_vista = QToolButton(top_bar.left_container)
@@ -206,57 +218,16 @@ def construir_toolbar(main_window: Any) -> None:
         lambda: main_window.gerenciador_ferramentas.resetar_camera_ativo(reset_geral=False)
     )
 
-    # Grupo 5: Ferramentas Clínicas (Mira, Reslice, Medir)
-    main_window.btn_crosshair = novo_botao_acao(
-        top_bar.left_container,
-        tr("btn_crosshair_curto"),
-        obter_icone_toolbar("crosshair"),
-        f"{tr('btn_crosshair')} (C)",
-        checkable=True,
+    # Grupo 4: Projeção MIP + 3D / Vascular
+    main_window.btn_mip = novo_botao_menu(
+        top_bar.left_container, tr("btn_mip_menu"), obter_icone_toolbar("mip"), f"{tr('btn_mip')} (M)"
     )
-    main_window.btn_crosshair.setObjectName("btn_crosshair")
-    main_window.btn_crosshair.toggled.connect(
-        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Crosshair", checked)
-    )
+    main_window.menu_mip = QMenu(main_window.btn_mip)
+    for modo in ("Normal", "MIP", "MinIP", "Average"):
+        act = main_window.menu_mip.addAction(modo)
+        act.triggered.connect(lambda _c=False, m=modo: main_window.gerenciador_ferramentas.on_projecao_changed(m))
+    main_window.btn_mip.setMenu(main_window.menu_mip)
 
-    main_window.btn_reslice = novo_botao_acao(
-        top_bar.left_container, tr("btn_reslice_curto"), obter_icone_toolbar("reslice"), tr("btn_reslice"), checkable=True
-    )
-    main_window.btn_reslice.toggled.connect(
-        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Reslice", checked)
-    )
-
-    main_window.btn_medir = novo_botao_menu(
-        top_bar.left_container, tr("btn_medir"), obter_icone_toolbar("ruler"), f"{tr('btn_regua')} (L) / {tr('btn_elipse')} (E)"
-    )
-    main_window.btn_medir.setCheckable(True)
-    main_window.menu_medir = QMenu(main_window.btn_medir)
-
-    main_window.action_regua = QAction(obter_icone_toolbar("ruler"), f"{tr('btn_regua')}  (L)", main_window)
-    main_window.action_regua.setCheckable(True)
-    main_window.action_regua.toggled.connect(
-        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Regua", checked)
-    )
-
-    main_window.action_elipse = QAction(obter_icone_toolbar("ellipse"), f"{tr('btn_elipse')}  (E)", main_window)
-    main_window.action_elipse.setCheckable(True)
-    main_window.action_elipse.toggled.connect(
-        lambda checked: main_window.gerenciador_ferramentas.alternar_ferramenta_modal("Elipse", checked)
-    )
-
-    main_window.action_limpar_medidas = QAction(tr("menu_limpar_medidas"), main_window)
-    main_window.action_limpar_medidas.triggered.connect(main_window.gerenciador_ferramentas.limpar_todas_medidas)
-
-    main_window.menu_medir.addAction(main_window.action_regua)
-    main_window.menu_medir.addAction(main_window.action_elipse)
-    main_window.menu_medir.addSeparator()
-    main_window.menu_medir.addAction(main_window.action_limpar_medidas)
-    main_window.btn_medir.setMenu(main_window.menu_medir)
-
-    main_window.btn_regua = main_window.action_regua
-    main_window.btn_elipse = main_window.action_elipse
-
-    # Grupo 6: 3D / Vascular
     main_window.btn_subtracao_ossea = novo_botao_menu(
         top_bar.left_container, tr("btn_vascular"), obter_icone_toolbar("vascular"), tr("btn_subtracao")
     )
@@ -311,6 +282,11 @@ def construir_toolbar(main_window: Any) -> None:
     main_window.btn_mais.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     main_window.menu_mais = QMenu(main_window.btn_mais)
 
+    main_window.action_limpar_medidas = QAction(tr("menu_limpar_medidas"), main_window)
+    main_window.action_limpar_medidas.triggered.connect(main_window.gerenciador_ferramentas.limpar_todas_medidas)
+    main_window.menu_mais.addAction(main_window.action_limpar_medidas)
+    main_window.menu_mais.addSeparator()
+
     main_window.action_ajuda_unificada = main_window.menu_mais.addAction(tr("menu_ajuda_unificada"))
     main_window.action_ajuda_unificada.triggered.connect(lambda: main_window.mostrar_atalhos_clinicos(0))
     main_window.action_atalhos = main_window.action_ajuda_unificada
@@ -338,15 +314,16 @@ def construir_toolbar(main_window: Any) -> None:
         main_window.btn_sync_scroll,
         criar_separador_barra(top_bar.left_container),
         main_window.btn_presets,
-        main_window.btn_mip,
-        criar_separador_barra(top_bar.left_container),
-        main_window.mouse_toolbar_group,
-        main_window.btn_reset_vista,
-        criar_separador_barra(top_bar.left_container),
+        main_window.btn_zoom,
+        main_window.btn_pan,
         main_window.btn_crosshair,
         main_window.btn_reslice,
-        main_window.btn_medir,
+        main_window.btn_regua,
+        main_window.btn_elipse,
+        main_window.btn_reset_vista,
+        main_window.btn_mouse_popover,
         criar_separador_barra(top_bar.left_container),
+        main_window.btn_mip,
         main_window.btn_subtracao_ossea,
     ):
         left_lay.addWidget(widget)
@@ -357,27 +334,29 @@ def construir_toolbar(main_window: Any) -> None:
     top_bar.registrar_botoes_responsaveis(
         nivel1=[
             main_window.btn_sync_scroll,
+            main_window.btn_zoom,
+            main_window.btn_pan,
             main_window.btn_crosshair,
             main_window.btn_reslice,
-            main_window.btn_anonimizar,
+            main_window.btn_regua,
+            main_window.btn_elipse,
         ],
         nivel2=[
             main_window.btn_abrir_menu,
             main_window.btn_layout,
             main_window.btn_presets,
             main_window.btn_mip,
-            main_window.btn_medir,
             main_window.btn_subtracao_ossea,
+            main_window.btn_anonimizar,
         ],
     )
 
 
 def retraduzir_toolbar(main_window: Any) -> None:
-    """Atualiza rótulos e tooltips da toolbar superior em tempo real."""
+    """Atualiza rótulos, badges e tooltips da toolbar superior em tempo real."""
     for attr, txt_k, tip_k in (
         ("btn_abrir_menu", "btn_abrir_menu", "tip_abrir"),
         ("btn_layout", "btn_layout_menu", "btn_layout"),
-        ("btn_reslice", "btn_reslice_curto", "btn_reslice"),
         ("btn_subtracao_ossea", "btn_vascular", "btn_subtracao"),
     ):
         w = getattr(main_window, attr, None)
@@ -387,10 +366,7 @@ def retraduzir_toolbar(main_window: Any) -> None:
 
     for attr, txt_k, tip_fmt in (
         ("btn_sync_scroll", "btn_sync_curto", f"{tr('btn_sync')} (S)"),
-        ("btn_presets", "btn_presets_menu", f"{tr('btn_presets')} (1–6)"),
         ("btn_mip", "btn_mip_menu", f"{tr('btn_mip')} (M)"),
-        ("btn_crosshair", "btn_crosshair_curto", f"{tr('btn_crosshair')} (C)"),
-        ("btn_medir", "btn_medir", f"{tr('btn_regua')} (L) / {tr('btn_elipse')} (E)"),
     ):
         w = getattr(main_window, attr, None)
         if w is not None:
@@ -419,8 +395,6 @@ def retraduzir_toolbar(main_window: Any) -> None:
 
     for attr, txt in (
         ("action_abrir_zip", tr("menu_abrir_zip")),
-        ("action_regua", f"{tr('btn_regua')}  (L)"),
-        ("action_elipse", f"{tr('btn_elipse')}  (E)"),
         ("action_limpar_medidas", tr("menu_limpar_medidas")),
         ("action_subtracao_rapida", tr("subtracao_rapida")),
         ("action_subtracao_lenta", tr("subtracao_lenta")),
@@ -437,8 +411,9 @@ def retraduzir_toolbar(main_window: Any) -> None:
 
     atualizar_menu_presets_modalidade(main_window, getattr(main_window, "_modalidade_presets_ativa", "CT"))
 
-    if hasattr(main_window, "mouse_toolbar_group") and main_window.mouse_toolbar_group is not None:
-        main_window.mouse_toolbar_group.retraduzir()
+    ctrl = getattr(main_window, "mouse_tool_controller", None)
+    if ctrl is not None:
+        ctrl.retraduzir()
     if hasattr(main_window, "menu_idioma"):
         main_window.menu_idioma.setTitle(tr("btn_idioma"))
     if hasattr(main_window, "menu_sobre"):

@@ -38,3 +38,10 @@ def profiler_time(func: Callable[P, R]) -> Callable[P, R]:
         return result
 
     return wrapper
+
+
+def log_stage_timing(stage: str, elapsed_ms: float, extra: str = "") -> None:
+    """Registra tempo por etapa do pipeline DICOM (`scan`, `dedup_4d`, `decode_pixels`, etc.)."""
+    suffix = f" ({extra})" if extra else ""
+    _logger.info("[PERF] %s: %.1f ms%s", stage, float(elapsed_ms), suffix)
+

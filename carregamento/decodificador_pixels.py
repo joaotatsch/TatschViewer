@@ -2,7 +2,8 @@
 """
 Decodificação 1-pass de pixels DICOM para buffer pré-alocado (`int16` em CT; `float32` /
 `uint16` / `int32` / `int16` preservando precisão em RM/ADC/Philips ScaleSlope),
-extração de geometria/propriedades pydicom e fallback comprimido via SimpleITK/GDCM.
+fast-path via `np.frombuffer` para sintaxes Little Endian sem compressão e fallback
+comprimido via SimpleITK/GDCM.
 """
 from __future__ import annotations
 
@@ -16,9 +17,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from carregamento.mr_dtype_rescale import (
+    DECODE_SPECIFIC_TAGS,
     aplicar_rescale_array as _aplicar_rescale_array,
     converter_fatia_para_dtype,
     converter_fatia_para_int16,  # noqa: F401 (re-export)
+    decodificar_fatia_uncompressed_fast,
     escolher_dtype_volume,
     normalizar_volume_dtype,
     requer_promocao_dtype as _requer_promocao_dtype,
@@ -161,15 +164,23 @@ def decodificar_fatia_sitk_fallback(caminho: str) -> Optional[np.ndarray]:
         return None
 
 
-def decodificar_fatia_1pass(caminho: str) -> Tuple[Optional[np.ndarray], bool]:
-    """Decodifica 1 fatia DICOM em passagem única via pydicom com fallback SimpleITK/GDCM."""
+def decodificar_fatia_1pass(
+    caminho: str,
+    out: Optional[np.ndarray] = None,
+) -> Tuple[Optional[np.ndarray], bool]:
+    """Decodifica 1 fatia DICOM via fast-path `np.frombuffer` ou fallback pydicom/SimpleITK."""
     import pydicom
 
     try:
-        ds = pydicom.dcmread(caminho, force=True)
+        ds = pydicom.dcmread(caminho, force=True, specific_tags=list(DECODE_SPECIFIC_TAGS))
         tsuid = getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", None)
         is_compressed = bool(getattr(tsuid, "is_compressed", False))
         is_mr = str(getattr(ds, "Modality", "") or "").strip().upper() == "MR"
+
+        if not is_compressed:
+            fast = decodificar_fatia_uncompressed_fast(ds, is_mr=is_mr, out=out)
+            if fast is not None:
+                return fast, False
 
         try:
             raw = np.asarray(ds.pixel_array)
@@ -213,6 +224,10 @@ def carregar_arquivo_unico_ou_multiframe(
     if not is_compressed:
         try:
             ds = pydicom.dcmread(caminho, force=True)
+            fast = decodificar_fatia_uncompressed_fast(ds, is_mr=is_mr) if num_frames == 1 else None
+            if fast is not None:
+                sp, orig, dir_lps = extrair_geometria_pydicom(ds)
+                return fast[np.newaxis, :, :], sp, tuple(orig), dir_lps, False
             arr = _normalizar_multiframe_array(np.asarray(ds.pixel_array), num_frames, dtype_rgb=np.float32)
             if arr.ndim == 3 and (num_frames == 1 or arr.shape[0] == num_frames):
                 arr = _aplicar_rescale_array(arr, ds, is_mr=is_mr)
@@ -352,10 +367,14 @@ def decodificar_pilha_1pass(
         def _preencher_fatia(idx_arq: Tuple[int, str]) -> None:
             nonlocal used_compressed
             idx, arq = idx_arq
-            arr_sl, used_fb = decodificar_fatia_1pass(arq)
+            dst_slice = volume_pre[idx]
+            arr_sl, used_fb = decodificar_fatia_1pass(arq, out=dst_slice)
             if used_fb:
                 with fb_lock:
                     used_compressed = True
+            if arr_sl is dst_slice:
+                valid_mask[idx] = True
+                return
             if arr_sl is not None and arr_sl.ndim == 2 and arr_sl.shape == (rows0, cols0):
                 if _requer_promocao_dtype(arr_sl, target_dtype, is_mr=is_mr):
                     with fb_lock:
