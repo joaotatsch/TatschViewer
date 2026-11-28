@@ -5,13 +5,18 @@ import ctypes
 import atexit
 import traceback
 from typing import Any, Dict, List, Optional
-from PyQt6.QtWidgets import QMainWindow, QApplication, QMessageBox, QFileDialog, QInputDialog, QProgressDialog, QDialog, QVBoxLayout, QLabel, QDialogButtonBox, QListWidgetItem
+from PyQt6.QtWidgets import (
+    QMainWindow, QApplication, QMessageBox, QFileDialog, QInputDialog,
+    QProgressDialog, QDialog, QVBoxLayout, QLabel, QDialogButtonBox,
+    QListWidgetItem, QCheckBox,
+)
 from PyQt6.QtCore import Qt
 
 from traducoes import tr
 import traducoes
 from ui.main_window_builder import UIBuilder
 from core.thread_manager import ThreadManager
+from core.task_runner import TaskRunner
 from controladores.gerenciador_eventos_arquivos import GerenciadorEventosArquivos
 from controladores.gerenciador_processamento import GerenciadorProcessamento
 from controladores.gerenciador_ferramentas import GerenciadorFerramentas
@@ -45,6 +50,7 @@ class MainWindow(QMainWindow):
 
         # Inicializa gerenciadores centrais
         self.thread_manager = ThreadManager(self)
+        self.task_runner = TaskRunner(self)
         self.gerenciador_arquivos = GerenciadorEventosArquivos(self)
         self.gerenciador_processamento = GerenciadorProcessamento(self)
         self.gerenciador_ferramentas = GerenciadorFerramentas(self)
@@ -97,6 +103,8 @@ class MainWindow(QMainWindow):
         t_cd = getattr(self, "thread_copia_cd", None)
         if t_cd is not None and t_cd.isRunning():
             t_cd.cancelar()
+        if hasattr(self, "task_runner") and self.task_runner is not None:
+            self.task_runner.shutdown(timeout_ms=3000)
         self.thread_manager.close_all()
         self.limpar_diretorios_temporarios_cd()
         cleanup_current_session_cache()
@@ -117,6 +125,7 @@ class MainWindow(QMainWindow):
             dlg.setWindowModality(Qt.WindowModality.WindowModal)
             dlg.setAutoClose(False)
             dlg.setAutoReset(False)
+            dlg.canceled.connect(self.gerenciador_arquivos.cancelar_operacao_atual)
             dlg.show()
             self.progresso_dialog = dlg
 
@@ -125,11 +134,6 @@ class MainWindow(QMainWindow):
             return
         dlg.setMaximum(max(1, total))
         dlg.setValue(atual)
-        QApplication.processEvents()
-
-        dlg_after = self.progresso_dialog
-        if dlg_after is not None and dlg_after.wasCanceled():
-            self.gerenciador_arquivos._cancelar_operacao = True
 
     def on_progresso_exportar(self, atual, total):
         if not hasattr(self, 'progresso_dialog') or self.progresso_dialog is None:
@@ -138,6 +142,7 @@ class MainWindow(QMainWindow):
             dlg.setWindowModality(Qt.WindowModality.WindowModal)
             dlg.setAutoClose(False)
             dlg.setAutoReset(False)
+            dlg.canceled.connect(self.gerenciador_arquivos.cancelar_operacao_atual)
             dlg.show()
             self.progresso_dialog = dlg
 
@@ -146,15 +151,15 @@ class MainWindow(QMainWindow):
             return
         dlg.setMaximum(max(1, total))
         dlg.setValue(atual)
-        QApplication.processEvents()
-
-        dlg_after = self.progresso_dialog
-        if dlg_after is not None and dlg_after.wasCanceled():
-            self.gerenciador_arquivos._cancelar_operacao = True
 
     def on_fim_progresso(self):
-        if hasattr(self, 'progresso_dialog') and self.progresso_dialog is not None:
-            self.progresso_dialog.close()
+        dlg = getattr(self, 'progresso_dialog', None)
+        if dlg is not None:
+            try:
+                dlg.canceled.disconnect()
+            except Exception:
+                pass
+            dlg.close()
             self.progresso_dialog = None
 
     def on_status_mensagem(self, msg: str) -> None:
@@ -316,9 +321,12 @@ class MainWindow(QMainWindow):
         serie_ativa = next((s for s in self.series_carregadas if s["SeriesID"] == series_id), None)
 
         msg_box = QMessageBox(self)
-        msg_box.setWindowTitle("Exportar Séries Anonimizadas")
+        msg_box.setWindowTitle("Exportar Séries Anonimizadas (DICOM PS3.15)")
         msg_box.setText("Deseja anonimizar apenas a série ativa ou TODAS as séries deste diretório?")
         msg_box.setIcon(QMessageBox.Icon.Question)
+        chk_preservar_uids = QCheckBox("Preservar UIDs originais (padrão desmarcado: regenerar UIDs PS3.15)")
+        chk_preservar_uids.setChecked(False)
+        msg_box.setCheckBox(chk_preservar_uids)
         btn_ativa = msg_box.addButton("Apenas Série Ativa", QMessageBox.ButtonRole.ActionRole)
         btn_todas = msg_box.addButton("Todas as Séries", QMessageBox.ButtonRole.ActionRole)
         btn_cancelar = msg_box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
@@ -329,6 +337,7 @@ class MainWindow(QMainWindow):
             return
 
         exportar_todas = (escolha == btn_todas)
+        preservar_uids = chk_preservar_uids.isChecked()
 
         diretorio_destino = QFileDialog.getExistingDirectory(
             self, 
@@ -338,7 +347,12 @@ class MainWindow(QMainWindow):
             return
 
         series_alvo = self.series_carregadas if exportar_todas else ([serie_ativa] if serie_ativa is not None else [])
-        self.gerenciador_arquivos.anonimizar_e_exportar(series_alvo, diretorio_destino, exportar_todas)
+        self.gerenciador_arquivos.anonimizar_e_exportar(
+            series_alvo,
+            diretorio_destino,
+            exportar_todas,
+            preservar_uids=preservar_uids,
+        )
 
     def popular_lista_series_ui(self, series):
         self.list_series.clear()

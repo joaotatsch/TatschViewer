@@ -1,6 +1,7 @@
 """
 Módulo principal para coordenação de carregamento de arquivos DICOM.
 """
+import logging
 from PyQt6.QtCore import QObject
 import SimpleITK as sitk
 import numpy as np
@@ -8,6 +9,8 @@ import vtk
 
 from .carregamento_dicom import CarregadorDicom
 from .carregamento_pastas_dicom import CarregadorPastasDicom
+
+logger = logging.getLogger(__name__)
 
 class CoordenadorCarregamento(QObject):
     """
@@ -41,7 +44,11 @@ class CoordenadorCarregamento(QObject):
         # 2. Mecanismo 'Force-Reload': Se o UID processado não bater com o solicitado, força a decodificação DICOM original
         uid_processado = propriedades.get("SeriesInstanceUID", "")
         if not ignorar_cache and uid_solicitado and uid_processado and uid_processado != uid_solicitado:
-            print(f"[FORCE-RELOAD] UID processado ({uid_processado}) não bate com solicitado ({uid_solicitado}). Recarregando e forçando bypass do cache!")
+            logger.warning(
+                "[FORCE-RELOAD] UID processado (%s) diverge do solicitado (%s). Forçando bypass do cache.",
+                uid_processado,
+                uid_solicitado,
+            )
             vtk_image, sitk_image, np_array, propriedades = self.carregador_dicom.carregar_serie(caminho_serie, series_id, ignorar_cache=True)
             
         # 3. Anexa informações dinamicamente no vtk_image para auditoria subsequente

@@ -47,12 +47,59 @@ def _remover_diretorio_seguro(caminho: str) -> None:
 _ALLOWED_TECHNICAL_META_KEYS = frozenset(
     {
         "SeriesInstanceUID",
+        "FrameOfReferenceUID",
         "Modality",
         "WindowCenter",
         "WindowWidth",
         "SequenceType",
     }
 )
+
+DEFAULT_MAX_SESSION_CACHE_BYTES: int = 2 * 1024 * 1024 * 1024  # 2 GB por sessão
+
+
+def enforce_session_cache_quota(max_bytes: int = DEFAULT_MAX_SESSION_CACHE_BYTES) -> int:
+    """
+    Evita lotação do disco temporário removendo pares (.raw/.json) mais antigos
+    na pasta de volumes da sessão caso o uso ultrapasse `max_bytes`.
+    Retorna a quantidade de pares removidos.
+    """
+    vol_dir = get_session_volumes_dir()
+    try:
+        raw_entries = [
+            e for e in os.scandir(vol_dir) if e.is_file() and e.name.endswith(".raw")
+        ]
+    except OSError:
+        return 0
+
+    infos = []
+    total_bytes = 0
+    for e in raw_entries:
+        try:
+            st = e.stat()
+            total_bytes += st.st_size
+            infos.append((st.st_mtime, st.st_size, e.path))
+        except OSError:
+            continue
+
+    if total_bytes <= max_bytes:
+        return 0
+
+    infos.sort(key=lambda item: item[0])  # mais antigos primeiro
+    removed = 0
+    for _mtime, sz, raw_path in infos:
+        if total_bytes <= max_bytes:
+            break
+        json_path = raw_path[:-4] + ".json"
+        for p in (raw_path, json_path):
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except OSError:
+                pass
+        total_bytes -= sz
+        removed += 1
+    return removed
 
 
 def _is_pid_running(pid: int) -> bool:

@@ -1,11 +1,15 @@
 # -*- coding: utf-8 -*-
+import logging
 from typing import Any, Callable, Dict, List, Optional
 from PyQt6.QtCore import QObject
 import vtk
 
+from core.task_runner import TaskContext, TaskRunner
 from .navegacao_2d import Navegador2D
 from .navegacao_3d import Navegador3D
 from .filtros_eventos import FiltroEventosDicom, FiltroEventosDicom3D
+
+logger = logging.getLogger(__name__)
 
 class CoordenadorNavegacao(QObject):
     """
@@ -135,51 +139,82 @@ class CoordenadorNavegacao(QObject):
         quadrante.interactor.GetRenderWindow().Render()
 
     def aplicar_bisturi(self, cortar_fora: bool = False) -> None:
-        """Coleta os pontos, repassa ao OperadorBisturi e atualiza mappers."""
+        """Coleta os pontos, executa o OperadorBisturi via TaskRunner (assíncrono) e atualiza mappers."""
         if not hasattr(self, 'pontos_corte') or len(self.pontos_corte) < 3:
             return
-            
+        if self.navegador_3d.volume_ator is None or self.renderer_corte is None:
+            return
+
         if not hasattr(self, 'volume_original_bisturi'):
-            import vtk
             self.volume_original_bisturi = vtk.vtkImageData()
             self.volume_original_bisturi.DeepCopy(self.navegador_3d.volume_ator.GetMapper().GetInput())
-            
+
         from manipulacao_da_imagem.bisturi import OperadorBisturi
+
         volume_atual = self.navegador_3d.volume_ator.GetMapper().GetInput()
-        operador = OperadorBisturi(volume_atual)
-        
-        # Executa o corte adaptando o valor de fundo à modalidade (0 para MR, -1024 para CT)
         win = self.parent()
         prop_dicom = getattr(win, "_prop_dicom_ref", None) if win else None
         is_mr = isinstance(prop_dicom, dict) and prop_dicom.get("Modality", "") == "MR"
         bg_val = 0 if is_mr else -1024
-
         manter_interior = cortar_fora
+        pontos_snapshot = list(self.pontos_corte)
+        renderer_snapshot = self.renderer_corte
+
+        def _finalizar_corte(novo_volume: Any) -> None:
+            if win and hasattr(win, "on_cursor_espera"):
+                win.on_cursor_espera(False)
+            if novo_volume is None:
+                return
+            self.navegador_2d.update_volume_data(novo_volume)
+            self.navegador_3d.update_volume_data(novo_volume)
+            for filtro in self.filtros_eventos.values():
+                if hasattr(filtro, 'bisturi_actor'):
+                    if hasattr(filtro, 'interactor') and filtro.interactor:
+                        renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
+                        if renderer and renderer.HasViewProp(filtro.bisturi_actor):
+                            renderer.RemoveActor(filtro.bisturi_actor)
+                        filtro.interactor.GetRenderWindow().Render()
+            if win and hasattr(win, "on_status_mensagem"):
+                win.on_status_mensagem("Corte 3D (Bisturi) aplicado com sucesso.")
+
+        runner = getattr(win, "task_runner", None) if win else None
+        if isinstance(runner, TaskRunner):
+            if win and hasattr(win, "on_cursor_espera"):
+                win.on_cursor_espera(True)
+            if win and hasattr(win, "on_status_mensagem"):
+                win.on_status_mensagem("Aplicando corte volumétrico 3D (Bisturi)...")
+
+            # Extração da câmera ocorre na main thread (OpenGL/renderer) antes do worker CPU
+            operador = OperadorBisturi(volume_atual)
+            poly_extrudado = operador.preparar_geometria_corte(pontos_snapshot, renderer_snapshot)
+
+            def _worker_bisturi(ctx: TaskContext) -> Any:
+                ctx.check_cancelled()
+                return operador.aplicar_stencil_extrudado(
+                    poly_extrudado, manter_interior=manter_interior, background_value=bg_val
+                )
+
+            def _on_bisturi_err(err: str) -> None:
+                logger.error("Erro no corte 3D do Bisturi: %s", err)
+                if win and hasattr(win, "on_cursor_espera"):
+                    win.on_cursor_espera(False)
+                if win and hasattr(win, "on_status_mensagem"):
+                    win.on_status_mensagem(f"Erro ao aplicar bisturi: {err}")
+
+            handle = runner.submit(_worker_bisturi, name="bisturi_3d_cut")
+            handle.signals.finished.connect(_finalizar_corte)
+            handle.signals.error.connect(_on_bisturi_err)
+            return
+
+        # Fallback síncrono (ex.: testes isolados sem TaskRunner)
+        operador = OperadorBisturi(volume_atual)
         novo_volume = operador.cortar(
-            self.pontos_corte, 
-            self.renderer_corte, 
+            pontos_snapshot,
+            renderer_snapshot,
             manter_interior,
             background_value=bg_val,
         )
-        
-        import time
-        t_inicio = time.time()
-        
-        # Atualiza todos os renderizadores
-        self.navegador_2d.update_volume_data(novo_volume)
-        self.navegador_3d.update_volume_data(novo_volume)
-        
-        # Oculta o ator do bisturi e renderiza
-        for filtro in self.filtros_eventos.values():
-            if hasattr(filtro, 'bisturi_actor'):
-                if hasattr(filtro, 'interactor') and filtro.interactor:
-                    renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
-                    if renderer and renderer.HasViewProp(filtro.bisturi_actor):
-                        renderer.RemoveActor(filtro.bisturi_actor)
-                    filtro.interactor.GetRenderWindow().Render()
-                    
-        t_fim = time.time()
-        print(f"[PROFILING BISTURI] 5. Atualização da Engine 3D (GPU Rebuild): {t_fim - t_inicio:.4f}s")
+        _finalizar_corte(novo_volume)
         
     def resetar_bisturi(self) -> None:
         """Restaura o volume original do exame."""
