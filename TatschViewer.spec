@@ -33,6 +33,7 @@ HIDDEN_IMPORTS = [
     'PyQt6',
     'PyQt6.QtCore',
     'PyQt6.QtGui',
+    'PyQt6.QtSvg',
     'PyQt6.QtWidgets',
     'ui',
     'ui.custom_widgets',

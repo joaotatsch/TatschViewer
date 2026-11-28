@@ -21,7 +21,6 @@ __all__ = [
     "QSS_DIALOGO_CLINICO",
     "QSS_PILULA_CONTEXTUAL",
     "QSS_SCROLLBAR_VIEWPORT",
-    "HTML_DICAS_NAVEGACAO",
     "HTML_ATALHOS_CLINICOS",
 ]
 
@@ -64,7 +63,7 @@ QToolBar {
     background-color: #14181f;
     border-bottom: 1px solid #252c38;
     spacing: 2px;
-    padding: 3px 5px;
+    padding: 2px 2px;
 }
 QToolBar::separator {
     background-color: #2b3342;
@@ -360,35 +359,6 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
     background: none;
 }
 """
-
-HTML_DICAS_NAVEGACAO = (
-    "<table width='100%' align='center' cellpadding='14' style='border-collapse: collapse;'>"
-    "<tr>"
-    "<td width='50%' valign='top' style='border-right: 1px solid #2f3848;'>"
-    "<h3 align='center' style='color: #00a8ff;'>Navegação 2D (MPR)</h3>"
-    "<ul style='line-height: 1.6;'>"
-    "<li><b>Botão Esquerdo:</b> Janelamento sincronizado (<b>Shift</b> = individual)</li>"
-    "<li><b>Scroll / ↑ ↓ / PgUp PgDn:</b> Navegar entre fatias (1 ou 10 fatias)</li>"
-    "<li><b>Botão do Meio (ou P):</b> Mover a Imagem (Pan)</li>"
-    "<li><b>Botão Direito (ou Z):</b> Zoom In / Out</li>"
-    "<li><b>Duplo-Clique / Espaço:</b> Maximizar / Restaurar Viewport</li>"
-    "<li><b>Tecla C:</b> Crosshair sincronizado 2D/3D</li>"
-    "</ul>"
-    "</td>"
-    "<td width='50%' valign='top'>"
-    "<h3 align='center' style='color: #ff6b6b;'>Navegação 3D &amp; Atalhos</h3>"
-    "<ul style='line-height: 1.6;'>"
-    "<li><b>Botão Esquerdo (3D):</b> Rotacionar volume</li>"
-    "<li><b>Shift + Esquerdo (3D):</b> Janelamento / Transparência 3D</li>"
-    "<li><b>1–6:</b> Presets rápidos (Cérebro, AVC, Hemorragia, Angio, Osso, Pulmão)</li>"
-    "<li><b>M / S / O / Tab:</b> MIP · Sync Scroll · Overlays · Painel de Séries</li>"
-    "<li><b>L / E / R / Esc:</b> Régua · Elipse ROI · Reset Câmera · Cancelar</li>"
-    "<li><b>? :</b> Abrir guia rápido completo de atalhos</li>"
-    "</ul>"
-    "</td>"
-    "</tr>"
-    "</table>"
-)
 
 HTML_ATALHOS_CLINICOS = """
 <h2 style="color:#00a8ff; margin-bottom:8px;">Atalhos Clínicos — TatschViewer 2.0</h2>

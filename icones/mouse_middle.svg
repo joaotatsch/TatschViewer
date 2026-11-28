@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <defs>
+    <clipPath id="mouse-body-m">
+      <rect x="5" y="2.5" width="14" height="19" rx="7" ry="7"/>
+    </clipPath>
+  </defs>
+  <!-- Corpo base sutil -->
+  <rect x="5" y="2.5" width="14" height="19" rx="7" ry="7" fill="#18212e"/>
+  <!-- Divisórias -->
+  <line x1="12" y1="2.5" x2="12" y2="11.5" stroke="#dbe4f0" stroke-width="1.5"/>
+  <line x1="5" y1="11.5" x2="19" y2="11.5" stroke="#dbe4f0" stroke-width="1.5"/>
+  <!-- Contorno externo nítido -->
+  <rect x="5" y="2.5" width="14" height="19" rx="7" ry="7" fill="none" stroke="#dbe4f0" stroke-width="1.7"/>
+  <!-- Botão do meio / scroll preenchido em verde #10b981 -->
+  <rect x="9.8" y="4.5" width="4.4" height="6.2" rx="2.2" fill="#10b981" stroke="#ecfdf5" stroke-width="1.2"/>
+</svg>

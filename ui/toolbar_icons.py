@@ -7,12 +7,51 @@ em todos os botões, eliminando ícones PNG de baixo contraste (como o antigo `L
 """
 from __future__ import annotations
 
-from typing import Callable, Dict
+import os
+import sys
+from typing import Callable, Dict, Optional
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 _ICON_CACHE: Dict[str, QIcon] = {}
+
+
+def _resolver_caminho_icone(nome_arquivo: str) -> Optional[str]:
+    """Localiza arquivo de ícone em `icones/` tanto em execução local quanto no bundle PyInstaller."""
+    bases = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bases.append(str(meipass))
+    bases.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    bases.append(os.getcwd())
+    for base in bases:
+        cand = os.path.join(base, "icones", nome_arquivo)
+        if os.path.exists(cand):
+            return cand
+    return None
+
+
+def _render_svg_file(svg_filename: str, size: int = 40) -> Optional[QIcon]:
+    """Renderiza um ícone SVG real em pixmap HiDPI 2x via `QtSvg`, com fallback seguro."""
+    caminho = _resolver_caminho_icone(svg_filename)
+    if not caminho:
+        return None
+    try:
+        from PyQt6.QtSvg import QSvgRenderer
+
+        renderer = QSvgRenderer(caminho)
+        if not renderer.isValid():
+            return None
+        pix = QPixmap(size, size)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        renderer.render(p, QRectF(0, 0, float(size), float(size)))
+        p.end()
+        return QIcon(pix)
+    except Exception:
+        return None
 
 
 def _render_icon(draw_fn: Callable[[QPainter, QColor, QColor], None], size: int = 40) -> QIcon:
@@ -237,6 +276,57 @@ def _draw_mouse(p: QPainter, fg: QColor, accent: QColor) -> None:
     p.drawLine(QPointF(12.0, 5.8), QPointF(12.0, 8.6))
 
 
+def _draw_mouse_button(p: QPainter, fg: QColor, highlight: QColor, lado: str) -> None:
+    """Fallback QPainter equivalente aos SVGs `icones/mouse_{left,middle,right}.svg`."""
+    body = QPainterPath()
+    body.addRoundedRect(QRectF(5.0, 2.5, 14.0, 19.0), 7.0, 7.0)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(QColor("#18212e")))
+    p.drawPath(body)
+
+    if lado in ("left", "right"):
+        p.save()
+        p.setClipPath(body)
+        p.setBrush(QBrush(highlight))
+        rx = 5.0 if lado == "left" else 12.0
+        p.drawRect(QRectF(rx, 2.5, 7.0, 9.0))
+        p.restore()
+
+    p.setPen(_pen(fg, 1.5))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawLine(QPointF(12.0, 2.5), QPointF(12.0, 11.5))
+    p.drawLine(QPointF(5.0, 11.5), QPointF(19.0, 11.5))
+    p.setPen(_pen(fg, 1.7))
+    p.drawPath(body)
+
+    if lado == "middle":
+        p.setPen(_pen(QColor("#ecfdf5"), 1.2))
+        p.setBrush(QBrush(highlight))
+        p.drawRoundedRect(QRectF(9.8, 4.5, 4.4, 6.2), 2.2, 2.2)
+    else:
+        p.setPen(_pen(fg, 1.2))
+        p.setBrush(QBrush(QColor("#0f1520")))
+        p.drawRoundedRect(QRectF(10.7, 5.2, 2.6, 4.6), 1.3, 1.3)
+
+
+def _draw_mouse_left(p: QPainter, fg: QColor, _accent: QColor) -> None:
+    _draw_mouse_button(p, fg, QColor("#00a8ff"), "left")
+
+
+def _draw_mouse_middle(p: QPainter, fg: QColor, _accent: QColor) -> None:
+    _draw_mouse_button(p, fg, QColor("#10b981"), "middle")
+
+
+def _draw_mouse_right(p: QPainter, fg: QColor, _accent: QColor) -> None:
+    _draw_mouse_button(p, fg, QColor("#f59e0b"), "right")
+
+
+_SVG_FILES: Dict[str, str] = {
+    "mouse_left": "mouse_left.svg",
+    "mouse_middle": "mouse_middle.svg",
+    "mouse_right": "mouse_right.svg",
+}
+
 _DRAWERS: Dict[str, Callable[[QPainter, QColor, QColor], None]] = {
     "open": _draw_open,
     "layout": _draw_layout,
@@ -254,12 +344,21 @@ _DRAWERS: Dict[str, Callable[[QPainter, QColor, QColor], None]] = {
     "vascular": _draw_vascular,
     "anonymize": _draw_anonymize,
     "mouse": _draw_mouse,
+    "mouse_left": _draw_mouse_left,
+    "mouse_middle": _draw_mouse_middle,
+    "mouse_right": _draw_mouse_right,
 }
 
 
 def obter_icone_toolbar(nome: str) -> QIcon:
-    """Retorna um `QIcon` vetorial nítido e cacheado para o identificador fornecido."""
+    """Retorna um `QIcon` vetorial nítido e cacheado (SVG quando disponível, com fallback QPainter)."""
     if nome not in _ICON_CACHE:
+        svg_name = _SVG_FILES.get(nome)
+        if svg_name is not None:
+            svg_icon = _render_svg_file(svg_name)
+            if svg_icon is not None and not svg_icon.isNull():
+                _ICON_CACHE[nome] = svg_icon
+                return _ICON_CACHE[nome]
         drawer = _DRAWERS.get(nome)
         if drawer is None:
             return QIcon()

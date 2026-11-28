@@ -8,7 +8,11 @@ from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 from core.protocols import ViewerShellProtocol
 from core.render_scheduler import RenderScheduler
 from core.task_runner import TaskContext, TaskRunner
-from exibicao.hardware_profile import detect_hardware_profile
+from exibicao.hardware_profile import (
+    detect_hardware_profile,
+    get_active_hardware_profile,
+    is_profile_pending,
+)
 from .navegacao_2d import Navegador2D
 from .navegacao_3d import Navegador3D
 from .filtros_eventos import FiltroEventosDicom, FiltroEventosDicom3D
@@ -232,10 +236,16 @@ class CoordenadorNavegacao(QObject):
         self.operador_crosshair = OperadorCrosshair()
         self.operador_crosshair.inicializar(todos_renderers)
 
-        # 5. Renderiza apenas os quadrantes fisicamente visíveis
+        # 5. Renderiza apenas os quadrantes fisicamente visíveis e sonda GPU com contexto OpenGL já ativo
+        primeiro_rw_renderizado: Any = None
         for quadrante in quadrantes_interactors.values():
             if not quadrante.isHidden() and quadrante.interactor and quadrante.interactor.GetRenderWindow():
-                quadrante.interactor.GetRenderWindow().Render()
+                rw = quadrante.interactor.GetRenderWindow()
+                rw.Render()
+                if primeiro_rw_renderizado is None:
+                    primeiro_rw_renderizado = rw
+        if primeiro_rw_renderizado is not None and is_profile_pending(get_active_hardware_profile()):
+            detect_hardware_profile(primeiro_rw_renderizado)
 
     def alternar_modo_navegacao(self, modo: str) -> None:
         """
@@ -264,7 +274,11 @@ class CoordenadorNavegacao(QObject):
         quadrante.coordenador_local = self
         
         self.navegador_2d.inicializar_orientadores(quadrante.interactor, nome_visao)
-        quadrante.interactor.GetRenderWindow().Render()
+        rw = quadrante.interactor.GetRenderWindow()
+        if rw is not None:
+            rw.Render()
+            if is_profile_pending(get_active_hardware_profile()):
+                detect_hardware_profile(rw)
 
     def aplicar_bisturi(self, cortar_fora: bool = False) -> None:
         """Coleta os pontos, executa o OperadorBisturi via TaskRunner (assíncrono) e atualiza mappers."""

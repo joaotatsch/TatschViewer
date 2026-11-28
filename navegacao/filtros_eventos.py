@@ -413,7 +413,7 @@ class FiltroEventosDicom(QObject):
                 if rnd and rnd.GetRenderWindow():
                     try:
                         rnd.ResetCameraClippingRange()
-                        rnd.GetRenderWindow().Render()
+                        self._agendar_render(rnd.GetRenderWindow())
                     except Exception:
                         pass
 

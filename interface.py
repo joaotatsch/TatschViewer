@@ -195,9 +195,30 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
+        from PyQt6.QtCore import QTimer
         from ui.textos_e_estilos import aplicar_barra_titulo_escura_windows
 
         aplicar_barra_titulo_escura_windows(self)
+        top_bar = getattr(self, "top_bar_container", None)
+        if top_bar is not None and hasattr(top_bar, "atualizar_densidade"):
+            top_bar.atualizar_densidade(self.width())
+        if not getattr(self, "_hw_probe_agendado", False):
+            self._hw_probe_agendado = True
+            QTimer.singleShot(120, self._sondar_hardware_pos_show)
+
+    def _sondar_hardware_pos_show(self) -> None:
+        if self.isHidden():
+            return
+        try:
+            self._sondar_hardware_ativo()
+        except Exception:
+            pass
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        top_bar = getattr(self, "top_bar_container", None)
+        if top_bar is not None and hasattr(top_bar, "atualizar_densidade"):
+            top_bar.atualizar_densidade(self.width())
 
     def mostrar_ajuda_unificada(self, aba_inicial: int = 0) -> None:
         from PyQt6.QtWidgets import (
@@ -209,12 +230,11 @@ class MainWindow(QMainWindow):
             QTextBrowser,
             QWidget,
         )
-        from ui.custom_widgets import LabelImagemResponsiva
         from ui.textos_e_estilos import QSS_DIALOGO_CLINICO, aplicar_barra_titulo_escura_windows
 
         dialog = QDialog(self)
         dialog.setWindowTitle(tr("menu_ajuda_unificada"))
-        dialog.resize(740, 560)
+        dialog.resize(740, 540)
         dialog.setStyleSheet(QSS_DIALOGO_CLINICO)
         aplicar_barra_titulo_escura_windows(dialog)
 
@@ -234,20 +254,7 @@ class MainWindow(QMainWindow):
         lay_at.addWidget(scroll_at)
         tabs.addTab(tab_atalhos, tr("tab_atalhos"))
 
-        # Aba 2: Dicas de Navegação (2D / 3D)
-        tab_dicas = QWidget(tabs)
-        lay_di = QVBoxLayout(tab_dicas)
-        imagem_boas_vindas = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icones", "tela_boas_vindas.png")
-        label_imagem = LabelImagemResponsiva(tab_dicas, imagem_boas_vindas)
-        lay_di.addWidget(label_imagem, 1)
-        label_texto = QLabel(tr("label_dicas_navegacao"))
-        label_texto.setWordWrap(True)
-        label_texto.setTextFormat(Qt.TextFormat.RichText)
-        label_texto.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay_di.addWidget(label_texto)
-        tabs.addTab(tab_dicas, tr("tab_dicas"))
-
-        # Aba 3: Guia das Ferramentas
+        # Aba 2: Guia das Ferramentas
         tab_guia = QWidget(tabs)
         lay_gu = QHBoxLayout(tab_guia)
         lista_topicos = QListWidget(tab_guia)
@@ -301,9 +308,6 @@ class MainWindow(QMainWindow):
         layout.addLayout(rodape)
         dialog.exec()
 
-    def mostrar_dicas_navegacao(self) -> None:
-        self.mostrar_ajuda_unificada(aba_inicial=1)
-
     def mostrar_configuracao_navegacao(self) -> None:
         from ui.navigation_settings_dialog import NavigationSettingsDialog
 
@@ -313,36 +317,93 @@ class MainWindow(QMainWindow):
     def mostrar_atalhos_clinicos(self) -> None:
         self.mostrar_ajuda_unificada(aba_inicial=0)
 
-    def mostrar_diagnostico_hardware(self) -> None:
-        from exibicao.hardware_profile import get_active_hardware_profile
-        from ui.textos_e_estilos import QSS_DIALOGO_CLINICO, aplicar_barra_titulo_escura_windows
+    def _sondar_hardware_ativo(self) -> Any:
+        from exibicao.hardware_profile import (
+            detect_hardware_profile,
+            get_active_hardware_profile,
+            is_profile_pending,
+        )
 
         prof = get_active_hardware_profile()
-        cache_stats = self.memory_cache.stats()
-        sched_stats = self.render_scheduler.stats()
+        if not is_profile_pending(prof):
+            return prof
+
+        # 1. Tenta ler do primeiro viewport VTK visível com RenderWindow ativo
+        coord_exib = getattr(self, "coordenador_exibicao", None)
+        lay = getattr(coord_exib, "widget_layout_ativo", None) if coord_exib is not None else None
+        for quad in getattr(lay, "visoes", {}).values():
+            if not quad.isHidden() and getattr(quad, "interactor", None) is not None:
+                rw = quad.interactor.GetRenderWindow()
+                if rw is not None:
+                    prof = detect_hardware_profile(rw)
+                    if not is_profile_pending(prof):
+                        return prof
+
+        # 2. Fallback ativo via QOffscreenSurface + QOpenGLContext (funciona antes de abrir um exame!)
+        return detect_hardware_profile(None, force_qt_probe=True)
+
+    def mostrar_diagnostico_hardware(self) -> None:
+        from PyQt6.QtWidgets import QHBoxLayout, QPushButton
+        from exibicao.hardware_profile import (
+            abrir_configuracoes_graficas_windows,
+            analyze_hybrid_gpu_status,
+            detect_system_gpus,
+        )
+        from ui.textos_e_estilos import QSS_DIALOGO_CLINICO, aplicar_barra_titulo_escura_windows
+
+        prof = self._sondar_hardware_ativo()
+        system_gpus = detect_system_gpus()
+        hybrid = analyze_hybrid_gpu_status(prof, system_gpus)
+
+        cache_ativo = self.cache_series if isinstance(self.cache_series, MemoryBudgetCache) else self.memory_cache
+        cache_stats = cache_ativo.stats()
+        coord_nav = getattr(self, "coordenador_navegacao", None)
+        sched_ativo = getattr(coord_nav, "render_scheduler", None) or self.render_scheduler
+        sched_stats = sched_ativo.stats()
 
         used_mb = cache_stats.used_bytes / (1024 * 1024)
         max_mb = cache_stats.max_bytes / (1024 * 1024)
         sys_free_gb = cache_stats.system_available_bytes / (1024 * 1024 * 1024)
+        cache_detalhe = (
+            f"{used_mb:.1f} MB / {max_mb:.0f} MB ({cache_stats.entries} série(s), {cache_stats.pinned_count} pinada(s))"
+            if cache_stats.entries > 0
+            else f"0.0 MB / {max_mb:.0f} MB (nenhuma série em RAM)"
+        )
+        gpus_str = " · ".join(hybrid.system_gpus) if hybrid.system_gpus else prof.gl_renderer
+
+        aviso_optimus_html = ""
+        if hybrid.is_hybrid_suboptimal:
+            aviso_optimus_html = (
+                "<div style='margin-top:10px; padding:10px 12px; background-color:rgba(245, 158, 11, 0.14); "
+                "border:1px solid #f59e0b; border-radius:6px; color:#fde68a; font-size:12px;'>"
+                f"<b>⚠️ Gráficos Híbridos (NVIDIA Optimus / Switchable):</b> GPU dedicada <b>{hybrid.recommended_gpu}</b> "
+                "detectada no sistema, mas o contexto OpenGL está rodando na GPU integrada.<br/>"
+                "Para máximo desempenho em reconstrução 3D e volume rendering, abra as "
+                "<b>Configurações Gráficas do Windows</b> e defina <code>TatschViewer.exe</code> como "
+                "<b>Alto Desempenho</b>."
+                "</div>"
+            )
 
         html = (
             "<h3 style='color:#00a8ff; margin-bottom:6px;'>Diagnóstico de Hardware &amp; Desempenho</h3>"
             "<table width='100%' cellpadding='5' style='border-collapse:collapse; font-size:12px;'>"
             f"<tr><td><b>Perfil Ativo (Tier):</b></td><td><b>{prof.tier.value}</b></td></tr>"
-            f"<tr><td><b>GPU / OpenGL Renderer:</b></td><td>{prof.gl_renderer}</td></tr>"
+            f"<tr><td><b>GPU Ativa (OpenGL):</b></td><td>{prof.gl_renderer}</td></tr>"
+            f"<tr><td><b>GPUs Detectadas no Sistema:</b></td><td>{gpus_str}</td></tr>"
             f"<tr><td><b>Vendor / Versão OpenGL:</b></td><td>{prof.gl_vendor} ({prof.gl_version})</td></tr>"
             f"<tr><td><b>Direct Rendering:</b></td><td>{'Sim' if prof.is_direct else 'Não (Software Fallback)'}</td></tr>"
             f"<tr><td><b>3D SampleDistance / FXAA / AAFrames:</b></td><td>{prof.sample_distance} · FXAA={'On' if prof.use_fxaa else 'Off'} · AAFrames={prof.aa_frames}</td></tr>"
             "<tr><td colspan='2'><hr style='border:1px solid #2b3342;'/></td></tr>"
-            f"<tr><td><b>MemoryBudgetCache (RAM):</b></td><td>{used_mb:.1f} MB / {max_mb:.0f} MB ({cache_stats.entries} série(s), {cache_stats.pinned_count} pinada(s))</td></tr>"
+            f"<tr><td><b>MemoryBudgetCache (RAM):</b></td><td>{cache_detalhe}</td></tr>"
             f"<tr><td><b>RAM Livre no Sistema:</b></td><td>{sys_free_gb:.2f} GB</td></tr>"
             f"<tr><td><b>RenderScheduler (60 Hz):</b></td><td>{sched_stats.requests} req · {sched_stats.renders_executed} renders · {sched_stats.coalesced_saves} coalescidos</td></tr>"
             "</table>"
+            + aviso_optimus_html
         )
 
         dialog = QDialog(self)
         dialog.setWindowTitle(tr("lbl_diag_hw_titulo"))
-        dialog.resize(580, 360)
+        dialog.resize(620, 440 if hybrid.is_hybrid_suboptimal else 370)
         dialog.setStyleSheet(QSS_DIALOGO_CLINICO)
         aplicar_barra_titulo_escura_windows(dialog)
         layout = QVBoxLayout(dialog)
@@ -350,9 +411,22 @@ class MainWindow(QMainWindow):
         lbl.setWordWrap(True)
         lbl.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(lbl, 1)
+
+        rodape = QHBoxLayout()
+        if hybrid.is_hybrid_suboptimal and sys.platform == "win32":
+            btn_gfx = QPushButton(tr("btn_abrir_config_grafica_win"), dialog)
+            btn_gfx.setStyleSheet(
+                "QPushButton { background-color: #b45309; color: #ffffff; border: 1px solid #f59e0b; "
+                "border-radius: 5px; padding: 6px 12px; font-weight: 700; }"
+                "QPushButton:hover { background-color: #d97706; }"
+            )
+            btn_gfx.clicked.connect(abrir_configuracoes_graficas_windows)
+            rodape.addWidget(btn_gfx)
+        rodape.addStretch(1)
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
         btns.accepted.connect(dialog.accept)
-        layout.addWidget(btns)
+        rodape.addWidget(btns)
+        layout.addLayout(rodape)
         dialog.exec()
 
     def abrir_pasta_dialog(self) -> None:

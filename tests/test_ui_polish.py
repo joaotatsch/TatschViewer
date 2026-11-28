@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-Testes automatizados de regressão do polimento UX/UI clínico e controle de mouse em primeira classe:
+Testes automatizados de regressão do polimento UX/UI clínico:
 - Zero warnings `Could not parse stylesheet` durante inicialização, popover de mouse e trocas de layout
-- Grupo interativo de Navegação por Mouse na toolbar (`Esq`/`Dir`/`Meio` + popover `[🖱️ ▾]`),
-  persistência em `navigation_bindings.json`, propagação ao vivo em `ViewerStore` e `FiltroEventosDicom`,
-  e atualização automática da pílula `Esq` ao ativar `Régua`/`Mira`
-- Remoção da barra de status inferior e do rodapé redundante do Study Browser, rótulos limpos (`Sync`/`Mira`),
-  menu `⋮` enxuto e toolbar cabendo confortavelmente em 1366×768
-- HUD 3-up com fundo semitransparente + sombra, sem duplicação no topo-direito de Coronal/Sagital,
-  limpeza de `HU` no `QEvent.Type.Leave`, e enquadramento 2D com margem de ~10%
+- 3 ícones SVG de silhueta de mouse (`mouse_left`, `mouse_middle`, `mouse_right`) sem prefixos `Esq:/Dir:/Meio:`
+- Remoção completa das "Dicas de Navegação" e da imagem `icones/tela_boas_vindas.png`
+- Sondagem real de OpenGL (`probe_opengl_with_qt` / `detect_hardware_profile`) e detecção de GPU híbrida (NVIDIA Optimus)
+- Toolbar responsiva mantendo `Anonimizar` e `⋮` sempre visíveis em janelas não maximizadas (`1100x720`, `1024x700`)
+- Mudança direta de `Esq`/`Dir`/`Meio` pela toolbar atualizando `ViewerStore`, JSON e `FiltroEventosDicom`,
+  atualização automática ao ativar `Régua`/`Mira`, limpeza de `HU` no `LeaveEvent` e margem de ~10% no 2D
 - Study Browser com cabeçalho sem truncar data `DD/MM/AAAA`, agrupamento único e scrollbar escura
 """
 from __future__ import annotations
@@ -19,18 +18,29 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-from PyQt6.QtCore import QEvent, QMessageLogContext, QObject, QPointF, Qt, QtMsgType, qInstallMessageHandler
+from PyQt6.QtCore import QEvent, QMessageLogContext, QObject, QPoint, QPointF, Qt, QtMsgType, qInstallMessageHandler
 from PyQt6.QtWidgets import QApplication, QStatusBar
 from vtkmodules.vtkRenderingCore import vtkRenderer
 
+import ui.textos_e_estilos as textos_e_estilos
 from core.navigation_bindings import load_navigation_config, preset_config
-from core.viewer_store import ViewerStore
 from core.volume_bridge import VolumeGeometry, numpy_to_vtk_image
 from core.vtk_bootstrap import bootstrap_vtk_factories
 from exibicao.formatador_hud import calcular_max_chars_hud
+from exibicao.hardware_profile import (
+    PENDING_RENDERER_LABEL,
+    HardwareTier,
+    analyze_hybrid_gpu_status,
+    build_profile_for_tier,
+    detect_hardware_profile,
+    detect_system_gpus,
+    is_profile_pending,
+    set_active_hardware_profile,
+)
 from exibicao.layout_4_up import Layout4Up
 from navegacao.coordenador import CoordenadorNavegacao
 from navegacao.filtros_eventos import FiltroEventosDicom
+from traducoes import _tradutor_global
 from ui.mouse_toolbar_group import MouseToolbarGroup
 from ui.study_browser import StudyBrowserWidget, StudyHeaderWidget
 from ui.textos_e_estilos import aplicar_barra_titulo_escura_windows
@@ -133,7 +143,6 @@ def test_zero_qt_stylesheet_warnings_na_mainwindow_e_troca_de_layouts(qapp: QApp
         win.resize(1366, 768)
         qapp.processEvents()
 
-        # Popover de mouse também não pode emitir erros de QSS
         win.mouse_toolbar_group.popover.sincronizar_com_config(win.store.get_navigation_config())
         qapp.processEvents()
 
@@ -159,6 +168,155 @@ def test_zero_qt_stylesheet_warnings_na_mainwindow_e_troca_de_layouts(qapp: QApp
     assert erros_qss == [], f"Warnings de stylesheet detectados: {erros_qss}"
 
 
+def test_icones_svg_mouse_remocao_dicas_e_toolbar_responsiva_1100x720(qapp: QApplication) -> None:
+    """
+    Valida:
+    - 3 SVGs reais de mouse (`mouse_left.svg`, `mouse_middle.svg`, `mouse_right.svg`) carregados nos botões
+      sem prefixos `Esq:` / `Dir:` / `Meio:` (nem `L:` / `R:` / `M:`)
+    - Remoção completa das "Dicas de Navegação" e da imagem `icones/tela_boas_vindas.png`
+    - Visibilidade integral de `Anonimizar` e `⋮` com janela não maximizada em `1100x720` e `1024x700`
+    """
+    from interface import MainWindow
+
+    raiz = Path(__file__).resolve().parent.parent
+    # 1. Arquivos SVG de mouse presentes e tela_boas_vindas.png removida
+    for nome_svg in ("mouse_left.svg", "mouse_middle.svg", "mouse_right.svg"):
+        caminho_svg = raiz / "icones" / nome_svg
+        assert caminho_svg.exists(), f"SVG ausente: {caminho_svg}"
+        conteudo = caminho_svg.read_text(encoding="utf-8")
+        assert "<svg" in conteudo
+    assert not (raiz / "icones" / "tela_boas_vindas.png").exists()
+
+    # 2. Ausência de strings/constantes de Dicas de Navegação
+    assert not hasattr(textos_e_estilos, "HTML_DICAS_NAVEGACAO")
+    assert "tab_dicas" not in _tradutor_global.dicionario
+    assert "label_dicas_navegacao" not in _tradutor_global.dicionario
+    assert "lbl_dicas_btn" not in _tradutor_global.dicionario
+
+    win: Any = MainWindow()
+    try:
+        win.store.set_navigation_config(preset_config("ohif"), persist=False)
+        assert not hasattr(win, "mostrar_dicas_navegacao")
+        assert not hasattr(win, "btn_dicas")
+
+        # 3. Botões de mouse com ícones SVG não-nulos e SEM prefixos Esq:/Dir:/Meio:
+        mtg: MouseToolbarGroup = win.mouse_toolbar_group
+        for btn in (mtg.btn_esq, mtg.btn_dir, mtg.btn_meio):
+            assert not btn.icon().isNull()
+            txt = btn.text()
+            for pref in ("Esq:", "Dir:", "Meio:", "L:", "R:", "M:"):
+                assert not txt.startswith(pref), f"Prefixo textual residual encontrado em '{txt}'"
+        assert mtg.btn_esq.text() == "W/L ▾"
+        assert mtg.btn_dir.text() == "Zoom ▾"
+        assert mtg.btn_meio.text() == "Pan ▾"
+        assert "Esquerdo" in mtg.btn_esq.toolTip() or "Left" in mtg.btn_esq.toolTip()
+        assert "Direito" in mtg.btn_dir.toolTip() or "Right" in mtg.btn_dir.toolTip()
+        assert "Meio" in mtg.btn_meio.toolTip() or "Middle" in mtg.btn_meio.toolTip()
+
+        # 4. Responsividade em janela não maximizada `1100x720` e `1024x700`:
+        # `Anonimizar` e `⋮` devem permanecer 100% visíveis e dentro dos limites da janela!
+        win.resize(1100, 720)
+        win.show()
+        qapp.processEvents()
+
+        assert win.btn_anonimizar.isVisible() is True
+        assert win.btn_mais.isVisible() is True
+        assert win.btn_anonimizar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+        assert win.btn_sync_scroll.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+
+        pos_anon = win.btn_anonimizar.mapTo(win, QPoint(0, 0))
+        pos_mais = win.btn_mais.mapTo(win, QPoint(0, 0))
+        assert pos_anon.x() >= 0 and (pos_anon.x() + win.btn_anonimizar.width()) <= win.width()
+        assert pos_mais.x() >= 0 and (pos_mais.x() + win.btn_mais.width()) <= win.width()
+        assert win.btn_anonimizar.width() > 0 and win.btn_mais.width() >= 32
+
+        # Em 1024x700 também permanecem visíveis dentro da janela
+        win.resize(1024, 700)
+        qapp.processEvents()
+        assert win.btn_anonimizar.isVisible() is True
+        assert win.btn_mais.isVisible() is True
+        pos_mais_1024 = win.btn_mais.mapTo(win, QPoint(0, 0))
+        assert (pos_mais_1024.x() + win.btn_mais.width()) <= win.width()
+
+        # Em 1366x768 restaura modo normal (ícone + texto)
+        win.resize(1366, 768)
+        qapp.processEvents()
+        assert win.btn_anonimizar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        assert win.btn_sync_scroll.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+    finally:
+        for q in win.coordenador_exibicao.widget_layout_ativo.visoes.values():
+            try:
+                q.interactor.Finalize()
+            except Exception:
+                pass
+        win.close()
+        win.deleteLater()
+        qapp.processEvents()
+
+
+def test_hardware_profile_sondagem_opengl_real_e_gpu_hibrida_optimus(qapp: QApplication) -> None:
+    """Valida sondagem real de OpenGL via Qt/VTK e detecção de cenário híbrido NVIDIA Optimus."""
+    # 1. Reset para pendente e sonda ativamente via Qt offscreen context
+    pendente = build_profile_for_tier(
+        HardwareTier.INTEGRATED_GPU,
+        gl_vendor=PENDING_RENDERER_LABEL,
+        gl_renderer=PENDING_RENDERER_LABEL,
+        gl_version="N/A",
+    )
+    set_active_hardware_profile(pendente)
+    assert is_profile_pending(pendente) is True
+
+    detectado = detect_hardware_profile(None, force_qt_probe=True)
+    # Em ambiente com OpenGL (Windows/desktop), deve sair do estado pendente e retornar renderer real
+    assert detectado.gl_renderer != PENDING_RENDERER_LABEL
+    assert is_profile_pending(detectado) is False
+
+    # Não deve sobrescrever um perfil real já detectado se receber uma RenderWindow vazia/mock
+    rw_vazia = MagicMock()
+    rw_vazia.IsDirect.return_value = 0
+    rw_vazia.ReportCapabilities.return_value = ""
+    preservado = detect_hardware_profile(rw_vazia)
+    assert preservado == detectado
+
+    # 2. Detecção de GPUs do sistema (sempre retorna lista segura de strings)
+    sys_gpus = detect_system_gpus()
+    assert isinstance(sys_gpus, list)
+
+    # 3. Análise de gráficos híbridos (NVIDIA Optimus)
+    prof_intel = build_profile_for_tier(
+        HardwareTier.INTEGRATED_GPU,
+        gl_vendor="Intel",
+        gl_renderer="Intel(R) HD Graphics 530",
+        gl_version="4.6.0",
+    )
+    status_optimus = analyze_hybrid_gpu_status(
+        prof_intel,
+        system_gpus=["Intel(R) HD Graphics 530", "NVIDIA GeForce GTX 960M"],
+    )
+    assert status_optimus.is_hybrid_suboptimal is True
+    assert status_optimus.recommended_gpu == "NVIDIA GeForce GTX 960M"
+    assert "NVIDIA GeForce GTX 960M" in status_optimus.dedicated_gpus
+
+    prof_nvidia = build_profile_for_tier(
+        HardwareTier.DEDICATED_GPU,
+        gl_vendor="NVIDIA Corporation",
+        gl_renderer="NVIDIA GeForce GTX 960M/PCIe/SSE2",
+        gl_version="4.6.0",
+    )
+    status_dedicado = analyze_hybrid_gpu_status(
+        prof_nvidia,
+        system_gpus=["Intel(R) HD Graphics 530", "NVIDIA GeForce GTX 960M"],
+    )
+    assert status_dedicado.is_hybrid_suboptimal is False
+
+    status_so_intel = analyze_hybrid_gpu_status(
+        prof_intel,
+        system_gpus=["Intel(R) UHD Graphics 620"],
+    )
+    assert status_so_intel.is_hybrid_suboptimal is False
+    assert status_so_intel.recommended_gpu == ""
+
+
 def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
     qapp: QApplication,
     tmp_path: Path,
@@ -167,71 +325,63 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
     Valida:
     - Mudança direta de `Esq`/`Dir`/`Meio` pela toolbar atualizando `ViewerStore`, JSON e `FiltroEventosDicom`
     - Popover `[🖱️ ▾]` (perfis, roda, modificadores, sensibilidade, inversão, Restaurar Padrão)
-    - Atualização automática da pílula `Esq` ao ativar `Régua`/`Mira` e restauração no `Esc`
+    - Atualização automática do botão esquerdo ao ativar `Régua`/`Mira` e restauração no `Esc`
     - Ausência de barra de status inferior e de rodapé redundante no Study Browser
-    - Rótulos limpos de `Sync`/`Mira` (sem Unicode duplicado), botão `⋮` e largura <= 1366px
+    - Rótulos limpos de `Sync`/`Mira` e menu `⋮` enxuto (4 itens)
     """
     from interface import MainWindow
 
     win: Any = MainWindow()
     cfg_json = tmp_path / "navigation_bindings.json"
     try:
-        # Redireciona persistência para tmp_path para não sujar o AppData real durante testes
         win.mouse_toolbar_group._config_path = str(cfg_json)
         win.mouse_toolbar_group.popover._config_path = str(cfg_json)
         win.store.set_navigation_config(preset_config("ohif"), persist=False)
 
-        # 1. Sem barra de status inferior e sem faixa redundante de ajuda no rodapé do Study Browser
         assert win.findChild(QStatusBar) is None
         assert not hasattr(win, "nav_status_widget")
         assert not hasattr(win, "btn_dicas")
         assert not hasattr(win, "btn_atalhos_rodape")
 
-        # 2. Toolbar enxuta: rótulos limpos de Sync e Mira (sem emoji/símbolo Unicode duplicado)
         assert win.btn_sync_scroll.text() == "Sync"
         assert "🔗" not in win.btn_sync_scroll.text()
         assert win.btn_crosshair.text() in ("Mira", "Crosshair")
         assert "⌖" not in win.btn_crosshair.text()
         assert win.btn_mais.objectName() == "btn_mais_overflow"
-        assert win.btn_mais.width() >= 32
-        assert win.toolbar.sizeHint().width() <= 1366
 
-        # Menu `⋮` enxuto (sem entrada redundante de Configurar Mouse): Ajuda + Hardware + Idioma + Sobre
         acoes_menu = [a.text() for a in win.menu_mais.actions() if not a.isSeparator()]
         assert len(acoes_menu) == 4
         assert any("Ajuda" in t or "Help" in t for t in acoes_menu)
         assert any("Hardware" in t for t in acoes_menu)
         assert not any("Mouse" in t for t in acoes_menu)
 
-        # 3. Pílulas iniciais refletem perfil OHIF: Esq: W/L · Dir: Zoom · Meio: Pan
         mtg: MouseToolbarGroup = win.mouse_toolbar_group
-        assert "W/L" in mtg.btn_esq.text()
-        assert "Zoom" in mtg.btn_dir.text()
-        assert "Pan" in mtg.btn_meio.text()
+        assert mtg.btn_esq.text() == "W/L ▾"
+        assert mtg.btn_dir.text() == "Zoom ▾"
+        assert mtg.btn_meio.text() == "Pan ▾"
 
-        # 4. Atualização automática da pílula `Esq` ao ativar Régua e Mira + restauração no Esc
+        # Atualização automática da pílula esquerda ao ativar Régua e Mira + restauração no Esc
         win.btn_regua.setChecked(True)
         assert win.store.active_tool == "Regua"
-        assert "Régua" in mtg.btn_esq.text() or "Ruler" in mtg.btn_esq.text()
+        assert mtg.btn_esq.text() in ("Régua ▾", "Ruler ▾")
         assert bool(mtg.btn_esq.property("toolActive")) is True
 
         win.btn_crosshair.setChecked(True)
         assert win.store.active_tool == "Crosshair"
-        assert "Mira" in mtg.btn_esq.text() or "Crosshair" in mtg.btn_esq.text()
+        assert mtg.btn_esq.text() in ("Mira ▾", "Crosshair ▾")
         assert bool(mtg.btn_esq.property("toolActive")) is True
 
         win.gerenciador_ferramentas.cancelar_ferramenta_ativa()
         assert win.store.active_tool == "Normal"
-        assert "W/L" in mtg.btn_esq.text()
+        assert mtg.btn_esq.text() == "W/L ▾"
         assert bool(mtg.btn_esq.property("toolActive")) is False
 
-        # Atalhos W / Z / P refletem imediatamente na pílula `Esq`
         win.gerenciador_ferramentas.definir_modo_interacao_esquerdo("Z")
-        assert "Zoom" in mtg.btn_esq.text()
+        assert mtg.btn_esq.text() == "Zoom ▾"
         win.gerenciador_ferramentas.definir_modo_interacao_esquerdo("W")
-        assert "W/L" in mtg.btn_esq.text()
+        assert mtg.btn_esq.text() == "W/L ▾"
 
-        # 5. Mudança direta de Esq / Dir / Meio pela toolbar -> ViewerStore + JSON + FiltroEventosDicom
+        # Mudança direta de Esq / Dir / Meio pela toolbar -> ViewerStore + JSON + FiltroEventosDicom
         arr = np.full((16, 32, 32), 200, dtype=np.int16)
         vol = numpy_to_vtk_image(arr, VolumeGeometry.create((1.0, 1.0, 2.0), (0, 0, 0), (1, 0, 0, 0, 1, 0, 0, 0, 1)))
         inter = _StubInteractor()
@@ -248,7 +398,6 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
         coord.filtros_eventos["Axial"] = filtro
         win.coordenador_navegacao = coord
 
-        # Muda Esq -> Pan, Dir -> W/L, Meio -> Navegar Fatias diretamente pela toolbar
         mtg.definir_acao_botao("left_drag", "pan")
         mtg.definir_acao_botao("right_drag", "window_level")
         mtg.definir_acao_botao("middle_drag", "stack_scroll")
@@ -257,13 +406,12 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
         assert cfg_atual.left_drag == "pan"
         assert cfg_atual.right_drag == "window_level"
         assert cfg_atual.middle_drag == "stack_scroll"
-        assert "Pan" in mtg.btn_esq.text()
-        assert "W/L" in mtg.btn_dir.text()
-        assert "Fatias" in mtg.btn_meio.text() or "Scroll" in mtg.btn_meio.text()
+        assert mtg.btn_esq.text() == "Pan ▾"
+        assert mtg.btn_dir.text() == "W/L ▾"
+        assert mtg.btn_meio.text() in ("Fatias ▾", "Scroll ▾")
         assert load_navigation_config(str(cfg_json)) == cfg_atual
 
-        # Verifica efeito imediato no FiltroEventosDicom:
-        # a) Botão Esquerdo -> Pan move posição da câmera
+        # a) Botão Esquerdo -> Pan
         cam = inter.renderer.GetActiveCamera()
         pos_antes = tuple(cam.GetPosition())
         assert filtro.eventFilter(
@@ -277,7 +425,7 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
             inter, _StubMouseEvent(QEvent.Type.MouseButtonRelease, 140, 120, Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton)
         )
 
-        # b) Botão Direito -> W/L altera WW
+        # b) Botão Direito -> W/L
         ww_antes = float(coord.navegador_2d.atores["Axial"].GetProperty().GetColorWindow())
         assert filtro.eventFilter(
             inter, _StubMouseEvent(QEvent.Type.MouseButtonPress, 100, 100, Qt.MouseButton.RightButton, Qt.MouseButton.RightButton)
@@ -290,7 +438,7 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
             inter, _StubMouseEvent(QEvent.Type.MouseButtonRelease, 140, 100, Qt.MouseButton.RightButton, Qt.MouseButton.NoButton)
         )
 
-        # c) Botão do Meio -> Stack Scroll avança fatia
+        # c) Botão do Meio -> Stack Scroll
         z_antes = float(coord.navegador_2d.planos["Axial"].GetOrigin()[2])
         assert filtro.eventFilter(
             inter, _StubMouseEvent(QEvent.Type.MouseButtonPress, 100, 100, Qt.MouseButton.MiddleButton, Qt.MouseButton.MiddleButton)
@@ -303,11 +451,11 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
             inter, _StubMouseEvent(QEvent.Type.MouseButtonRelease, 100, 130, Qt.MouseButton.MiddleButton, Qt.MouseButton.NoButton)
         )
 
-        # 6. Popover `[🖱️ ▾]`: perfil em 1 clique + inversão + slider + Restaurar Padrão
+        # Popover `[🖱️ ▾]`
         pop = mtg.popover
         pop.aplicar_perfil("horos")
         assert win.store.get_navigation_config().profile == "horos"
-        assert "Pan" in mtg.btn_dir.text()
+        assert mtg.btn_dir.text() == "Pan ▾"
 
         pop.chk_invert_wheel.setChecked(True)
         pop.chk_invert_zoom.setChecked(True)
@@ -318,12 +466,27 @@ def test_toolbar_mouse_primeira_classe_sem_statusbar_e_ferramentas_esquerdo(
 
         pop.restaurar_padrao()
         assert win.store.get_navigation_config() == preset_config("ohif")
-        assert "W/L" in mtg.btn_esq.text()
-        assert "Zoom" in mtg.btn_dir.text()
-        assert "Pan" in mtg.btn_meio.text()
+        assert mtg.btn_esq.text() == "W/L ▾"
+        assert mtg.btn_dir.text() == "Zoom ▾"
+        assert mtg.btn_meio.text() == "Pan ▾"
 
-        # Ícones vetoriais (incluindo novo ícone `mouse`) e helper DWM
-        for nome_ic in ("open", "layout", "sync", "mouse", "reset", "presets", "mip", "crosshair", "reslice", "ruler", "vascular", "anonymize"):
+        for nome_ic in (
+            "open",
+            "layout",
+            "sync",
+            "mouse",
+            "mouse_left",
+            "mouse_middle",
+            "mouse_right",
+            "reset",
+            "presets",
+            "mip",
+            "crosshair",
+            "reslice",
+            "ruler",
+            "vascular",
+            "anonymize",
+        ):
             assert not obter_icone_toolbar(nome_ic).isNull()
         assert isinstance(aplicar_barra_titulo_escura_windows(win), bool)
     finally:
@@ -350,7 +513,6 @@ def test_consistencia_hud_3up_contraste_leave_hu_e_enquadramento_10pct(qapp: QAp
     lay.aplicar_modo_visualizacao("3-up")
     qapp.processEvents()
 
-    # Volume 200x200x160 mm (spacing 2mm, dims 100x100x80 -> spans ~198, 198, 158 mm)
     arr = np.full((80, 100, 100), 180, dtype=np.int16)
     vol = numpy_to_vtk_image(arr, VolumeGeometry.create((2.0, 2.0, 2.0), (0, 0, 0), (1, 0, 0, 0, 1, 0, 0, 0, 1)))
     coord = CoordenadorNavegacao()
@@ -380,14 +542,12 @@ def test_consistencia_hud_3up_contraste_leave_hu_e_enquadramento_10pct(qapp: QAp
         tl = coord.navegador_2d.meta_actors[plano]
         tr_act = coord.navegador_2d.top_right_actors[plano]
 
-        # Contraste sobre osso branco: fundo semitransparente 0.45 + sombra em HUD e bússola
         for ator in (tl, tr_act, bl, br, *coord.navegador_2d.bussola_actors[plano].values()):
             tp = ator.GetTextProperty()
             assert tp.GetShadow() == 1
             assert tuple(tp.GetBackgroundColor()) == (0.0, 0.0, 0.0)
             assert tp.GetBackgroundOpacity() == pytest.approx(0.45)
 
-        # HUD inferior visível e consistente nos 3 planos
         assert bl.GetVisibility() == 1
         assert br.GetVisibility() == 1
         assert "Im " in (bl.GetInput() or "")
@@ -396,12 +556,10 @@ def test_consistencia_hud_3up_contraste_leave_hu_e_enquadramento_10pct(qapp: QAp
         assert tuple(bl.GetPositionCoordinate().GetValue()[:2]) == (12.0, 10.0)
         assert tuple(br.GetPositionCoordinate().GetValue()[:2]) == (-12.0, 10.0)
 
-        # Anti-colisão com a bússola superior (<= 38% largura)
         max_c = calcular_max_chars_hud(480)
         for linha in (tl.GetInput() or "").splitlines():
             assert len(linha) <= max_c
 
-        # Margem de ~10% no enquadramento 2D inicial e após Reset
         cam = coord.navegador_2d.renderers_2d[plano].GetActiveCamera()
         half_ref = half_y if plano == "Axial" else half_z
         assert float(cam.GetParallelScale()) >= half_ref * 1.10 - 1e-4
@@ -410,12 +568,10 @@ def test_consistencia_hud_3up_contraste_leave_hu_e_enquadramento_10pct(qapp: QAp
         coord.navegador_2d.resetar_camera_visao(plano)
         assert float(cam.GetParallelScale()) >= half_ref * 1.10 - 1e-4
 
-        # Micro-botões de hover ocultos por padrão
         assert hasattr(q, "btn_hover_reset")
         assert hasattr(q, "btn_hover_max")
         assert q._hover_controls.isHidden() is True
 
-    # Axial mantém topo-direito populado e visível; Coronal e Sagital deixam topo-direito livre (sem duplicação)
     assert coord.navegador_2d.top_right_actors["Axial"].GetVisibility() == 1
     assert "CT ·" in (coord.navegador_2d.top_right_actors["Axial"].GetInput() or "")
     for plano_sec in ("Coronal", "Sagital"):
@@ -424,7 +580,6 @@ def test_consistencia_hud_3up_contraste_leave_hu_e_enquadramento_10pct(qapp: QAp
         assert "Paciente:" not in (coord.navegador_2d.meta_actors[plano_sec].GetInput() or "")
         assert plano_sec.upper() in (coord.navegador_2d.meta_actors[plano_sec].GetInput() or "")
 
-    # Limpeza automática de HU no QEvent.Type.Leave do viewport
     coord.navegador_2d.atualizar_overlays_viewport("Axial", cursor_valor=345.0)
     assert "345 HU" in (coord.navegador_2d.bottom_left_actors["Axial"].GetInput() or "")
 
@@ -487,20 +642,17 @@ def test_study_browser_agrupamento_sem_divisao_data_completa_e_scrollbar(qapp: Q
     browser.popular_series(series_mistas)
     qapp.processEvents()
 
-    # Apenas 1 nó raiz de estudo (zero divisão acima/abaixo de 'Estudo DICOM')
     assert browser.topLevelItemCount() == 1
     no_estudo = browser.topLevelItem(0)
     assert no_estudo is not None
     assert no_estudo.childCount() == 3
 
-    # Cabeçalho do estudo mantém data completa (`20/03/2026`) em subtítulo próprio sem truncamento
     header = browser.itemWidget(no_estudo, 0)
     assert isinstance(header, StudyHeaderWidget)
     assert "20/03/2026" in header.lbl_data.text()
     assert "3 séries" in header.lbl_data.text()
     assert "TOMOGRAFIA COMPUTADORIZADA" in header.lbl_titulo.full_text()
 
-    # Ordenação numérica das séries: #1, #2, #3 + cards compactos (62px) + badge sobre thumbnail
     assert "#1" in browser._cards_by_key["s_1"].lbl_desc.text()
     assert "#2" in browser._cards_by_key["s_2"].lbl_desc.text()
     assert "#3" in browser._cards_by_key["s_3"].lbl_desc.text()

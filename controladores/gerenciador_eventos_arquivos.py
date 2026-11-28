@@ -570,13 +570,25 @@ class GerenciadorEventosArquivos(QObject):
                 coord_nav_atual.navegador_2d.atualizar_todos_overlays()
 
         if hasattr(self.main_window.coordenador_exibicao.widget_layout_ativo, "visoes"):
+            from exibicao.hardware_profile import (
+                detect_hardware_profile,
+                get_active_hardware_profile,
+                is_profile_pending,
+            )
+
             primeiro_visivel = None
+            primeiro_rw_renderizado = None
             for _visao_nome, quadrante in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes.items():
                 if not quadrante.isHidden() and primeiro_visivel is None:
                     primeiro_visivel = quadrante
                 interactor = getattr(quadrante, "interactor", None)
                 if interactor is not None and interactor.GetRenderWindow():
-                    interactor.GetRenderWindow().Render()
+                    rw = interactor.GetRenderWindow()
+                    rw.Render()
+                    if not quadrante.isHidden() and primeiro_rw_renderizado is None:
+                        primeiro_rw_renderizado = rw
+            if primeiro_rw_renderizado is not None and is_profile_pending(get_active_hardware_profile()):
+                detect_hardware_profile(primeiro_rw_renderizado)
             if primeiro_visivel is not None and hasattr(self.main_window, "gerenciador_layouts"):
                 self.main_window.gerenciador_layouts.definir_quadrante_ativo(primeiro_visivel)
 

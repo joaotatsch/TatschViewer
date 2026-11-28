@@ -1,25 +1,29 @@
 # -*- coding: utf-8 -*-
 """
 Construtor da interface principal do TatschViewer 2.0 (ergonomia clínica estilo OHIF):
-- Toolbar com ícones vetoriais uniformes de alto contraste e grupo interativo de
-  Navegação por Mouse em primeira classe (`Esq`, `Dir`, `Meio` e popover `[🖱️ ▾]`).
+- Barra superior responsiva (`ResponsiveTopBar`) com container direito fixo mantendo
+  `Anonimizar` e `⋮` sempre visíveis mesmo com a janela não maximizada (1024–1280 px).
+- Grupo interativo de Navegação por Mouse em primeira classe com 3 ícones SVG dedicados
+  (`mouse_left`, `mouse_right`, `mouse_middle`) e popover rápido `[🖱️ ▾]`.
 - Seletor unificado de Layout (`1-up`, `3-up 1+2`, `4-up`, `3D`, `1x2`, `1x3`, `2x2`, `2x3`).
 - Menu overflow `⋮` enxuto (`Ajuda e Atalhos (?)`, `Diagnóstico de Hardware`, `PT / EN`, `Sobre`).
-- Sem barra de status inferior para maximizar a área útil dos viewports.
-- Study Browser ocupando 100% da altura lateral com botão discreto `«` / `»`.
+- Tela inicial limpa sem infográfico pesado e Study Browser ocupando 100% da altura lateral.
 """
 from __future__ import annotations
 
 import os
-from typing import Any
+import sys
+from typing import Any, List, Optional
 
 from PyQt6.QtCore import QRectF, QSize, Qt
 from PyQt6.QtGui import QAction, QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QDockWidget,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMenu,
+    QPushButton,
     QSizePolicy,
     QToolBar,
     QToolButton,
@@ -32,13 +36,119 @@ from core.protocols import ViewerShellProtocol
 from core.utils_profiling import profiler_time
 from traducoes import tr
 from ui.config_presets import PRESETS_CLINICOS
-from ui.custom_widgets import LabelImagemResponsiva
 from ui.mouse_toolbar_group import MouseToolbarGroup
 from ui.study_browser import StudyBrowserWidget
 from ui.textos_e_estilos import QSS_TEMA_CLINICO
 from ui.toolbar_icons import obter_icone_toolbar
 
 _ICON_SIZE = QSize(18, 18)
+
+
+def _criar_separador_barra(parent: QWidget) -> QFrame:
+    sep = QFrame(parent)
+    sep.setObjectName("toolbar_vsep")
+    sep.setFixedSize(1, 22)
+    sep.setStyleSheet("QFrame#toolbar_vsep { background-color: #2b3342; border: none; }")
+    return sep
+
+
+def _resolver_recurso_icone(nome_arquivo: str) -> Optional[str]:
+    bases = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bases.append(str(meipass))
+    bases.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    bases.append(os.getcwd())
+    for base in bases:
+        cand = os.path.join(base, "icones", nome_arquivo)
+        if os.path.exists(cand):
+            return cand
+    return None
+
+
+class ResponsiveTopBar(QWidget):
+    """
+    Container responsivo da barra superior:
+    - Mantém `Anonimizar` e `⋮` ancorados em um container direito fixo (fora de overflow).
+    - Compacta automaticamente botões secundários quando a janela fica estreita (< 1180 px e < 940 px),
+      garantindo visibilidade integral de `Anonimizar` e `⋮` em 1024–1280 px sem cortar controles.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("responsive_top_bar")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(200)
+
+        self._nivel_compacto: int = -1
+        self._botoes_nivel1: List[QToolButton] = []
+        self._botoes_nivel2: List[QToolButton] = []
+
+        self._root_layout = QHBoxLayout(self)
+        self._root_layout.setContentsMargins(4, 2, 4, 2)
+        self._root_layout.setSpacing(3)
+
+        self.left_container = QWidget(self)
+        self.left_container.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.left_layout = QHBoxLayout(self.left_container)
+        self.left_layout.setContentsMargins(0, 0, 0, 0)
+        self.left_layout.setSpacing(2)
+        self._root_layout.addWidget(self.left_container, 0)
+
+        self._root_layout.addStretch(1)
+
+        self.right_container = QWidget(self)
+        self.right_container.setObjectName("toolbar_right_fixed")
+        self.right_container.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.right_layout = QHBoxLayout(self.right_container)
+        self.right_layout.setContentsMargins(4, 0, 0, 0)
+        self.right_layout.setSpacing(3)
+        self._root_layout.addWidget(self.right_container, 0, Qt.AlignmentFlag.AlignRight)
+
+    def registrar_botoes_responsaveis(
+        self,
+        nivel1: List[QToolButton],
+        nivel2: List[QToolButton],
+    ) -> None:
+        self._botoes_nivel1 = list(nivel1)
+        self._botoes_nivel2 = list(nivel2)
+        self.atualizar_densidade(self.width() if self.width() > 200 else 1200)
+
+    def atualizar_densidade(self, largura_px: int) -> None:
+        if largura_px <= 0:
+            return
+        if largura_px < 940:
+            nivel = 2
+        elif largura_px < 1180:
+            nivel = 1
+        else:
+            nivel = 0
+
+        if nivel == self._nivel_compacto:
+            return
+        self._nivel_compacto = nivel
+
+        estilo_n1 = (
+            Qt.ToolButtonStyle.ToolButtonIconOnly
+            if nivel >= 1
+            else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        estilo_n2 = (
+            Qt.ToolButtonStyle.ToolButtonIconOnly
+            if nivel >= 2
+            else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+
+        for btn in self._botoes_nivel1:
+            if not btn.icon().isNull():
+                btn.setToolButtonStyle(estilo_n1)
+        for btn in self._botoes_nivel2:
+            if not btn.icon().isNull():
+                btn.setToolButtonStyle(estilo_n2)
+
+    def resizeEvent(self, event: Any) -> None:
+        super().resizeEvent(event)
+        self.atualizar_densidade(self.width())
 
 
 class UIBuilder:
@@ -53,8 +163,8 @@ class UIBuilder:
 
     @staticmethod
     def _criar_icone_cd() -> QIcon:
-        caminho_icone = os.path.join("icones", "cd_dvd.png")
-        if os.path.exists(caminho_icone):
+        caminho_icone = _resolver_recurso_icone("cd_dvd.png")
+        if caminho_icone and os.path.exists(caminho_icone):
             return QIcon(caminho_icone)
 
         tamanho = 40
@@ -89,8 +199,8 @@ class UIBuilder:
         return QIcon(pixmap)
 
     @staticmethod
-    def _novo_botao_menu(main_window: Any, texto: str, icone: QIcon, tooltip: str) -> QToolButton:
-        btn = QToolButton(main_window)
+    def _novo_botao_menu(parent: QWidget, texto: str, icone: QIcon, tooltip: str) -> QToolButton:
+        btn = QToolButton(parent)
         btn.setText(texto)
         if not icone.isNull():
             btn.setIcon(icone)
@@ -100,17 +210,18 @@ class UIBuilder:
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         btn.setToolTip(tooltip)
         btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
         return btn
 
     @staticmethod
     def _novo_botao_acao(
-        main_window: Any,
+        parent: QWidget,
         texto: str,
         icone: QIcon,
         tooltip: str,
         checkable: bool = False,
     ) -> QToolButton:
-        btn = QToolButton(main_window)
+        btn = QToolButton(parent)
         btn.setText(texto)
         if not icone.isNull():
             btn.setIcon(icone)
@@ -120,30 +231,38 @@ class UIBuilder:
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         btn.setToolTip(tooltip)
         btn.setCheckable(checkable)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
         return btn
 
     @staticmethod
     def _construir_toolbar(main_window: Any) -> None:
         main_window.toolbar = QToolBar("Barra de Ferramentas Principal", main_window)
         main_window.toolbar.setMovable(False)
+        main_window.toolbar.setFloatable(False)
         main_window.toolbar.setIconSize(_ICON_SIZE)
+        main_window.toolbar.setContentsMargins(0, 0, 0, 0)
         main_window.addToolBar(main_window.toolbar)
+
+        top_bar = ResponsiveTopBar(main_window.toolbar)
+        main_window.top_bar_container = top_bar
+        main_window.toolbar.addWidget(top_bar)
 
         # Alias para o SpinBox flutuante dentro da BarraContextualFlutuante (compatibilidade total)
         main_window.spin_espessura = main_window.coordenador_exibicao.barra_contextual.spin_espessura
         main_window.presets_clinicos = PRESETS_CLINICOS
 
         # Botão discreto `»` para expandir o Study Browser quando recolhido
-        main_window.btn_expandir_dock = QToolButton(main_window)
+        main_window.btn_expandir_dock = QToolButton(top_bar.left_container)
         main_window.btn_expandir_dock.setObjectName("btn_expandir_dock")
         main_window.btn_expandir_dock.setText("»")
         main_window.btn_expandir_dock.setToolTip(tr("tip_expandir_painel"))
-        main_window.btn_expandir_dock.setFixedWidth(26)
+        main_window.btn_expandir_dock.setFixedWidth(24)
         main_window.btn_expandir_dock.clicked.connect(lambda: main_window.dock_series.show())
+        main_window.btn_expandir_dock.hide()
 
         # --- Grupo 1: Abrir (Pasta DICOM / CD-DVD / ZIP-NRRD) ---
         main_window.btn_abrir_menu = UIBuilder._novo_botao_menu(
-            main_window, tr("btn_abrir_menu"), obter_icone_toolbar("open"), tr("tip_abrir")
+            top_bar.left_container, tr("btn_abrir_menu"), obter_icone_toolbar("open"), tr("tip_abrir")
         )
         main_window.menu_abrir = QMenu(main_window.btn_abrir_menu)
 
@@ -166,7 +285,7 @@ class UIBuilder:
 
         # --- Grupo 2: Layout Unificado + Sync Scroll ---
         main_window.btn_layout = UIBuilder._novo_botao_menu(
-            main_window, tr("btn_layout_menu"), obter_icone_toolbar("layout"), tr("btn_layout")
+            top_bar.left_container, tr("btn_layout_menu"), obter_icone_toolbar("layout"), tr("btn_layout")
         )
         main_window.menu_layout = QMenu(main_window.btn_layout)
         main_window._layout_actions = {}
@@ -196,14 +315,18 @@ class UIBuilder:
         main_window.btn_layout.setMenu(main_window.menu_layout)
 
         main_window.btn_sync_scroll = UIBuilder._novo_botao_acao(
-            main_window, tr("btn_sync_curto"), obter_icone_toolbar("sync"), f"{tr('btn_sync')} (S)", checkable=True
+            top_bar.left_container,
+            tr("btn_sync_curto"),
+            obter_icone_toolbar("sync"),
+            f"{tr('btn_sync')} (S)",
+            checkable=True,
         )
         main_window.btn_sync_scroll.setObjectName("btn_sync_scroll")
         main_window.btn_sync_scroll.toggled.connect(main_window.gerenciador_layouts.on_sync_scroll_toggled)
 
         # --- Grupo 3: Presets + Projeção MIP/MinIP/Avg ---
         main_window.btn_presets = UIBuilder._novo_botao_menu(
-            main_window, tr("btn_presets_menu"), obter_icone_toolbar("presets"), f"{tr('btn_presets')} (1–6)"
+            top_bar.left_container, tr("btn_presets_menu"), obter_icone_toolbar("presets"), f"{tr('btn_presets')} (1–6)"
         )
         main_window.menu_presets = QMenu(main_window.btn_presets)
         main_window._preset_headers = {}
@@ -235,7 +358,7 @@ class UIBuilder:
         main_window.btn_presets.setMenu(main_window.menu_presets)
 
         main_window.btn_mip = UIBuilder._novo_botao_menu(
-            main_window, tr("btn_mip_menu"), obter_icone_toolbar("mip"), f"{tr('btn_mip')} (M)"
+            top_bar.left_container, tr("btn_mip_menu"), obter_icone_toolbar("mip"), f"{tr('btn_mip')} (M)"
         )
         main_window.menu_mip = QMenu(main_window.btn_mip)
         for modo in ("Normal", "MIP", "MinIP", "Average"):
@@ -243,19 +366,19 @@ class UIBuilder:
             act.triggered.connect(lambda _c=False, m=modo: main_window.gerenciador_ferramentas.on_projecao_changed(m))
         main_window.btn_mip.setMenu(main_window.menu_mip)
 
-        # --- Grupo 4: Navegação por Mouse em Primeira Classe (`Esq`, `Dir`, `Meio`, `[🖱️ ▾]`) + Resetar Vista ---
+        # --- Grupo 4: Navegação por Mouse (Ícones SVG L/R/M + Popover `[🖱️ ▾]`) + Resetar Vista ---
         main_window.mouse_toolbar_group = MouseToolbarGroup(
             main_window.store,
             on_select_left_action=main_window.gerenciador_ferramentas.on_toolbar_left_action_selected,
-            parent=main_window,
+            parent=top_bar.left_container,
         )
 
-        main_window.btn_reset_vista = QToolButton(main_window)
+        main_window.btn_reset_vista = QToolButton(top_bar.left_container)
         main_window.btn_reset_vista.setObjectName("btn_reset_vista")
         main_window.btn_reset_vista.setIcon(obter_icone_toolbar("reset"))
         main_window.btn_reset_vista.setIconSize(_ICON_SIZE)
         main_window.btn_reset_vista.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        main_window.btn_reset_vista.setFixedSize(32, 30)
+        main_window.btn_reset_vista.setFixedSize(30, 28)
         main_window.btn_reset_vista.setToolTip(tr("tip_reset_vista"))
         main_window.btn_reset_vista.setCursor(Qt.CursorShape.PointingHandCursor)
         main_window.btn_reset_vista.clicked.connect(
@@ -264,7 +387,7 @@ class UIBuilder:
 
         # --- Grupo 5: Ferramentas Clínicas (Mira, Reslice, Medir) ---
         main_window.btn_crosshair = UIBuilder._novo_botao_acao(
-            main_window,
+            top_bar.left_container,
             tr("btn_crosshair_curto"),
             obter_icone_toolbar("crosshair"),
             f"{tr('btn_crosshair')} (C)",
@@ -274,7 +397,7 @@ class UIBuilder:
         main_window.btn_crosshair.toggled.connect(main_window.gerenciador_ferramentas.on_crosshair_toggled)
 
         main_window.btn_reslice = UIBuilder._novo_botao_acao(
-            main_window,
+            top_bar.left_container,
             tr("btn_reslice_curto"),
             obter_icone_toolbar("reslice"),
             tr("btn_reslice"),
@@ -283,7 +406,7 @@ class UIBuilder:
         main_window.btn_reslice.toggled.connect(main_window.gerenciador_ferramentas.on_reslice_toggled)
 
         main_window.btn_medir = UIBuilder._novo_botao_menu(
-            main_window,
+            top_bar.left_container,
             tr("btn_medir"),
             obter_icone_toolbar("ruler"),
             f"{tr('btn_regua')} (L) / {tr('btn_elipse')} (E)",
@@ -313,7 +436,7 @@ class UIBuilder:
 
         # --- Grupo 6: 3D / Vascular ---
         main_window.btn_subtracao_ossea = UIBuilder._novo_botao_menu(
-            main_window, tr("btn_vascular"), obter_icone_toolbar("vascular"), tr("btn_subtracao")
+            top_bar.left_container, tr("btn_vascular"), obter_icone_toolbar("vascular"), tr("btn_subtracao")
         )
         main_window.menu_subtracao = QMenu(main_window.btn_subtracao_ossea)
 
@@ -344,18 +467,20 @@ class UIBuilder:
         main_window.action_bisturi_desenhar.setCheckable(True)
         main_window.action_bisturi_desenhar.triggered.connect(main_window.gerenciador_ferramentas.on_bisturi_toggled)
 
-        # --- Direita: Anonimizar + Menu Overflow `⋮` Enxuto ---
+        # --- Container Direito FIXO (fora de overflow): Anonimizar + Menu Overflow `⋮` ---
         main_window.action_anonimizar = QAction(obter_icone_toolbar("anonymize"), tr("btn_anonimizar"), main_window)
         main_window.action_anonimizar.setStatusTip(tr("tip_anonimizar"))
         main_window.action_anonimizar.triggered.connect(main_window.iniciar_exportacao_anonimizada)
 
-        main_window.btn_anonimizar = QToolButton(main_window)
+        main_window.btn_anonimizar = QToolButton(top_bar.right_container)
+        main_window.btn_anonimizar.setObjectName("btn_anonimizar")
         main_window.btn_anonimizar.setDefaultAction(main_window.action_anonimizar)
         main_window.btn_anonimizar.setIconSize(_ICON_SIZE)
         main_window.btn_anonimizar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         main_window.btn_anonimizar.setToolTip(tr("tip_anonimizar"))
+        main_window.btn_anonimizar.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        main_window.btn_mais = QToolButton(main_window)
+        main_window.btn_mais = QToolButton(top_bar.right_container)
         main_window.btn_mais.setObjectName("btn_mais_overflow")
         main_window.btn_mais.setText(tr("btn_mais"))
         main_window.btn_mais.setToolTip(tr("tip_mais"))
@@ -364,7 +489,7 @@ class UIBuilder:
         main_window.btn_mais.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         main_window.menu_mais = QMenu(main_window.btn_mais)
 
-        # Entrada unificada de Ajuda + Atalhos Clínicos + Dicas de Navegação
+        # Entrada unificada de Ajuda + Atalhos Clínicos + Guia das Ferramentas
         main_window.action_ajuda_unificada = main_window.menu_mais.addAction(tr("menu_ajuda_unificada"))
         main_window.action_ajuda_unificada.triggered.connect(lambda: main_window.mostrar_ajuda_unificada(0))
         main_window.action_atalhos = main_window.action_ajuda_unificada
@@ -387,33 +512,45 @@ class UIBuilder:
 
         main_window.btn_mais.setMenu(main_window.menu_mais)
 
-        # --- Montagem enxuta da Toolbar ---
-        main_window._action_expandir_dock = main_window.toolbar.addWidget(main_window.btn_expandir_dock)
-        main_window._action_expandir_dock.setVisible(False)
+        # --- Montagem responsiva da Barra Superior ---
+        left_lay = top_bar.left_layout
+        left_lay.addWidget(main_window.btn_expandir_dock)
+        left_lay.addWidget(main_window.btn_abrir_menu)
+        left_lay.addWidget(_criar_separador_barra(top_bar.left_container))
+        left_lay.addWidget(main_window.btn_layout)
+        left_lay.addWidget(main_window.btn_sync_scroll)
+        left_lay.addWidget(_criar_separador_barra(top_bar.left_container))
+        left_lay.addWidget(main_window.btn_presets)
+        left_lay.addWidget(main_window.btn_mip)
+        left_lay.addWidget(_criar_separador_barra(top_bar.left_container))
+        left_lay.addWidget(main_window.mouse_toolbar_group)
+        left_lay.addWidget(main_window.btn_reset_vista)
+        left_lay.addWidget(_criar_separador_barra(top_bar.left_container))
+        left_lay.addWidget(main_window.btn_crosshair)
+        left_lay.addWidget(main_window.btn_reslice)
+        left_lay.addWidget(main_window.btn_medir)
+        left_lay.addWidget(_criar_separador_barra(top_bar.left_container))
+        left_lay.addWidget(main_window.btn_subtracao_ossea)
 
-        main_window.toolbar.addWidget(main_window.btn_abrir_menu)
-        main_window.toolbar.addSeparator()
-        main_window.toolbar.addWidget(main_window.btn_layout)
-        main_window.toolbar.addWidget(main_window.btn_sync_scroll)
-        main_window.toolbar.addSeparator()
-        main_window.toolbar.addWidget(main_window.btn_presets)
-        main_window.toolbar.addWidget(main_window.btn_mip)
-        main_window.toolbar.addSeparator()
-        main_window.toolbar.addWidget(main_window.mouse_toolbar_group)
-        main_window.toolbar.addWidget(main_window.btn_reset_vista)
-        main_window.toolbar.addSeparator()
-        main_window.toolbar.addWidget(main_window.btn_crosshair)
-        main_window.toolbar.addWidget(main_window.btn_reslice)
-        main_window.toolbar.addWidget(main_window.btn_medir)
-        main_window.toolbar.addSeparator()
-        main_window.toolbar.addWidget(main_window.btn_subtracao_ossea)
+        top_bar.right_layout.addWidget(main_window.btn_anonimizar)
+        top_bar.right_layout.addWidget(main_window.btn_mais)
 
-        spacer = QWidget(main_window)
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        main_window.toolbar.addWidget(spacer)
-
-        main_window.toolbar.addWidget(main_window.btn_anonimizar)
-        main_window.toolbar.addWidget(main_window.btn_mais)
+        top_bar.registrar_botoes_responsaveis(
+            nivel1=[
+                main_window.btn_sync_scroll,
+                main_window.btn_crosshair,
+                main_window.btn_reslice,
+                main_window.btn_anonimizar,
+            ],
+            nivel2=[
+                main_window.btn_abrir_menu,
+                main_window.btn_layout,
+                main_window.btn_presets,
+                main_window.btn_mip,
+                main_window.btn_medir,
+                main_window.btn_subtracao_ossea,
+            ],
+        )
 
     @staticmethod
     def _popular_menu_sobre(main_window: Any) -> None:
@@ -435,10 +572,62 @@ class UIBuilder:
         main_window.coordenador_exibicao = CoordenadorExibicao(main_window)
         main_window.coordenador_exibicao.hide()
 
-        imagem_boas_vindas = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icones", "tela_boas_vindas.png"
+        # Tela inicial limpa estilo OHIF (sem imagem pesada de Dicas de Navegação)
+        boas_vindas = QWidget(main_window)
+        boas_vindas.setObjectName("welcome_canvas")
+        boas_vindas.setStyleSheet("QWidget#welcome_canvas { background-color: #0d0f12; }")
+
+        lay_bv = QVBoxLayout(boas_vindas)
+        lay_bv.setContentsMargins(32, 32, 32, 32)
+        lay_bv.setSpacing(12)
+        lay_bv.addStretch(1)
+
+        caminho_logo = _resolver_recurso_icone("logo_tatsch.png")
+        if caminho_logo and os.path.exists(caminho_logo):
+            pix = QPixmap(caminho_logo)
+            if not pix.isNull():
+                lbl_logo = QLabel(boas_vindas)
+                lbl_logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                lbl_logo.setPixmap(
+                    pix.scaled(88, 88, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                )
+                lay_bv.addWidget(lbl_logo)
+
+        lbl_titulo = QLabel("TatschViewer 2.0", boas_vindas)
+        lbl_titulo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_titulo.setStyleSheet("color: #e8eef7; font-size: 22px; font-weight: 700;")
+        lay_bv.addWidget(lbl_titulo)
+
+        main_window.lbl_boas_vindas_sub = QLabel(tr("boas_vindas_subtitulo"), boas_vindas)
+        main_window.lbl_boas_vindas_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        main_window.lbl_boas_vindas_sub.setWordWrap(True)
+        main_window.lbl_boas_vindas_sub.setStyleSheet("color: #9aa6b8; font-size: 13px;")
+        lay_bv.addWidget(main_window.lbl_boas_vindas_sub)
+
+        row_btn = QHBoxLayout()
+        row_btn.addStretch(1)
+        main_window.btn_boas_vindas_abrir = QPushButton(tr("btn_abrir"), boas_vindas)
+        main_window.btn_boas_vindas_abrir.setIcon(obter_icone_toolbar("open"))
+        main_window.btn_boas_vindas_abrir.setCursor(Qt.CursorShape.PointingHandCursor)
+        main_window.btn_boas_vindas_abrir.setStyleSheet(
+            "QPushButton { background-color: #0066aa; color: #ffffff; border: 1px solid #00a8ff; "
+            "border-radius: 6px; padding: 8px 18px; font-size: 13px; font-weight: 700; }"
+            "QPushButton:hover { background-color: #007acc; }"
         )
-        main_window.label_boas_vindas = LabelImagemResponsiva(main_window, imagem_boas_vindas)
+        main_window.btn_boas_vindas_abrir.clicked.connect(main_window.abrir_pasta_dialog)
+        row_btn.addWidget(main_window.btn_boas_vindas_abrir)
+        row_btn.addStretch(1)
+        lay_bv.addLayout(row_btn)
+
+        main_window.lbl_boas_vindas_hint = QLabel(tr("boas_vindas_atalho_hint"), boas_vindas)
+        main_window.lbl_boas_vindas_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        main_window.lbl_boas_vindas_hint.setWordWrap(True)
+        main_window.lbl_boas_vindas_hint.setStyleSheet("color: #6b778c; font-size: 11px; margin-top: 6px;")
+        lay_bv.addWidget(main_window.lbl_boas_vindas_hint)
+
+        lay_bv.addStretch(1)
+
+        main_window.label_boas_vindas = boas_vindas
         main_window.setCentralWidget(main_window.label_boas_vindas)
 
     @staticmethod
@@ -490,8 +679,8 @@ class UIBuilder:
         main_window.dock_series.setWidget(container_lateral)
         main_window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, main_window.dock_series)
         main_window.dock_series.visibilityChanged.connect(
-            lambda vis: main_window._action_expandir_dock.setVisible(not vis)
-            if hasattr(main_window, "_action_expandir_dock")
+            lambda vis: main_window.btn_expandir_dock.setVisible(not vis)
+            if hasattr(main_window, "btn_expandir_dock")
             else None
         )
 
@@ -512,7 +701,7 @@ class UIBuilder:
 
     @staticmethod
     def retraduzir_ui(main_window: Any) -> None:
-        """Atualiza todos os rótulos, menus, tooltips e barra de status em tempo real."""
+        """Atualiza todos os rótulos, menus e tooltips em tempo real."""
         main_window.setWindowTitle(tr("app_title"))
 
         if hasattr(main_window, "dock_series"):
@@ -523,6 +712,22 @@ class UIBuilder:
             main_window.btn_recolher_dock.setToolTip(tr("tip_recolher_painel"))
         if hasattr(main_window, "btn_expandir_dock"):
             main_window.btn_expandir_dock.setToolTip(tr("tip_expandir_painel"))
+
+        if hasattr(main_window, "lbl_boas_vindas_sub") and main_window.lbl_boas_vindas_sub is not None:
+            try:
+                main_window.lbl_boas_vindas_sub.setText(tr("boas_vindas_subtitulo"))
+            except RuntimeError:
+                pass
+        if hasattr(main_window, "btn_boas_vindas_abrir") and main_window.btn_boas_vindas_abrir is not None:
+            try:
+                main_window.btn_boas_vindas_abrir.setText(tr("btn_abrir"))
+            except RuntimeError:
+                pass
+        if hasattr(main_window, "lbl_boas_vindas_hint") and main_window.lbl_boas_vindas_hint is not None:
+            try:
+                main_window.lbl_boas_vindas_hint.setText(tr("boas_vindas_atalho_hint"))
+            except RuntimeError:
+                pass
 
         if hasattr(main_window, "btn_abrir_menu"):
             main_window.btn_abrir_menu.setText(tr("btn_abrir_menu"))

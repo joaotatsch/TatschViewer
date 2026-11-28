@@ -163,10 +163,6 @@ class Tradutor:
                 "pt": "Pronto",
                 "en": "Ready"
             },
-            "lbl_dicas_btn": {
-                "pt": "ℹ️ Dicas de Navegação",
-                "en": "ℹ️ Navigation Tips"
-            },
             "lbl_series_dock": {
                 "pt": "Séries de Imagens",
                 "en": "Image Series"
@@ -683,13 +679,21 @@ class Tradutor:
                 "pt": "Atalhos Clínicos (?)",
                 "en": "Clinical Shortcuts (?)"
             },
-            "tab_dicas": {
-                "pt": "Dicas de Navegação",
-                "en": "Navigation Tips"
-            },
             "tab_guia_ferramentas": {
                 "pt": "Guia das Ferramentas",
                 "en": "Tools Guide"
+            },
+            "boas_vindas_subtitulo": {
+                "pt": "Arraste e solte uma pasta DICOM, arquivo .zip ou volume .nrrd / .nii.gz nesta área",
+                "en": "Drag and drop a DICOM folder, .zip archive or .nrrd / .nii.gz volume here"
+            },
+            "boas_vindas_atalho_hint": {
+                "pt": "Use os ícones de mouse na barra superior para configurar cliques · Pressione ? para Atalhos Clínicos",
+                "en": "Use the mouse icons on the top bar to configure clicks · Press ? for Clinical Shortcuts"
+            },
+            "btn_abrir_config_grafica_win": {
+                "pt": "⚙️ Abrir Configurações Gráficas do Windows",
+                "en": "⚙️ Open Windows Graphics Settings"
             },
             "btn_modo_wl": {
                 "pt": "W/L",
@@ -859,76 +863,6 @@ _tradutor_global = Tradutor()
 def tr(chave):
     return _tradutor_global.tr(chave)
 
-
-# Estruturas HTML de Dicas de Navegação para interface.py
-HTML_DICAS_NAVEGACAO_PT = (
-    "<div style='color: #aaaaaa;'>"
-    "<table width='100%' align='center' cellpadding='15' style='border-collapse: collapse;'>"
-    "<tr>"
-    "<td width='50%' valign='top' style='border-right: 1px solid #3d3d3d;'>"
-    "<h3 align='center' style='color: #007acc;'>Navegação 2D (MPR)</h3>"
-    "<ul style='line-height: 1.6;'>"
-    "<li><b>Botão Esquerdo (Fundo):</b> Ajuste de Contraste</li>"
-    "<li><b>Botão Esquerdo (Linhas):</b> Arrastar fatias / Espessura MIP</li>"
-    "<li><b>Scroll (Roda):</b> Navegar entre Fatias</li>"
-    "<li><b>Botão do Meio:</b> Mover a Imagem (Pan)</li>"
-    "<li><b>Botão Direito:</b> Zoom In / Out</li>"
-    "<li><b>Duplo-Clique:</b> Maximizar Tela</li>"
-    "<li><b>Crosshair:</b> Segure a letra <b>\"C\"</b> ou ative o botão para sincronizar as telas</li>"
-    "</ul>"
-    "</td>"
-    "<td width='50%' valign='top'>"
-    "<h3 align='center' style='color: #e74c3c;'>Navegação 3D (Volume)</h3>"
-    "<ul style='line-height: 1.6;'>"
-    "<li><b>Botão Esquerdo:</b> Rotacionar o modelo 3D</li>"
-    "<li><b style='color: #f1c40f;'>Shift + Esquerdo:</b> Janelamento 3D (Transparência)</li>"
-    "<li><b>Botão do Meio:</b> Mover o modelo 3D (Pan)</li>"
-    "<li><b>Botão Direito:</b> Zoom In / Out</li>"
-    "<li><b>Duplo-Clique:</b> Maximizar Tela</li>"
-    "</ul>"
-    "</td>"
-    "</tr>"
-    "</table>"
-    "</div>"
-)
-
-HTML_DICAS_NAVEGACAO_EN = (
-    "<div style='color: #aaaaaa;'>"
-    "<table width='100%' align='center' cellpadding='15' style='border-collapse: collapse;'>"
-    "<tr>"
-    "<td width='50%' valign='top' style='border-right: 1px solid #3d3d3d;'>"
-    "<h3 align='center' style='color: #007acc;'>2D Navigation (MPR)</h3>"
-    "<ul style='line-height: 1.6;'>"
-    "<li><b>Left Button (Background):</b> Contrast Adjustment</li>"
-    "<li><b>Left Button (Lines):</b> Drag slices / MIP Thickness</li>"
-    "<li><b>Scroll (Wheel):</b> Navigate Slices</li>"
-    "<li><b>Middle Button:</b> Pan Image</li>"
-    "<li><b>Right Button:</b> Zoom In / Out</li>"
-    "<li><b>Double-Click:</b> Maximize Viewport</li>"
-    "<li><b>Crosshair:</b> Hold key <b>\"C\"</b> or enable button to sync viewports</li>"
-    "</ul>"
-    "</td>"
-    "<td width='50%' valign='top'>"
-    "<h3 align='center' style='color: #e74c3c;'>3D Navigation (Volume)</h3>"
-    "<ul style='line-height: 1.6;'>"
-    "<li><b>Left Button:</b> Rotate 3D Model</li>"
-    "<li><b style='color: #f1c40f;'>Shift + Left:</b> 3D Windowing (Transparency)</li>"
-    "<li><b>Middle Button:</b> Pan 3D Model</li>"
-    "<li><b>Right Button:</b> Zoom In / Out</li>"
-    "<li><b>Double-Click:</b> Maximize Viewport</li>"
-    "</ul>"
-    "</td>"
-    "</tr>"
-    "</table>"
-    "</div>"
-)
-
-# Mapeia as chaves HTML finais baseadas no idioma
-
-_tradutor_global.dicionario["label_dicas_navegacao"] = {
-    "pt": HTML_DICAS_NAVEGACAO_PT,
-    "en": HTML_DICAS_NAVEGACAO_EN
-}
 
 HTML_ATALHOS_PT = """
 <h2 style="color:#00a8ff; margin-bottom:8px;">Atalhos Clínicos — TatschViewer 2.0</h2>
