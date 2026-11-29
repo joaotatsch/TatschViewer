@@ -145,41 +145,41 @@ def checar_eula():
 if not checar_eula():
     sys.exit(0)
 
-# 4. Tratador Global de Exceções Fatais (Crash Reporter)
+# 4. Tratador Global de Exceções Fatais (Crash Reporter) + Logging Estruturado
+import logging
+from core.logging_config import configure_vtk_file_logging, setup_logging
+
+_LOG_PATH = setup_logging(app_version="2.0")
+_main_logger = logging.getLogger("main")
+
+
 def excepthook_personalizado(exctype, value, tb):
     """
-    Interceptador global de erros não tratados que salva relatórios e avisa o usuário.
+    Interceptador global de erros não tratados que registra no log estruturado,
+    salva relatórios e avisa o usuário.
     """
     import traceback
     from PyQt6.QtWidgets import QMessageBox
-    
+
+    _main_logger.critical("Exceção fatal não tratada", exc_info=(exctype, value, tb))
     tb_lines = traceback.format_exception(exctype, value, tb)
     tb_text = "".join(tb_lines)
-    
+
     nome_arquivo = "tatschviewer_crash_report.txt"
-    caminho_relatorio = nome_arquivo
-    
-    try:
-        with open(nome_arquivo, "w", encoding="utf-8") as f:
-            f.write("=== TATSCHVIEWER 1.5 CRASH REPORT ===\n")
-            f.write(f"Data e Hora: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
-            f.write(f"Exceção Fatal: {exctype.__name__}: {value}\n\n")
-            f.write("Traceback de Execução:\n")
-            f.write(tb_text)
-    except Exception as e:
-        print(f"Erro ao salvar crash report local: {e}")
-        
+    caminho_relatorio = _LOG_PATH
+
     try:
         caminho_home = os.path.join(os.path.expanduser("~"), nome_arquivo)
         with open(caminho_home, "w", encoding="utf-8") as f:
-            f.write("=== TATSCHVIEWER 1.5 CRASH REPORT ===\n")
+            f.write("=== TATSCHVIEWER 2.0 CRASH REPORT ===\n")
             f.write(f"Data e Hora: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+            f.write(f"Log Estruturado: {_LOG_PATH}\n")
             f.write(f"Exceção Fatal: {exctype.__name__}: {value}\n\n")
             f.write("Traceback de Execução:\n")
             f.write(tb_text)
         caminho_relatorio = caminho_home
-    except Exception as e:
-        print(f"Erro ao salvar crash report na pasta Home: {e}")
+    except Exception as exc:
+        _main_logger.error("Erro ao salvar crash report na pasta Home: %s", exc)
         
     try:
         msg = QMessageBox()
@@ -235,10 +235,11 @@ def main():
     splash.show()
     app.processEvents()
     
-    # Realiza a importação tardia das dependências pesadas e de MainWindow
-    import vtk
-    # Desativa a janela popup nativa do vtkOutputWindow
-    vtk.vtkOutputWindow.SetGlobalWarningDisplay(0)
+    # Registra explicitamente object factories OpenGL2/UI/FreeType do VTK 9.6 (sem vtkmodules.all)
+    from core.vtk_bootstrap import bootstrap_vtk_factories
+    bootstrap_vtk_factories()
+    # Redireciona avisos do VTK para arquivo dedicado e desativa janela popup nativa
+    configure_vtk_file_logging()
     
     from interface import MainWindow
     
@@ -249,7 +250,7 @@ def main():
     # Fecha a Splash Screen assim que a janela principal estiver 100% pronta
     splash.finish(window)
     
-    print(f"[PROFILING] Tempo total de inicialização do App: {time.time() - t_inicio:.3f} segundos")
+    _main_logger.info("Tempo total de inicialização do App: %.3f segundos", time.time() - t_inicio)
     sys.exit(app.exec())
 
 if __name__ == "__main__":

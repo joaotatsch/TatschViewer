@@ -1,5 +1,6 @@
 from PyQt6.QtCore import QObject
-import vtk
+from vtkmodules.vtkFiltersSources import vtkLineSource
+from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
 
 class OperadorProjecao(QObject):
     def __init__(self, mappers_2d: dict, renderers_2d: dict, bounds: tuple):
@@ -50,11 +51,11 @@ class OperadorProjecao(QObject):
         self.reslice_ativo = False
 
     def _criar_linha(self, renderer, cor, tracejado=False):
-        source = vtk.vtkLineSource()
+        source = vtkLineSource()
         if tracejado: source.SetResolution(50) # Cria 50 pontos espaçados
-        mapper = vtk.vtkPolyDataMapper()
+        mapper = vtkPolyDataMapper()
         mapper.SetInputConnection(source.GetOutputPort())
-        actor = vtk.vtkActor()
+        actor = vtkActor()
         actor.SetMapper(mapper)
         actor.GetProperty().SetColor(cor)
         actor.GetProperty().SetLineWidth(1.5)

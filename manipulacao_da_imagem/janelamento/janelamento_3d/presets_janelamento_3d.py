@@ -2,7 +2,6 @@
 Módulo de presets de janelamento 3D.
 """
 from PyQt6.QtCore import QObject
-import vtk
 
 class PresetsJanelamento3D(QObject):
     """

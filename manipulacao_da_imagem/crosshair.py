@@ -1,5 +1,6 @@
 from PyQt6.QtCore import QObject
-import vtk
+from vtkmodules.vtkFiltersGeneral import vtkCursor3D
+from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
 
 class OperadorCrosshair(QObject):
     """
@@ -8,16 +9,16 @@ class OperadorCrosshair(QObject):
     """
     def __init__(self):
         super().__init__()
-        self.cursor = vtk.vtkCursor3D()
+        self.cursor = vtkCursor3D()
         self.cursor.SetFocalPoint(0, 0, 0)
         self.cursor.AllOff()
         self.cursor.AxesOn()
         self.cursor.SetModelBounds(-15, 15, -15, 15, -15, 15)
 
-        mapper = vtk.vtkPolyDataMapper()
+        mapper = vtkPolyDataMapper()
         mapper.SetInputConnection(self.cursor.GetOutputPort())
 
-        self.ator = vtk.vtkActor()
+        self.ator = vtkActor()
         self.ator.SetMapper(mapper)
         self.ator.GetProperty().SetColor(1.0, 0.0, 0.0) # Vermelho
         self.ator.VisibilityOff()

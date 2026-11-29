@@ -1,95 +1,96 @@
-# 🧠 TatschViewer
+# 🧠 TatschViewer 2.0
 
+[![Version: 2.0.0](https://img.shields.io/badge/Version-2.0.0-00a8ff.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10+-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
 [![Framework: PyQt6](https://img.shields.io/badge/UI-PyQt6-41CD52?style=flat&logo=qt&logoColor=white)](https://www.qt.io/)
 [![Engine: VTK](https://img.shields.io/badge/3D_Engine-VTK_9+-red.svg)](https://vtk.org/)
 
-O **TatschViewer** é um visualizador de neuroimagem 3D e 2D de alta performance, desenvolvido sob a missão social e médica de democratizar o acesso a ferramentas diagnósticas avançadas de código aberto. Projetado para neurologistas, neurocirurgiões, radiologistas e instituições de saúde, o software permite a manipulação, reconstrução e análise de exames no padrão **DICOM** sem custos de licenciamento.
+O **TatschViewer 2.0** é um visualizador clínico de neuroimagem e tomografia/ressonância 2D/3D de alta performance e código aberto, projetado para neurologistas, neurocirurgiões, radiologistas e instituições de saúde manipularem, reconstruírem e analisarem exames no padrão **DICOM** sem custos de licenciamento.
 
-O projeto foi concebido e desenvolvido pelo **Dr. João Fellipe Santos Tatsch**, médico neurologista, unindo a prática clínica diária à engenharia de software de ponta.
-
----
-
-## 🌟 Principais Recursos
-
-### 🔬 Visualização e Reconstrução Avançada
-* **Multi-Planar Reconstruction (MPR):** Visualização ortogonal simultânea (Axial, Sagital, Coronal) integrada ao modelo 3D.
-* **Reslice Oblíquo Livre:** Rotacione planos de corte 2D de forma interativa e ajuste o ponto de pivô para analisar estruturas complexas sob qualquer ângulo.
-* **Crosshair (Mira ⌖):** Sincronização espacial instantânea entre todas as visões 2D e o modelo 3D ao clicar em qualquer ponto (Atalho rápido: `C`).
-* **Visualização Multitelas:** Compare até 4 séries ou exames simultaneamente em quadrantes de visualização independentes com suporte a arrastar-e-soltar (*Drag & Drop*).
-* **Sincronização Anatômica (🔗):** Navegação coordenada fisicamente (em milímetros) entre múltiplos quadrantes, garantindo alinhamento perfeito mesmo para exames com resoluções diferentes.
-
-### 🖼️ Processamento de Imagem e Projeções
-* **Janelamento (WW/WL):** Ajuste fino de brilho e contraste por presets rápidos (Cérebro, Osso, Tecidos Moles) ou controle manual direto arrastando o mouse.
-* **MIP, MinIP & Average:** Projeção de Intensidade Máxima (para vasos e ossos), Projeção de Intensidade Mínima (para vias aéreas) e Média, com ajuste dinâmico de espessura da fatia (*Slab*).
-* **Subtração Óssea 3D:**
-  * **Rápida (Single-Scan):** Algoritmo de morfologia matemática e *Region Growing* em segundos para isolamento vascular cervical e intracraniano de emergência.
-  * **Lenta (DSA Digital):** Técnica clássica de subtração digital com registro espacial rígido entre as fases com e sem contraste.
-
-### 📐 Ferramentas de Medição e Diagnóstico
-* **Régua Linear:** Medição precisa de distâncias em milímetros.
-* **Elipse de Região de Interesse (ROI):** Cálculo automático de área em $\text{mm}^2$, além de densidade mínima, máxima e média em **Unidades Hounsfield (HU)**.
-
-### ✂️ Dissecção Volumétrica 3D
-* **Cubo de Interesse (Bounding Box):** Recorte e isole regiões da reconstrução 3D em tempo real através dos planos de controle.
-* **Bisturi de Mão Livre (Lasso Tool):** Ferramenta cirúrgica virtual para desenhar contornos livres e remover estruturas indesejadas da memória volumétrica.
-
-### 🔒 Segurança e Privacidade
-* **Anonimizador DICOM:** Remoção completa de tags de identificação do paciente (Nome, ID, Data de Nascimento) em conformidade rigorosa com a norma **DICOM Part 10** antes de exportações ou apresentações científicas.
+O projeto foi concebido e desenvolvido pelo **Dr. João Fellipe Santos Tatsch**, médico neurologista, unindo a prática clínica diária à engenharia de software de alta performance.
 
 ---
 
-## 🛠️ Tecnologias Utilizadas
+## 🚀 Destaques da Versão 2.0.0
 
-* **Linguagem:** [Python](https://www.python.org/)
-* **Interface Gráfica (GUI):** [PyQt6](https://www.riverbankcomputing.com/software/pyqt/) com folha de estilos customizada em *Dark Mode Clínico*.
-* **Processamento 3D/Visualização:** [VTK (Visualization Toolkit)](https://vtk.org/) para renderização volumétrica acelerada por hardware (GPU).
-* **Processamento de Dados Médicos:** [PyDicom](https://pydicom.github.io/), [NumPy](https://numpy.org/) e [SimpleITK](https://simpleitk.org/).
+### ⚡ Motor DICOM de Alta Velocidade & Zero-Copy
+* **Leitor Binário PS3.5 (`carregamento/dicom_stream_reader.py`, `carregamento/fast_dicom_io.py`):** Varredura de cabeçalhos em 1 passagem com suporte a Explicit/Implicit VR Little Endian, sequências `SQ` de comprimento indefinido (`0xFFFFFFFF`) e `seek()` sobre blocos privados gigantes (ex.: Siemens CSA) — ~1,7 s para 3.073 arquivos clínicos.
+* **Decodificação 1-Pass `readinto` In-Place + `VolumeBridge` Zero-Copy:** Carregamento a frio de séries TC `751×512×512 int16` (~375 MB) em ~0,5 s (~790 MB/s), transferência `NumPy ↔ VTK` sem cópia (`deep=False`, `< 1 ms`) e *fallback* automático para sintaxes comprimidas (JPEG / JPEG2000 / RLE) via `SimpleITK/GDCM`.
+* **Priorização Foreground (`core/io_gate.py`):** Gravação de cache de sessão em disco (`Zero-PHI`), fila de thumbnails e *prefetch* preditivo pausam/cedem I/O automaticamente durante a troca ativa de séries.
+* **Telemetria de Carregamento Zero-PHI (`core/load_profiler.py`):** Aba **Telemetria de Carregamento (Gargalos)** em *⋮ → Diagnóstico de Hardware & Desempenho*, com detecção automática de gargalo e cópia em 1 clique sem dados identificáveis de paciente.
+
+### 🎛️ Janelamento Automático Inteligente (TC & RM)
+* **Motor de Auto-Windowing por Cabeçalhos DICOM (`core/auto_windowing.py`):** Leitura pontual na fatia central/representativa (1 arquivo por série), suporte a `MultiValue` + `WindowCenterWidthExplanation` e validação de faixas clínicas:
+  * **TC:** Localizer/Scout preservado (nunca força Cérebro `80/40`); classificação por `ConvolutionKernel` + descrição/região em Osso (`2500/500`), Pulmão (`1500/-600`), Angio-TC (`600/150`), Crânio suave (`80/40`) e Partes Moles (`400/40`), com fallback em `WindowCenter/WindowWidth` validado.
+  * **RM (`processamento_imagem/windowing_mr.py`):** Classificação combinando tags físicas (`ScanningSequence`, `TR`, `TE`, `TI`, `DiffusionBValue`, `ImageType`) e descrição (`T1`, `T1+C`, `T2`, `FLAIR`, `DWI`, `ADC`, `SWI`, `TOF`), validação de `W/L` contra o histograma do foreground (`<= 250k` voxels), preservação de `float32`/`uint16`/`int32` sem truncamento (ADC / Philips `ScaleSlope`) e separação automática de sub-séries multi-`b`, multi-eco e fases dinâmicas.
+
+### 🖱️ Navegação Configurável & Interface Clínica
+* **Toolbar de Mouse em Primeira Classe (Estilo RadiAnt):** Atribuição em 1 clique por botão (Esquerdo / Meio / Direito) direto nos controles da barra superior, perfis clínicos prontos (**RadiAnt**, **OHIF**, **Horos/OsiriX**, **Notebook/Touchpad**) e persistência em JSON (`core/navigation_bindings.py`).
+* **Layout Inicial 3-Up (`Ax, Sag e Cor`) com 3D Lazy OpenGL:** Abre diretamente em MPR 3-Up sem consumir VRAM/OpenGL 3D até o usuário selecionar `Ax, Sag, Cor + 3D`, `Só 3D` ou Dissecção 3D.
+* **MPR, Reslice Oblíquo, Crosshair (Mira `C`), MIP/MinIP/Average e Multitelas:** Comparação lado a lado com *Drag & Drop* do **Study Browser** agrupado por estudo e sincronização anatômica em milímetros (`🔗`).
+
+### 📐 Medições, Atlas Educativo, Dissecção 3D & Privacidade LGPD/PS3.15
+* **Atlas Educativo & Territórios Arteriais (`core/atlas_catalog.py`, `core/atlas_engine.py`, `ui/atlas_sidebar.py`):** Carregado sob demanda em espaço MNI152 (zero impacto no startup) com 3 camadas interativas — **Estruturas Nobres + Homúnculo de Penfield** (M1, Cápsula Interna, Núcleos da Base, S1/V1/A1, Tálamo, Tronco Encefálico e Cerebelo), **Modo Destaque ASPECTS** (C, L, IC, I, M1–M6) e **Territórios Arteriais** (ACA, ACM cortical/lenticuloestriadas, ACP, Coroideia Anterior, Vertebrobasilar, SCA, AICA, PICA e Watershed) — com transparência ajustável, registro intracraniano automático e barra lateral direita recolhível exibindo função principal, irrigação arterial e correlação na emergência ao clicar no 2D ou 3D.
+* **Régua Linear e ROI Elíptica:** Distância em mm, área em mm² e estatísticas HU/SI (média, mínimo, máximo e desvio-padrão).
+* **Subtração Óssea 3D (Rápida & DSA Digital), Bounding Box e Bisturi 3D (Lasso):** Isolamento vascular e recorte volumétrico interativo com perfil adaptativo de GPU (`DEDICATED_GPU` / `INTEGRATED_GPU` / `SOFTWARE_FALLBACK`).
+* **Anonimizador DICOM PS3.15 & Cache de Sessão Zero-PHI:** Remoção de PHI e tags privados em exportações, redação de logs e limpeza automática do cache temporário ao encerrar.
 
 ---
 
-## 💻 Como Executar o Projeto
+## 🏗️ Arquitetura & Qualidade
+
+O projeto segue arquitetura em camadas com blindagem automatizada por AST em [test_architecture_boundaries.py](tests/test_architecture_boundaries.py) (fronteiras entre `core`, `carregamento`, `processamento_imagem`, `exibicao`, `navegacao`, `controladores` e `ui`, zero ciclos de importação, limite modular por arquivo/classe e sincronização estrita de `mypy.ini` e `TatschViewer.spec`).
+
+```bash
+# Verificação estática de tipos (strict)
+python -m mypy
+
+# Suíte automatizada de testes (arquitetura, DICOM, RM, auto-windowing, telemetria e UI)
+python -m pytest -v
+```
+
+---
+
+## 💻 Como Executar e Empacotar
 
 ### Pré-requisitos
-Certifique-se de ter o **Python 3.10 ou superior** instalado em sua máquina.
+* **Python 3.10+** (testado em Python 3.14 no Windows)
+* Dependências principais: `PyQt6`, `vtk`, `pydicom`, `numpy`, `SimpleITK`
 
-### Passo 1: Clonar o Repositório
+### Executar a partir do código-fonte
 ```bash
 git clone https://github.com/joaotatsch/TatschViewer.git
 cd TatschViewer
-```
-
-### Passo 2: Instalar as Dependências
-É altamente recomendado o uso de um ambiente virtual (`venv`):
-```bash
-# Criar ambiente virtual
 python -m venv venv
-
-# Ativar ambiente virtual
-# No Windows:
-venv\Scripts\activate
-# No Linux/macOS:
-source venv/bin/activate
-
-# Instalar dependências necessárias
-pip install -r requirements.txt
-```
-*(Nota: Certifique-se de gerar o arquivo `requirements.txt` com as dependências do PyQt6, vtk, pydicom, numpy, simpleitk, etc., ou instale-as diretamente)*.
-
-### Passo 3: Executar o Aplicativo
-```bash
+# Windows: venv\Scripts\activate  |  Linux/macOS: source venv/bin/activate
+pip install PyQt6 vtk pydicom numpy SimpleITK
 python main.py
+```
+
+### Compilar executável standalone (Windows)
+```bash
+python compilar_tatschviewer.py
+# Saída: dist/TatschViewer/TatschViewer.exe
 ```
 
 ---
 
-## ⚖️ Termos de Uso e Licença
+## ⚖️ Termos de Uso, Fontes do Atlas MNI152 e Licença
 
-Este software é distribuído sob a **Licença MIT** — consulte o arquivo [LICENSE](LICENSE) para obter mais detalhes.
+Este software é distribuído sob a **Licença MIT** — consulte [LICENSE](LICENSE) para mais detalhes.
+
+### Atlas Anatômicos e Vasculares Empacotados Offline (`assets/atlas_mni152.npz`)
+O modo **Atlas Educativo** integra máscaras e templates reais em espaço estereotáxico **MNI152 2 mm** empacotados offline via [`scripts/build_mni152_atlas.py`](scripts/build_mni152_atlas.py):
+* **Clinical Toolbox CT Template (`scct`):** Chris Rorden et al. — *BSD-2-Clause*.
+* **TemplateFlow `MNI152NLin6Asym` (T1w & Brain Mask):** Ciric et al. — *CC0-1.0*.
+* **Harvard-Oxford Cortical & Subcortical Structural Atlases:** CMA / FMRIB (FSL) — *FSL Open Academic*.
+* **JHU-ICBM-DTI-81 White-Matter Labels:** Mori et al., Johns Hopkins University (FSL) — *FSL Open Academic*.
+* **Probabilistic Cerebellar Atlas (`Cerebellum-MNIfnirt`):** Diedrichsen et al. (FSL) — *FSL Open Academic*.
+* **Digital 3D Brain MRI Arterial Territories Atlas:** Liu et al., *Scientific Data* (2023), Johns Hopkins University — *CC BY-SA 4.0*.
 
 > [!IMPORTANT]
-> O TatschViewer foi desenvolvido primariamente como ferramenta auxiliar para visualização, estudos, discussões científicas e fins acadêmicos. O uso do software para diagnósticos clínicos oficiais deve seguir o discernimento e responsabilidade técnica exclusiva do profissional médico assistente responsável.
+> O TatschViewer é uma ferramenta auxiliar de visualização, estudo, discussão científica e ensino médico. O uso para diagnósticos clínicos oficiais permanece sob responsabilidade técnica exclusiva do profissional médico assistente.
 
 ---
 
@@ -98,4 +99,3 @@ Este software é distribuído sob a **Licença MIT** — consulte o arquivo [LIC
 * **Desenvolvedor:** Dr. João Fellipe Santos Tatsch
 * **Site Oficial:** [www.joaotatsch.com.br](http://www.joaotatsch.com.br)
 * **E-mail:** [neurologistajoao@gmail.com](mailto:neurologistajoao@gmail.com)
-* **Website Institucional:** Informações médicas e novidades sobre o projeto.

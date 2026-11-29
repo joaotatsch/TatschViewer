@@ -2,7 +2,6 @@
 Módulo de coordenação geral de manipulação da imagem 2D e 3D.
 """
 from PyQt6.QtCore import QObject
-import vtk
 
 class CoordenadorManipulacaoImagem(QObject):
     """

@@ -1,0 +1,6 @@
+# Dependências principais de execução — TatschViewer 2.0
+PyQt6>=6.7.0
+vtk>=9.3.0
+pydicom>=3.0.0
+numpy>=2.0.0
+SimpleITK>=2.4.0

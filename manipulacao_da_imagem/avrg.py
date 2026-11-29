@@ -2,7 +2,6 @@
 Módulo para Projeção de Média de Intensidade (Average).
 """
 from PyQt6.QtCore import QObject
-import vtk
 
 class OperadorAverage(QObject):
     """

@@ -1,34 +1,43 @@
-import vtk
-import numpy as np
+# -*- coding: utf-8 -*-
+import logging
 import time
+import numpy as np
+from vtkmodules.vtkCommonCore import vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkImageData, vtkPolyData, vtkPolygon
+from vtkmodules.vtkFiltersModeling import vtkLinearExtrusionFilter
+from vtkmodules.vtkImagingStencil import vtkImageStencil, vtkPolyDataToImageStencil
+
+logger = logging.getLogger(__name__)
+
 
 class OperadorBisturi:
     def __init__(self, volume_original):
         self.volume_original = volume_original
 
-    def cortar(self, pontos_tela, renderer, manter_interior):
-        print("\n" + "="*60)
-        print("[PROFILING BISTURI] INICIANDO CORTE RÁPIDO (EXTRUSÃO LINEAR)")
-        t0 = time.time()
-        
-        if len(pontos_tela) < 3: return self.volume_original
+    def preparar_geometria_corte(self, pontos_tela, renderer):
+        """
+        Projeta os pontos de tela na câmera ativa (deve rodar na main thread / contexto do renderer)
+        e retorna a malha fechada (vtkPolyData) extrudada pronta para rasterização em worker CPU.
+        """
+        if len(pontos_tela) < 3:
+            return None
 
         bounds = self.volume_original.GetBounds()
-        diag = np.sqrt((bounds[1]-bounds[0])**2 + (bounds[3]-bounds[2])**2 + (bounds[5]-bounds[4])**2)
-        
+        diag = np.sqrt(
+            (bounds[1] - bounds[0]) ** 2
+            + (bounds[3] - bounds[2]) ** 2
+            + (bounds[5] - bounds[4]) ** 2
+        )
         origin = np.array(self.volume_original.GetOrigin())
-        spacing = self.volume_original.GetSpacing()
-        extent = self.volume_original.GetExtent()
-        
+
         mat = self.volume_original.GetDirectionMatrix()
         M = np.array([
-            [mat.GetElement(0,0), mat.GetElement(0,1), mat.GetElement(0,2)],
-            [mat.GetElement(1,0), mat.GetElement(1,1), mat.GetElement(1,2)],
-            [mat.GetElement(2,0), mat.GetElement(2,1), mat.GetElement(2,2)]
+            [mat.GetElement(0, 0), mat.GetElement(0, 1), mat.GetElement(0, 2)],
+            [mat.GetElement(1, 0), mat.GetElement(1, 1), mat.GetElement(1, 2)],
+            [mat.GetElement(2, 0), mat.GetElement(2, 1), mat.GetElement(2, 2)],
         ])
-        M_inv = np.linalg.inv(M)
+        M_inv = np.linalg.pinv(M)
 
-        # Resolução do desenho do mouse
         step = max(1, len(pontos_tela) // 60)
         pts_reduzidos = pontos_tela[::step]
         if pts_reduzidos[-1] != pontos_tela[-1]:
@@ -37,90 +46,87 @@ class OperadorBisturi:
         camera = renderer.GetActiveCamera()
         focal_point = np.array(camera.GetFocalPoint())
         pos = np.array(camera.GetPosition())
-        
-        # O vetor da extrusão é a direção DA CÂMERA PARA O FOCO (o raio visual do médico)
+
         cam_dir = focal_point - pos
         norm = np.linalg.norm(cam_dir)
         dir_norm_real = cam_dir / norm if norm > 0 else np.array([0.0, 0.0, -1.0])
-        
-        # Corrige o vetor do raio para o Mundo VTK
+
         dir_norm_fake = M_inv.dot(dir_norm_real)
-        dir_norm_fake = dir_norm_fake / np.linalg.norm(dir_norm_fake)
+        norm_fake = np.linalg.norm(dir_norm_fake)
+        dir_norm_fake = dir_norm_fake / norm_fake if norm_fake > 0 else np.array([0.0, 0.0, -1.0])
 
         renderer.SetWorldPoint(focal_point[0], focal_point[1], focal_point[2], 1.0)
         renderer.WorldToDisplay()
         z_display = renderer.GetDisplayPoint()[2]
 
-        points = vtk.vtkPoints()
-        polygon = vtk.vtkPolygon()
+        points = vtkPoints()
+        polygon = vtkPolygon()
         polygon.GetPointIds().SetNumberOfIds(len(pts_reduzidos))
-
-        # Recuo massivo na direção contrária da câmera para garantir que a extrusão comece ANTES do crânio
         recuo = dir_norm_fake * diag
 
         for i, (x, y) in enumerate(pts_reduzidos):
             renderer.SetDisplayPoint(x, y, z_display)
             renderer.DisplayToWorld()
             wp = renderer.GetWorldPoint()
-            p_real = np.array([wp[0]/wp[3], wp[1]/wp[3], wp[2]/wp[3]])
-            
+            p_real = np.array([wp[0] / wp[3], wp[1] / wp[3], wp[2] / wp[3]])
             p_fake = M_inv.dot(p_real - origin) + origin
-            p_recuado = p_fake - recuo # Joga o ponto para trás
-            
+            p_recuado = p_fake - recuo
             points.InsertNextPoint(p_recuado)
             polygon.GetPointIds().SetId(i, i)
 
-        polygons = vtk.vtkCellArray()
+        polygons = vtkCellArray()
         polygons.InsertNextCell(polygon)
 
-        polyData = vtk.vtkPolyData()
-        polyData.SetPoints(points)
-        polyData.SetPolys(polygons)
+        poly_data = vtkPolyData()
+        poly_data.SetPoints(points)
+        poly_data.SetPolys(polygons)
 
-        t1 = time.time()
-        print(f"[PROFILING BISTURI] 1. Preparação Geométrica: {t1-t0:.4f}s")
-
-        # EXTRUSÃO LINEAR: "O Cortador de Biscoitos 3D"
-        extruder = vtk.vtkLinearExtrusionFilter()
-        extruder.SetInputData(polyData)
+        extruder = vtkLinearExtrusionFilter()
+        extruder.SetInputData(poly_data)
         extruder.SetExtrusionTypeToVectorExtrusion()
         extruder.SetVector(dir_norm_fake)
-        extruder.SetScaleFactor(diag * 2.5) # Varar até o outro lado do crânio
-        extruder.CappingOn() # Transforma o tubo numa malha sólida (Watertight)
+        extruder.SetScaleFactor(diag * 2.5)
+        extruder.CappingOn()
         extruder.Update()
 
-        t2 = time.time()
-        print(f"[PROFILING BISTURI] 2. Extrusão do Tubo: {t2-t1:.4f}s")
+        malha = vtkPolyData()
+        malha.DeepCopy(extruder.GetOutput())
+        return malha
 
-        # GERAÇÃO DO STENCIL (A Rasterização)
-        stencil_gen = vtk.vtkPolyDataToImageStencil()
-        stencil_gen.SetInputConnection(extruder.GetOutputPort())
+    def aplicar_stencil_extrudado(self, malha_extrudada, manter_interior, background_value=-1024):
+        """Rasteriza o stencil e aplica o corte no volume (thread-safe em CPU pura)."""
+        if malha_extrudada is None:
+            return self.volume_original
+
+        t0 = time.perf_counter()
+        origin = self.volume_original.GetOrigin()
+        spacing = self.volume_original.GetSpacing()
+        extent = self.volume_original.GetExtent()
+
+        stencil_gen = vtkPolyDataToImageStencil()
+        stencil_gen.SetInputData(malha_extrudada)
         stencil_gen.SetOutputOrigin(origin)
         stencil_gen.SetOutputSpacing(spacing)
         stencil_gen.SetOutputWholeExtent(extent)
         stencil_gen.Update()
 
-        t3 = time.time()
-        print(f"[PROFILING BISTURI] 3. Rasterização do Stencil (NOVO GARGALO?): {t3-t2:.4f}s")
-
-        stencil = vtk.vtkImageStencil()
+        stencil = vtkImageStencil()
         stencil.SetInputData(self.volume_original)
         stencil.SetStencilConnection(stencil_gen.GetOutputPort())
-        stencil.SetBackgroundValue(-1024)
-
-        if manter_interior: stencil.ReverseStencilOff()
-        else: stencil.ReverseStencilOn()
+        stencil.SetBackgroundValue(background_value)
+        if manter_interior:
+            stencil.ReverseStencilOff()
+        else:
+            stencil.ReverseStencilOn()
         stencil.Update()
 
-        t4 = time.time()
-        print(f"[PROFILING BISTURI] 4. Aplicação Física dos Pixels: {t4-t3:.4f}s")
-
-        novo_volume = vtk.vtkImageData()
+        novo_volume = vtkImageData()
         novo_volume.DeepCopy(stencil.GetOutput())
-
-        t5 = time.time()
-        print(f"[PROFILING BISTURI] 5. DeepCopy na RAM: {t5-t4:.4f}s")
-        print(f"[PROFILING BISTURI] TEMPO TOTAL DO BISTURI: {t5-t0:.4f}s")
-        print("="*60 + "\n")
-
+        logger.debug("Bisturi 3D rasterizado e aplicado em %.3fs", time.perf_counter() - t0)
         return novo_volume
+
+    def cortar(self, pontos_tela, renderer, manter_interior, background_value=-1024):
+        if len(pontos_tela) < 3:
+            return self.volume_original
+        malha = self.preparar_geometria_corte(pontos_tela, renderer)
+        return self.aplicar_stencil_extrudado(malha, manter_interior, background_value=background_value)

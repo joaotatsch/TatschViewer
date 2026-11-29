@@ -1,16 +1,36 @@
 # -*- coding: utf-8 -*-
+"""
+Controlador de eventos de arquivos (scan DICOM, extração ZIP, NRRD/NIfTI, anonimização PS3.15
+e troca de série principal). Delega cache, prefetch e drops em quadrantes a `GerenciadorPrefetchECache`
+e instrumenta sensores ponta a ponta no `LoadProfiler`.
+"""
+from __future__ import annotations
+
+import logging
 import os
 import time
-import traceback
-import gc
-import pydicom
-from PyQt6.QtCore import Qt, QTimer, QThread, QObject, pyqtSignal
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from PyQt6.QtCore import QObject, Qt, QThread, pyqtSignal
+
+from carregamento import CoordenadorCarregamento
 from carregamento.controlador_arquivos import ControladorArquivos
 from carregamento.threads_carregamento import ThreadCarregamento
-from carregamento import CoordenadorCarregamento
-from ui.custom_widgets import LabelImagemResponsiva
-from traducoes import tr
+from controladores.gerenciador_prefetch import (
+    GerenciadorPrefetchECache,
+    enriquecer_hud_e_aplicar_protocolo,
+)
+from controladores.utils_disco import detectar_unidades_opticas
+from core.io_gate import acquire_foreground_load, release_foreground_load
+from core.load_profiler import get_load_profiler
+from core.protocols import ViewerShellProtocol, as_qobject
+from core.study_grouping import selecionar_serie_inicial_preferencial
+from core.task_runner import TaskCancelledError, TaskContext, TaskHandle, TaskRunner
 from core.utils_profiling import profiler_time
+from core.viewer_store import ViewerStore
+
+logger = logging.getLogger(__name__)
+
 
 class GerenciadorEventosArquivos(QObject):
     sinal_progresso_escanear = pyqtSignal(int, int)
@@ -21,516 +41,403 @@ class GerenciadorEventosArquivos(QObject):
     sinal_cursor_espera = pyqtSignal(bool)
 
     @profiler_time
-    def __init__(self, main_window):
-        super().__init__(main_window)
-        self.main_window = main_window
+    def __init__(self, main_window: ViewerShellProtocol, store: Optional[ViewerStore] = None) -> None:
+        super().__init__(main_window if isinstance(main_window, QObject) else None)
+        self.main_window: ViewerShellProtocol = main_window
+        store_attr = getattr(main_window, "store", None)
+        self.store: ViewerStore = store if store is not None else (
+            store_attr if isinstance(store_attr, ViewerStore) else ViewerStore()
+        )
         self.controlador_arquivos = ControladorArquivos(main_window)
-        self._cancelar_operacao = False
+        self._cancelar_operacao: bool = False
+        self._active_task: Optional[TaskHandle] = None
+        self._fallback_runner: Optional[TaskRunner] = None
+        self._fg_load_token: Optional[int] = None
+        self._ultimo_clique_serie: Tuple[str, float] = ("", 0.0)
+        self._series_id_carregando: str = ""
+        self.prefetch = GerenciadorPrefetchECache(
+            main_window=main_window, store=self.store,
+            on_cursor_espera=self.sinal_cursor_espera.emit, on_erro_carregamento=self.on_carregamento_erro,
+        )
 
-    def carregar_diretorio_dicom(self, diretorio: str):
+    def _obter_task_runner(self) -> TaskRunner:
+        runner = getattr(self.main_window, "task_runner", None)
+        if isinstance(runner, TaskRunner):
+            return runner
+        if self._fallback_runner is None:
+            self._fallback_runner = TaskRunner(self)
+        return self._fallback_runner
+
+    def _submeter_tarefa_io(
+        self, worker: Callable[[TaskContext], Any], *, nome: str, on_ok: Callable[[Any], None],
+        msg_cancel: str, titulo_erro: str, prefixo_erro: str,
+        progresso_signal: Optional[Any] = None, usar_cursor_espera: bool = False,
+    ) -> None:
+        finalizado = [False]
+
+        def _finalizar_ui() -> None:
+            if finalizado[0]:
+                return
+            finalizado[0] = True
+            self._active_task = None
+            (self.sinal_cursor_espera.emit(False) if usar_cursor_espera else self.sinal_fim_progresso.emit())
+
+        def _prog(atual: int, total: int, _m: str) -> None:
+            if not finalizado[0] and progresso_signal is not None:
+                progresso_signal.emit(atual, total)
+
+        def _ok(res: Any) -> None:
+            _finalizar_ui(); on_ok(res)
+
+        def _cancel() -> None:
+            _finalizar_ui(); self.sinal_status_mensagem.emit(msg_cancel)
+
+        def _err(msg: str) -> None:
+            _finalizar_ui(); logger.error("%s: %s", prefixo_erro, msg)
+            self.sinal_status_mensagem.emit(f"{prefixo_erro}: {msg}"); self.sinal_erro.emit(titulo_erro, msg)
+
+        self._active_task = self._obter_task_runner().submit(
+            worker, name=nome, on_progress=_prog if progresso_signal is not None else None,
+            on_finished=_ok, on_cancelled=_cancel, on_error=_err,
+        )
+
+    def cancelar_operacao_atual(self) -> None:
+        self._cancelar_operacao = True
+        if self._active_task is not None:
+            self._active_task.cancel()
+
+    def detectar_unidades_cd(self) -> List[str]:
+        return detectar_unidades_opticas()
+
+    def _iniciar_carga_foreground(self) -> None:
+        self.prefetch.cancelar_prefetch_agendado()
+        ls = getattr(self.main_window, "list_series", None)
+        if ls is not None and hasattr(ls, "pausar_fila_thumbnails"):
+            ls.pausar_fila_thumbnails()
+        if self._fg_load_token is not None:
+            release_foreground_load(self._fg_load_token)
+        self._fg_load_token = acquire_foreground_load()
+
+    def _finalizar_carga_foreground(self) -> None:
+        tok, self._fg_load_token = self._fg_load_token, None
+        release_foreground_load(tok)
+
+    def _iniciar_thread_carregamento(
+        self, arquivos: List[str], series_id: str, slice_index: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> None:
+        self._iniciar_carga_foreground()
+        self._series_id_carregando = series_id
+        trace_id = get_load_profiler().begin_series_load(series_id)
+        thread = ThreadCarregamento(CoordenadorCarregamento(), arquivos, series_id, slice_index=slice_index, trace_id=trace_id)
+        self.main_window.thread_carregamento = thread
+        thread.resultado.connect(lambda res, sid=series_id, tid=trace_id: self.on_carregamento_concluido(res, sid, trace_id=tid))
+        thread.erro_carregamento.connect(self.on_carregamento_erro)
+        self.main_window.thread_manager.active_threads.append(thread)
+        thread.finished.connect(lambda t=thread: self.main_window.thread_manager.cleanup_thread(t))
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _iniciar_carregamento_primeira_serie(self, series: List[Dict[str, Any]], msg_status: str) -> None:
+        self.main_window._layout_explicitamente_escolhido = self.store.layout_explicitly_chosen = False
+        serie_ini = selecionar_serie_inicial_preferencial(series)
+        if hasattr(self.main_window, "popular_lista_series_ui"):
+            t_ui = time.perf_counter()
+            self.main_window.popular_lista_series_ui(series)
+            ui_ms = (time.perf_counter() - t_ui) * 1000.0
+            ls = getattr(self.main_window, "list_series", None)
+            if ls is not None and hasattr(ls, "selecionar_serie_por_id"):
+                ls.selecionar_serie_por_id(str(serie_ini["SeriesID"]))
+            profiler = get_load_profiler()
+            scan_tid = profiler.get_last_scan_id()
+            if scan_tid is not None:
+                profiler.record_scan_stage(scan_tid, "ui_populate_browser", ui_ms, f"{len(series)} cards")
+                profiler.finish_scan(scan_tid, log_summary=True, series_count=len(series))
+        self.sinal_status_mensagem.emit(msg_status)
+        self._iniciar_thread_carregamento(serie_ini["Files"], serie_ini["SeriesID"], slice_index=serie_ini.get("SliceIndex"))
+
+    def carregar_diretorio_dicom(self, diretorio: str) -> None:
         if not diretorio:
             return
-            
+        self._cancelar_operacao = False
         self.sinal_status_mensagem.emit(f"Escaneando diretório: {diretorio}...")
-        try:
-            self._cancelar_operacao = False
+        self.sinal_progresso_escanear.emit(0, 100)
 
-            def update_progress(atual, total):
-                self.sinal_progresso_escanear.emit(atual, total)
-                return not self._cancelar_operacao
+        def _worker(ctx: TaskContext) -> List[Dict[str, Any]]:
+            series = self.controlador_arquivos.escanear_dicom(
+                diretorio, progress_callback=lambda a, t: False if ctx.is_cancelled else ctx.report_progress(a, max(1, t)),
+            )
+            ctx.check_cancelled()
+            return series
 
-            series = self.controlador_arquivos.escanear_dicom(diretorio, progress_callback=update_progress)
-            
-            self.sinal_fim_progresso.emit()
-            
-            if self._cancelar_operacao:
-                self.sinal_status_mensagem.emit("Escaneamento cancelado pelo usuário.")
-                return
-            
+        def _on_ok(series: Any) -> None:
             if not series:
-                self.sinal_status_mensagem.emit("Nenhuma série DICOM válida encontrada no diretório.")
-                return
-            
-            self.main_window.diretorio_ativo = diretorio
-            self.main_window.series_carregadas = series
-            
-            self._popular_lista_series(series)
-            
-            self.sinal_status_mensagem.emit("Carregando série DICOM em alta velocidade...")
-            
-            primeira_serie_id = series[0]["SeriesID"]
-            coordenador = CoordenadorCarregamento()
-            
-            self.main_window.thread_carregamento = ThreadCarregamento(coordenador, series[0]["Files"], primeira_serie_id)
-            self.main_window.thread_carregamento.resultado.connect(lambda res: self.on_carregamento_concluido(res, primeira_serie_id))
-            self.main_window.thread_carregamento.erro_carregamento.connect(self.on_carregamento_erro)
-            self.main_window.thread_manager.active_threads.append(self.main_window.thread_carregamento)
-            self.main_window.thread_carregamento.finished.connect(lambda t=self.main_window.thread_carregamento: self.main_window.thread_manager.cleanup_thread(t))
-            self.main_window.thread_carregamento.finished.connect(self.main_window.thread_carregamento.deleteLater)
-            self.main_window.thread_carregamento.start()
-            
-        except Exception as e:
-            self.sinal_status_mensagem.emit(f"Erro ao analisar diretório DICOM: {str(e)}")
-            traceback.print_exc()
+                self.sinal_status_mensagem.emit("Nenhuma série DICOM válida encontrada no diretório."); return
+            self.main_window.diretorio_ativo, self.main_window.series_carregadas = diretorio, series
+            self.store.set_series_list(diretorio, series)
+            self._iniciar_carregamento_primeira_serie(series, "Carregando série DICOM em alta velocidade...")
 
-    def carregar_arquivo_zip(self, caminho_zip: str):
-        if not caminho_zip or not os.path.exists(caminho_zip):
-            return
-            
+        self._submeter_tarefa_io(
+            _worker, nome="scan_dicom_dir", on_ok=_on_ok,
+            msg_cancel="Escaneamento cancelado pelo usuário.", titulo_erro="Erro ao Escanear Pasta DICOM",
+            prefixo_erro="Erro ao analisar diretório DICOM", progresso_signal=self.sinal_progresso_escanear,
+        )
+
+    def carregar_arquivo_zip(self, caminho_zip: str) -> None:
+        if not caminho_zip or not os.path.exists(caminho_zip): return
+        self._cancelar_operacao = False
         self.sinal_status_mensagem.emit(f"Extraindo e escaneando arquivo ZIP: {caminho_zip}...")
-        try:
-            series, temp_dir = self.controlador_arquivos.descompactar_zip(caminho_zip)
-            
-            if not series or not temp_dir:
-                self.sinal_status_mensagem.emit("Nenhuma série DICOM válida encontrada no arquivo ZIP.")
-                return
-                
-            if not hasattr(self.main_window, "temp_dirs"):
-                self.main_window.temp_dirs = []
-            self.main_window.temp_dirs.append(temp_dir)
-            
-            self.main_window.diretorio_ativo = temp_dir.name
-            self.main_window.series_carregadas = series
-            
-            self._popular_lista_series(series)
-            
-            self.sinal_status_mensagem.emit("Carregando série DICOM extraída do ZIP...")
-            self.sinal_cursor_espera.emit(True)
-            
-            primeira_serie_id = series[0]["SeriesID"]
-            coordenador = CoordenadorCarregamento()
-            
-            self.main_window.thread_carregamento = ThreadCarregamento(coordenador, series[0]["Files"], primeira_serie_id)
-            self.main_window.thread_carregamento.resultado.connect(lambda res: self.on_carregamento_concluido(res, primeira_serie_id))
-            self.main_window.thread_carregamento.erro_carregamento.connect(self.on_carregamento_erro)
-            self.main_window.thread_manager.active_threads.append(self.main_window.thread_carregamento)
-            self.main_window.thread_carregamento.finished.connect(lambda t=self.main_window.thread_carregamento: self.main_window.thread_manager.cleanup_thread(t))
-            self.main_window.thread_carregamento.finished.connect(self.main_window.thread_carregamento.deleteLater)
-            self.main_window.thread_carregamento.start()
-            
-        except Exception as e:
-            self.sinal_status_mensagem.emit(f"Erro ao carregar arquivo ZIP: {str(e)}")
-            traceback.print_exc()
+        self.sinal_progresso_escanear.emit(0, 100)
 
-    def carregar_arquivo_nrrd(self, caminho_nrrd: str):
-        if not caminho_nrrd or not os.path.exists(caminho_nrrd):
-            return
-            
+        def _worker(ctx: TaskContext) -> Tuple[List[Dict[str, Any]], Any]:
+            res = self.controlador_arquivos.descompactar_zip(
+                caminho_zip, progress_callback=lambda a, t: False if ctx.is_cancelled else ctx.report_progress(a, max(1, t)),
+                check_cancel=lambda: ctx.is_cancelled,
+            )
+            ctx.check_cancelled(); return res
+
+        def _on_ok(resultado: Any) -> None:
+            series, temp_dir = resultado
+            if not series or not temp_dir:
+                self.sinal_status_mensagem.emit("Nenhuma série DICOM válida encontrada no arquivo ZIP."); return
+            if not hasattr(self.main_window, "temp_dirs"): self.main_window.temp_dirs = []
+            self.main_window.temp_dirs.append(temp_dir)
+            self.main_window.diretorio_ativo, self.main_window.series_carregadas = temp_dir.name, series
+            self.sinal_cursor_espera.emit(True)
+            self._iniciar_carregamento_primeira_serie(series, "Carregando série DICOM extraída do ZIP...")
+
+        self._submeter_tarefa_io(
+            _worker, nome="extract_zip", on_ok=_on_ok,
+            msg_cancel="Extração do arquivo ZIP cancelada pelo usuário.", titulo_erro="Erro no Carregamento de ZIP",
+            prefixo_erro="Erro ao carregar arquivo ZIP", progresso_signal=self.sinal_progresso_escanear,
+        )
+
+    def carregar_arquivo_nrrd(self, caminho_nrrd: str) -> None:
+        if not caminho_nrrd or not os.path.exists(caminho_nrrd): return
         self.sinal_status_mensagem.emit(f"Carregando volume: {caminho_nrrd}...")
-        try:
-            sitk_img = self.controlador_arquivos.carregar_nrrd(caminho_nrrd)
+        self.sinal_cursor_espera.emit(True)
+
+        def _worker(ctx: TaskContext) -> Any:
+            ctx.check_cancelled(); return self.controlador_arquivos.carregar_nrrd(caminho_nrrd)
+
+        def _on_ok(sitk_img: Any) -> None:
             self.main_window.gerenciador_processamento.on_subtracao_concluida(sitk_img)
             self.sinal_status_mensagem.emit(f"Volume carregado com sucesso: {caminho_nrrd}")
-        except Exception as e:
-            self.sinal_status_mensagem.emit(f"Erro ao carregar volume: {str(e)}")
-            traceback.print_exc()
 
-    def _popular_lista_series(self, series):
-        if hasattr(self.main_window, 'popular_lista_series_ui'):
-            self.main_window.popular_lista_series_ui(series)
+        self._submeter_tarefa_io(
+            _worker, nome="load_nrrd", on_ok=_on_ok, msg_cancel="Carregamento de volume cancelado.",
+            titulo_erro="Erro ao Carregar Volume", prefixo_erro="Erro ao carregar volume", usar_cursor_espera=True,
+        )
 
-    def anonimizar_e_exportar(self, series_alvo, diretorio_destino, exportar_todas):
-        try:
-            total_arquivos = 0
-            for s in series_alvo:
-                if s and "Files" in s:
-                    total_arquivos += len(s["Files"])
+    def anonimizar_e_exportar(
+        self, series_alvo: List[Dict[str, Any]], diretorio_destino: str,
+        exportar_todas: bool, preservar_uids: bool = False,
+    ) -> None:
+        total_arquivos = sum(len(s["Files"]) for s in series_alvo if s and "Files" in s)
+        if total_arquivos == 0:
+            self.sinal_status_mensagem.emit("Nenhum arquivo DICOM encontrado para anonimizar."); return
+        self._cancelar_operacao = False
+        diretorio_ativo = getattr(self.main_window, "diretorio_ativo", "")
+        self.sinal_progresso_exportar.emit(0, total_arquivos)
 
-            self._cancelar_operacao = False
-
-            def progress_callback(valor):
-                self.sinal_progresso_exportar.emit(valor, total_arquivos)
-
-            def check_canceled():
-                return self._cancelar_operacao
+        def _worker(ctx: TaskContext) -> bool:
+            def _prog(v: int) -> None: ctx.report_progress(v, total_arquivos)
 
             sucesso = self.controlador_arquivos.anonimizar_e_exportar(
-                series_alvo=series_alvo,
-                diretorio_ativo=getattr(self.main_window, 'diretorio_ativo', ''),
-                diretorio_destino=diretorio_destino,
-                exportar_todas=exportar_todas,
-                progress_callback=progress_callback,
-                check_canceled=check_canceled
+                series_alvo=series_alvo, diretorio_ativo=diretorio_ativo,
+                diretorio_destino=diretorio_destino, exportar_todas=exportar_todas,
+                progress_callback=_prog, check_canceled=lambda: ctx.is_cancelled, preservar_uids=preservar_uids,
             )
+            if ctx.is_cancelled: raise TaskCancelledError("Anonimização cancelada.")
+            return sucesso
 
-            self.sinal_fim_progresso.emit()
+        self._submeter_tarefa_io(
+            _worker, nome="anonymize_ps315",
+            on_ok=lambda ok: self.sinal_status_mensagem.emit(
+                f"Anonimização PS3.15 concluída com sucesso em: {diretorio_destino}" if ok else "Falha parcial ao anonimizar os arquivos."
+            ),
+            msg_cancel="Anonimização cancelada pelo usuário.", titulo_erro="Erro de Anonimização",
+            prefixo_erro="Erro no processo de anonimização", progresso_signal=self.sinal_progresso_exportar,
+        )
 
-            if self._cancelar_operacao:
-                self.sinal_status_mensagem.emit("Anonimização cancelada pelo usuário.")
-                return
+    def _registrar_cache_serie(
+        self, series_id: str, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]],
+        is_active: bool = False, pin_owner: Optional[str] = None,
+    ) -> None:
+        self.prefetch.registrar_cache_serie(series_id, resultado_tupla, is_active=is_active, pin_owner=pin_owner)
 
-            if sucesso:
-                msg = f"Anonimização concluída com sucesso em: {diretorio_destino}"
-                self.sinal_status_mensagem.emit(msg)
-            else:
-                self.sinal_status_mensagem.emit("Falha parcial ao anonimizar os arquivos.")
+    def carregar_serie_no_quadrante(self, dados_serie: Dict[str, Any], quadrante: Any) -> None:
+        self.prefetch.carregar_serie_no_quadrante(dados_serie, quadrante)
 
-        except Exception as e:
-            traceback.print_exc()
-            self.sinal_status_mensagem.emit(f"Erro no processo de anonimização: {str(e)}")
-
-    def on_carregamento_erro(self, msg):
+    def on_carregamento_erro(self, msg: str) -> None:
+        self._series_id_carregando = ""
+        self._finalizar_carga_foreground()
+        self.sinal_cursor_espera.emit(False)
+        logger.error("Falha no carregamento de série DICOM: %s", msg)
         self.sinal_erro.emit("Aviso de Carregamento", f"Falha ao carregar a série:\n{msg}")
-        self.sinal_status_mensagem.emit(f"Erro durante carregamento multithread.")
+        self.sinal_status_mensagem.emit("Erro durante carregamento multithread.")
 
-    def on_carregamento_concluido(self, resultado_tupla, series_id):
+    def _auditar_fase_carregada(self, vtk_image: Any, prop_dicom: Dict[str, Any], series_id: str) -> None:
+        try:
+            from carregamento.auditoria_fase import calcular_densidade_central_hu, verificar_integridade_fase
+
+            if prop_dicom.get("Modality", "") == "MR":
+                msg = f"Série: {series_id} | Ressonância (MR) detectada."
+                logger.info(msg); self.sinal_status_mensagem.emit(msg); return
+            media_hu = calcular_densidade_central_hu(vtk_image, raio=5) or 0.0
+            msg = f"Série: {series_id} | Densidade central estimada: {media_hu:.2f} HU"
+            logger.info(msg); self.sinal_status_mensagem.emit(msg)
+            nome_fase = "Pré-Contraste" if "PRE" in series_id.upper() else "Outra"
+            alerta = verificar_integridade_fase(vtk_image, nome_fase, series_id)
+            if alerta:
+                logger.warning(alerta); self.sinal_status_mensagem.emit(f"⚠️ {alerta}")
+                self.sinal_erro.emit("Alerta de Auditoria Médica", alerta)
+        except Exception as exc:
+            logger.debug("Auditoria rápida de fase ignorada: %s", exc)
+
+    def on_carregamento_concluido(
+        self, resultado_tupla: Tuple[Any, Any, Any, Dict[str, Any]], series_id: str, trace_id: Optional[str] = None,
+    ) -> None:
+        self._series_id_carregando = ""
+        profiler = get_load_profiler()
+        if trace_id is not None: profiler.mark_main_thread_entered(trace_id)
+
         self.sinal_cursor_espera.emit(False)
         vtk_image, sitk_image, np_view, prop_dicom = resultado_tupla
-        
-        self.main_window._sitk_img_ref = sitk_image
-        self.main_window._np_view_ref = np_view
-        self.main_window.vtk_image_ativa = vtk_image
-        self.main_window._prop_dicom_ref = prop_dicom
-        
-        if not hasattr(self.main_window, "buffers_vivos"):
-            self.main_window.buffers_vivos = {}
+        self.main_window._sitk_img_ref, self.main_window._np_view_ref = sitk_image, np_view
+        self.main_window.vtk_image_ativa, self.main_window._prop_dicom_ref = vtk_image, prop_dicom
+        if not hasattr(self.main_window, "buffers_vivos"): self.main_window.buffers_vivos = {}
         self.main_window.buffers_vivos[series_id] = (sitk_image, np_view, vtk_image)
-        
-        try:
-            from carregamento.carregamento_dicom import verificar_integridade_fase
-            from vtk.util import numpy_support
-            
-            is_mr = prop_dicom.get("Modality", "") == "MR"
 
-            if is_mr:
-                log_auditoria = f"[AUDITORIA] Série: {series_id} | >>> MR_FIX_APLICADO <<< Ressonância (MR) detectada. HU ignorado."
-                print(log_auditoria)
-                self.sinal_status_mensagem.emit(log_auditoria)
-            else:
-                scalars = vtk_image.GetPointData().GetScalars()
-                media_hu = 0.0
-                if scalars is not None:
-                    import numpy as np
-                    np_arr = numpy_support.vtk_to_numpy(scalars)
-                    dims = vtk_image.GetDimensions()
-                    np_vol = np_arr.reshape((dims[2], dims[1], dims[0]))
-                    cz, cy, cx = dims[2] // 2, dims[1] // 2, dims[0] // 2
-                    rz, ry, rx = 5, 5, 5
-                    sample = np_vol[
-                        max(0, cz-rz):min(dims[2], cz+rz+1),
-                        max(0, cy-ry):min(dims[1], cy+ry+1),
-                        max(0, cx-rx):min(dims[0], cx+rx+1)
-                    ]
-                    if sample.size > 0:
-                        media_hu = float(np.mean(sample))
+        t_setup = time.perf_counter()
+        self._auditar_fase_carregada(vtk_image, prop_dicom, series_id)
 
-                log_auditoria = f"[AUDITORIA] Série: {series_id} | >>> MR_FIX_APLICADO <<< Fase Estimada: {media_hu:.2f} HU"
-                print(log_auditoria)
-                self.sinal_status_mensagem.emit(log_auditoria)
-
-                nome_fase_esperada = "Pré-Contraste" if "_PRE" in series_id or "PRE" in series_id.upper() else "Outra"
-
-                alerta = verificar_integridade_fase(vtk_image, nome_fase_esperada, series_id)
-                if alerta:
-                    print(alerta)
-                    self.sinal_status_mensagem.emit(f"⚠️ {alerta}")
-                    self.sinal_erro.emit("Alerta de Auditoria Médica", alerta)
-        except Exception as e_aud:
-            pass
-            
-        if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao is not None:
-            self.main_window.coordenador_navegacao.navegador_2d.update_volume_data(vtk_image)
-            self.main_window.coordenador_navegacao.navegador_3d.update_volume_data(vtk_image)
-            
-            if hasattr(self.main_window.coordenador_navegacao, 'operador_projecao'):
-                self.main_window.coordenador_navegacao.operador_projecao.bounds = vtk_image.GetBounds()
+        if getattr(self.main_window, "coordenador_navegacao", None) is not None:
+            coord_nav = self.main_window.coordenador_navegacao
+            if hasattr(coord_nav, "volume_original_bisturi"): delattr(coord_nav, "volume_original_bisturi")
+            if hasattr(coord_nav, "limpar_bisturi_todas_telas"): coord_nav.limpar_bisturi_todas_telas(render=False)
+            else: coord_nav.pontos_corte, coord_nav.renderer_corte = [], None
+            if hasattr(coord_nav, "atualizar_volume_referencia"): coord_nav.atualizar_volume_referencia(vtk_image)
+            if getattr(coord_nav, "coordenador_medidas", None):
+                for med in list(coord_nav.coordenador_medidas.medidas): coord_nav.coordenador_medidas.remover_medida(med)
+            coord_nav.navegador_2d.update_volume_data(vtk_image)
+            coord_nav.navegador_3d.update_volume_data(vtk_image)
+            if hasattr(coord_nav, "operador_projecao"): coord_nav.operador_projecao.bounds = vtk_image.GetBounds()
+            if trace_id is not None:
+                profiler.record_series_stage(trace_id, "vtk_pipeline_setup", (time.perf_counter() - t_setup) * 1000.0, "update_volume_data + audit", accumulate=True)
         else:
             from navegacao import CoordenadorNavegacao
-            self.main_window.coordenador_navegacao = CoordenadorNavegacao(self.main_window)
+
+            if trace_id is not None:
+                profiler.record_series_stage(trace_id, "vtk_pipeline_setup", (time.perf_counter() - t_setup) * 1000.0, "audit", accumulate=True)
+            ce = getattr(self.main_window, "coordenador_exibicao", None)
+            if ce is not None:
+                ce.show()
+                if hasattr(self.main_window, "centralWidget") and hasattr(self.main_window, "setCentralWidget") and self.main_window.centralWidget() is not ce:
+                    self.main_window.setCentralWidget(ce)
+            self.main_window.coordenador_navegacao = CoordenadorNavegacao(as_qobject(self.main_window), viewer_host=self.main_window)
             self.main_window.coordenador_navegacao.inicializar_visualizacao(
-                vtk_image,
-                self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,
+                vtk_image, self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,
                 janelamento_callback=self.main_window.gerenciador_ferramentas.on_mouse_janelamento_changed,
-                espessura_callback=self.main_window.gerenciador_ferramentas.on_mouse_espessura_changed
+                espessura_callback=self.main_window.gerenciador_ferramentas.on_mouse_espessura_changed,
+                trace_id=trace_id, render_inicial=False,
             )
-        
-        from exibicao.formatador_hud import formatar_texto_hud
-        hud_texto = formatar_texto_hud(prop_dicom)
-        self.main_window.coordenador_navegacao.navegador_2d.atualizar_metadados_hud(hud_texto)
-        self.main_window.coordenador_navegacao.navegador_3d.atualizar_metadados_hud(hud_texto)
 
         try:
-            if hasattr(self.main_window, 'label_boas_vindas') and self.main_window.label_boas_vindas is not None:
-                self.main_window.label_boas_vindas.hide()
-                self.main_window.label_boas_vindas.deleteLater()
-                self.main_window.label_boas_vindas = None
-        except RuntimeError:
-            self.main_window.label_boas_vindas = None
+            enriquecer_hud_e_aplicar_protocolo(self.main_window, self.store, self.prefetch, prop_dicom, series_id, trace_id=trace_id)
+        finally:
+            self._finalizar_carga_foreground()
 
-        if hasattr(self.main_window, 'coordenador_exibicao'):
-            self.main_window.coordenador_exibicao.show()
+        list_w = getattr(self.main_window, "list_series", None)
+        if list_w is not None and hasattr(list_w, "iniciar_fila_thumbnails"):
+            list_w.iniciar_fila_thumbnails(max_concurrent=2)
 
-        self.main_window.modo_projecao_atual = "Normal"
-        self.main_window.spin_espessura.blockSignals(True)
-        self.main_window.spin_espessura.setValue(0)
-        self.main_window.spin_espessura.blockSignals(False)
-        if hasattr(self.main_window, 'coordenador_navegacao') and hasattr(self.main_window.coordenador_navegacao, 'operador_projecao'):
-            self.main_window.coordenador_navegacao.operador_projecao.aplicar_projecao_global("Normal", 0.0)
-
-        if hasattr(self.main_window, 'coordenador_exibicao') and hasattr(self.main_window.coordenador_exibicao, 'widget_layout_ativo'):
-            self.main_window.coordenador_exibicao.show()
-            self.main_window.setCentralWidget(self.main_window.coordenador_exibicao)
-            
-            if getattr(self.main_window, '_layout_explicitamente_escolhido', False):
-                self.main_window.gerenciador_layouts.on_visualizacao_changed("4-up")
-            else:
-                self.main_window.gerenciador_layouts.on_visualizacao_changed("1-up")
-
-        modalidade = prop_dicom.get("Modality", "")
-        is_mr_ui = (modalidade == "MR")
-        ww_3d, wl_3d = 500.0, 150.0
-        if "WindowWidth" in prop_dicom and "WindowCenter" in prop_dicom:
-            ww_3d = float(prop_dicom["WindowWidth"])
-            wl_3d = float(prop_dicom["WindowCenter"])
-            QTimer.singleShot(200, lambda w=ww_3d, l=wl_3d: self.main_window.gerenciador_ferramentas.aplicar_ww_wl(w, l))
-        elif not is_mr_ui:
-            self.main_window.gerenciador_ferramentas.aplicar_preset_por_nome("angio_tc")
-
-        if hasattr(self.main_window, 'coordenador_navegacao') and hasattr(self.main_window.coordenador_navegacao, 'navegador_3d'):
-            self.main_window.coordenador_navegacao.navegador_3d.atualizar_transfer_functions(ww_3d, wl_3d, is_mr=is_mr_ui)
-        
-        if hasattr(self.main_window.coordenador_exibicao.widget_layout_ativo, "visoes"):
-            for visao_nome, widget_vtk in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes.items():
-                if hasattr(widget_vtk, "GetRenderWindow") and widget_vtk.GetRenderWindow():
-                    widget_vtk.GetRenderWindow().Render()
-        
         dim = vtk_image.GetDimensions()
-        info_msg = f"Série carregada: {series_id} | Resolução: {dim[0]}x{dim[1]}x{dim[2]}"
-        self.sinal_status_mensagem.emit(info_msg)
+        self.sinal_status_mensagem.emit(f"Série carregada: {series_id} | Resolução: {dim[0]}x{dim[1]}x{dim[2]}")
+        ga = getattr(self.main_window, "gerenciador_atlas", None)
+        if ga is not None and getattr(ga, "ativo", False): ga.on_volume_alterado()
+        self.prefetch.registrar_cache_serie(series_id, resultado_tupla, is_active=True)
+        self.prefetch.agendar_cache_preditivo(series_id, delay_ms=1200)
 
-        def _deferred_update_3d():
-            if hasattr(self.main_window, 'coordenador_navegacao') and hasattr(self.main_window.coordenador_navegacao, 'navegador_3d'):
-                if self.main_window.coordenador_navegacao.navegador_3d.volume_ator:
-                    mapper_3d = self.main_window.coordenador_navegacao.navegador_3d.volume_ator.GetMapper()
-                    if mapper_3d:
-                        mapper_3d.Update()
-            if hasattr(self.main_window, 'coordenador_exibicao') and hasattr(self.main_window.coordenador_exibicao, 'widget_layout_ativo'):
-                if hasattr(self.main_window.coordenador_exibicao.widget_layout_ativo, "visoes"):
-                    if "3D" in self.main_window.coordenador_exibicao.widget_layout_ativo.visoes:
-                        widget_3d = self.main_window.coordenador_exibicao.widget_layout_ativo.visoes["3D"]
-                        if hasattr(widget_3d, "GetRenderWindow") and widget_3d.GetRenderWindow():
-                            widget_3d.GetRenderWindow().Render()
-
-        QTimer.singleShot(100, _deferred_update_3d)
-
-        if series_id in getattr(self.main_window, 'cache_series', {}):
-            del self.main_window.cache_series[series_id]
-        if not hasattr(self.main_window, 'cache_series'):
-            self.main_window.cache_series = {}
-        self.main_window.cache_series[series_id] = resultado_tupla
-        if len(self.main_window.cache_series) > 3:
-            del self.main_window.cache_series[next(iter(self.main_window.cache_series))]
-            
-        self._iniciar_cache_preditivo(series_id)
-
-    def carregar_serie_selecionada(self, item):
-        if not item or not hasattr(self.main_window, "series_carregadas") or not self.main_window.series_carregadas:
+    def carregar_serie_selecionada(self, item: Any) -> None:
+        if not item or not getattr(self.main_window, "series_carregadas", None):
             return
- 
         dados = item.data(Qt.ItemDataRole.UserRole)
-        if not dados or not isinstance(dados, dict):
+        if not isinstance(dados, dict):
             return
-            
-        # Reset para visualização Axial 1-up ao dar duplo clique se estiver em Múltiplas Telas
-        if hasattr(self.main_window, 'coordenador_exibicao') and hasattr(self.main_window.coordenador_exibicao, 'widget_layout_ativo'):
-            class_name = type(self.main_window.coordenador_exibicao.widget_layout_ativo).__name__
-            if class_name == "LayoutDinamico":
-                # Força o reset completo para MPR/1-up antes de prosseguir com o carregamento da nova imagem
-                self.main_window._layout_explicitamente_escolhido = False
-                if hasattr(self.main_window, 'gerenciador_layouts'):
-                    self.main_window.gerenciador_layouts.on_layout_selecionado("MPR")
-                    self.main_window.gerenciador_layouts.on_visualizacao_changed("1-up")
-            
+
+        lay_ativo = getattr(getattr(self.main_window, "coordenador_exibicao", None), "widget_layout_ativo", None)
+        if type(lay_ativo).__name__ == "LayoutDinamico":
+            self.main_window._layout_explicitamente_escolhido = False
+            if hasattr(self.main_window, "gerenciador_layouts"):
+                self.main_window.gerenciador_layouts.alterar_layout_modo("3-up-1plus2")
+
         if dados.get("virtual"):
             self.sinal_status_mensagem.emit("Carregando Série Virtual instantaneamente...")
             self.main_window.gerenciador_processamento.on_subtracao_concluida(dados["sitk_image"])
-            
-            nome_serie = item.text()
-            if "[SUB]" in nome_serie:
-                if hasattr(self.main_window, 'coordenador_navegacao') and hasattr(self.main_window.coordenador_navegacao, 'navegador_3d'):
-                    self.main_window.coordenador_navegacao.navegador_3d.aplicar_preset_angio()
-            
+            if "[SUB]" in item.text() and getattr(self.main_window, "coordenador_navegacao", None):
+                self.main_window.coordenador_navegacao.navegador_3d.aplicar_preset_angio()
             return
 
-        series_id = dados.get("id")
-        diretorio_serie = dados.get("dir")
-
+        series_id, diretorio_serie = dados.get("id"), dados.get("dir")
         if not series_id or not diretorio_serie:
             self.sinal_status_mensagem.emit("Erro: Dados da série inválidos no item.")
             return
+        agora = time.monotonic()
+        th_cur = getattr(self.main_window, "thread_carregamento", None)
+        if series_id == self._series_id_carregando and th_cur is not None and th_cur.isRunning(): return
+        if series_id == self.store.active_series_id and (agora - self._ultimo_clique_serie[1]) < 0.45 and self._ultimo_clique_serie[0] == series_id: return
+        self._ultimo_clique_serie = (str(series_id), agora)
+        tmr_def = getattr(self.main_window, "_deferred_render_timer", None)
+        if tmr_def is not None:
+            try: tmr_def.stop()
+            except Exception: pass
 
-        if series_id in getattr(self.main_window, 'cache_series', {}):
+        if series_id in getattr(self.main_window, "cache_series", {}):
             self.sinal_status_mensagem.emit("⚡ Série em CACHE! Troca instantânea.")
-            self.on_carregamento_concluido(self.main_window.cache_series[series_id], series_id)
+            res_ram = self.main_window.cache_series[series_id]
+            profiler = get_load_profiler()
+            tid_ram = profiler.begin_series_load(
+                series_id, modality=str((res_ram[3] or {}).get("Modality", "") if len(res_ram) > 3 else ""), cache_status="ram_hit",
+            )
+            np_r: Any = res_ram[2] if len(res_ram) > 2 else None
+            shape_r = tuple(int(x) for x in np_r.shape) if (np_r is not None and hasattr(np_r, "shape")) else ()
+            profiler.record_series_stage(tid_ram, "cache_lookup", 0.0, "RAM cache hit", cache_status="ram_hit")
+            profiler.record_series_stage(
+                tid_ram, "pixel_decode", 0.0, "path=ram_cache", decode_path="ram_cache",
+                num_slices=int(shape_r[0]) if shape_r else 1, shape=shape_r, dtype=str(getattr(np_r, "dtype", "")),
+            )
+            self.on_carregamento_concluido(res_ram, series_id, trace_id=tid_ram)
             return
 
         if series_id in self.main_window.thread_manager.threads_prefetch:
             thread_bg = self.main_window.thread_manager.threads_prefetch[series_id]
             if thread_bg.isRunning():
+                self._iniciar_carga_foreground()
                 thread_bg.setPriority(QThread.Priority.HighPriority)
                 self.sinal_status_mensagem.emit("🔄 Acelerando carregamento em background...")
                 self.sinal_cursor_espera.emit(True)
-
-                thread_bg.prefetch_concluido.disconnect()
+                try:
+                    thread_bg.prefetch_concluido.disconnect()
+                except (TypeError, RuntimeError):
+                    pass
+                tid_pf = get_load_profiler().begin_series_load(series_id, cache_status="prefetch_promoted")
                 thread_bg.prefetch_concluido.connect(
-                    lambda res, sid=series_id: self._on_prefetch_promovido(res, sid)
+                    lambda res, sid=series_id, tid=tid_pf: self.prefetch.on_prefetch_promovido(
+                        res, sid, lambda r, s: self.on_carregamento_concluido(r, s, trace_id=tid)
+                    )
                 )
                 return
 
         self.sinal_status_mensagem.emit("Carregando série...")
         self.sinal_cursor_espera.emit(True)
+        cn = getattr(self.main_window, "coordenador_navegacao", None)
+        if cn is not None:
+            for attr_nav in ("navegador_2d", "navegador_3d"):
+                if hasattr(cn, attr_nav):
+                    getattr(cn, attr_nav).atualizar_metadados_hud("CARREGANDO SÉRIE ALTA RESOLUÇÃO...")
 
-        if hasattr(self.main_window, 'coordenador_navegacao') and self.main_window.coordenador_navegacao is not None:
-            if hasattr(self.main_window.coordenador_navegacao, 'navegador_2d'):
-                self.main_window.coordenador_navegacao.navegador_2d.atualizar_metadados_hud("CARREGANDO SÉRIE ALTA RESOLUÇÃO...")
-            if hasattr(self.main_window.coordenador_navegacao, 'navegador_3d'):
-                self.main_window.coordenador_navegacao.navegador_3d.atualizar_metadados_hud("CARREGANDO SÉRIE ALTA RESOLUÇÃO...")
-
-        coordenador = CoordenadorCarregamento()
-        arquivos = dados.get("files")
-        self.main_window.thread_carregamento = ThreadCarregamento(coordenador, arquivos, series_id)
-        self.main_window.thread_carregamento.resultado.connect(lambda res: self.on_carregamento_concluido(res, series_id))
-        self.main_window.thread_carregamento.erro_carregamento.connect(self.on_carregamento_erro)
-        self.main_window.thread_manager.active_threads.append(self.main_window.thread_carregamento)
-        self.main_window.thread_carregamento.finished.connect(lambda t=self.main_window.thread_carregamento: self.main_window.thread_manager.cleanup_thread(t))
-        self.main_window.thread_carregamento.finished.connect(self.main_window.thread_carregamento.deleteLater)
-        self.main_window.thread_carregamento.start()
-
-    def _iniciar_cache_preditivo(self, series_id_atual):
-        if not hasattr(self.main_window, 'list_series'): return
-
-        prox_item = None
-        for i in range(self.main_window.list_series.count()):
-            item = self.main_window.list_series.item(i)
-            dados = item.data(Qt.ItemDataRole.UserRole)
-            if dados and dados.get("id") == series_id_atual:
-                if i + 1 < self.main_window.list_series.count():
-                    prox_item = self.main_window.list_series.item(i + 1)
-                break
-
-        if not prox_item:
-            return
-
-        dados_prox = prox_item.data(Qt.ItemDataRole.UserRole)
-        if not dados_prox:
-            return
-
-        prox_id  = dados_prox.get("id")
-        arquivos = dados_prox.get("files")
-
-        if not prox_id or not arquivos:
-            return
-        if prox_id in getattr(self.main_window, 'cache_series', {}):
-            return
-        if prox_id in self.main_window.thread_manager.threads_prefetch:
-            return
-
-        coordenador = CoordenadorCarregamento()
-        thread = ThreadCarregamento(coordenador, arquivos, prox_id, prefetch=True)
-        thread.prefetch_concluido.connect(self._on_prefetch_concluido)
-        self.main_window.thread_manager.active_threads.append(thread)
-        thread.finished.connect(lambda t=thread: self.main_window.thread_manager.cleanup_thread(t))
-        thread.finished.connect(thread.deleteLater)
-
-        self.main_window.thread_manager.threads_prefetch[prox_id] = thread
-        thread.start(QThread.Priority.IdlePriority)
-
-    def _on_prefetch_concluido(self, resultado_tupla, series_id):
-        if not hasattr(self.main_window, 'cache_series'):
-            self.main_window.cache_series = {}
-        if series_id in self.main_window.cache_series:
-            del self.main_window.cache_series[series_id]
-        self.main_window.cache_series[series_id] = resultado_tupla
-        if len(self.main_window.cache_series) > 3:
-            del self.main_window.cache_series[next(iter(self.main_window.cache_series))]
-        self.main_window.thread_manager.threads_prefetch.pop(series_id, None)
-
-    def _on_prefetch_promovido(self, resultado_tupla, series_id):
-        self.sinal_cursor_espera.emit(False)
-        self._on_prefetch_concluido(resultado_tupla, series_id)
-        self.on_carregamento_concluido(resultado_tupla, series_id)
-
-    def carregar_serie_no_quadrante(self, dados_serie, quadrante):
-        series_id = dados_serie.get("id")
-        
-        if series_id in getattr(self.main_window, 'cache_series', {}):
-            tupla = self.main_window.cache_series[series_id]
-            vtk_image = tupla[0]
-            prop_dicom = tupla[3]
-            nome_visao = quadrante.label.text()
-            
-            if getattr(self.main_window, 'coordenador_navegacao', None) is None:
-                from navegacao import CoordenadorNavegacao
-                self.main_window.coordenador_navegacao = CoordenadorNavegacao(self.main_window)
-                self.main_window.coordenador_navegacao.inicializar_visualizacao(
-                    vtk_image,
-                    self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,
-                    janelamento_callback=self.main_window.gerenciador_ferramentas.on_mouse_janelamento_changed,
-                    espessura_callback=self.main_window.gerenciador_ferramentas.on_mouse_espessura_changed
-                )
-                if hasattr(self.main_window.coordenador_navegacao, 'navegador_3d'):
-                    self.main_window.coordenador_navegacao.navegador_3d.atualizar_transfer_functions(500.0, 150.0)
-                
-                if not hasattr(self.main_window, "buffers_vivos"):
-                    self.main_window.buffers_vivos = {}
-                self.main_window.buffers_vivos[nome_visao] = (tupla[1], tupla[2], vtk_image)
-                return
-                
-            self.main_window.coordenador_navegacao.inicializar_tela_dinamica(nome_visao, vtk_image, quadrante, self.main_window.gerenciador_ferramentas.on_mouse_janelamento_changed, self.main_window.gerenciador_ferramentas.on_mouse_espessura_changed)
-            
-            from exibicao.formatador_hud import formatar_texto_hud
-            self.main_window.coordenador_navegacao.navegador_2d.meta_actors[nome_visao].SetInput(formatar_texto_hud(prop_dicom))
-
-            if not hasattr(self.main_window, "buffers_vivos"):
-                self.main_window.buffers_vivos = {}
-            self.main_window.buffers_vivos[nome_visao] = (tupla[1], tupla[2], vtk_image)
-            
-            QTimer.singleShot(100, gc.collect)
-            return
-            
-        arquivos = dados_serie.get("files")
+        arquivos = list(dados.get("files") or [])
         if not arquivos:
+            self.sinal_cursor_espera.emit(False); self.sinal_status_mensagem.emit("Erro: Lista de arquivos da série vazia.")
             return
-            
-        coordenador = CoordenadorCarregamento()
-        
-        thread_isolada = ThreadCarregamento(coordenador, arquivos, series_id)
-        self.main_window.thread_manager.threads_isoladas.append(thread_isolada)
-        
-        def on_loaded(res, q=quadrante):
-            nome_visao = q.label.text()
-            vtk_image, sitk_image, np_view, prop_dicom = res
-            
-            if getattr(self.main_window, 'coordenador_navegacao', None) is None:
-                from navegacao import CoordenadorNavegacao
-                self.main_window.coordenador_navegacao = CoordenadorNavegacao(self.main_window)
-                self.main_window.coordenador_navegacao.inicializar_visualizacao(
-                    vtk_image,
-                    self.main_window.coordenador_exibicao.widget_layout_ativo.visoes,
-                    janelamento_callback=self.main_window.gerenciador_ferramentas.on_mouse_janelamento_changed,
-                    espessura_callback=self.main_window.gerenciador_ferramentas.on_mouse_espessura_changed
-                )
-                if hasattr(self.main_window.coordenador_navegacao, 'navegador_3d'):
-                    self.main_window.coordenador_navegacao.navegador_3d.atualizar_transfer_functions(500.0, 150.0)
-                
-                if not hasattr(self.main_window, "buffers_vivos"):
-                    self.main_window.buffers_vivos = {}
-                self.main_window.buffers_vivos[nome_visao] = (sitk_image, np_view, vtk_image)
-                return
-                
-            self.main_window.coordenador_navegacao.inicializar_tela_dinamica(nome_visao, vtk_image, q, self.main_window.gerenciador_ferramentas.on_mouse_janelamento_changed, self.main_window.gerenciador_ferramentas.on_mouse_espessura_changed)
-            
-            from exibicao.formatador_hud import formatar_texto_hud
-            self.main_window.coordenador_navegacao.navegador_2d.meta_actors[nome_visao].SetInput(formatar_texto_hud(prop_dicom))
-            
-            if not hasattr(self.main_window, "buffers_vivos"):
-                self.main_window.buffers_vivos = {}
-            self.main_window.buffers_vivos[nome_visao] = (sitk_image, np_view, vtk_image)
-                
-            QTimer.singleShot(100, gc.collect)
-            
-        thread_isolada.resultado.connect(on_loaded)
-        self.main_window.thread_manager.active_threads.append(thread_isolada)
-        thread_isolada.finished.connect(lambda t=thread_isolada: self.main_window.thread_manager.cleanup_thread(t))
-        thread_isolada.finished.connect(thread_isolada.deleteLater)
-        thread_isolada.start()
+        self._iniciar_thread_carregamento(arquivos, series_id, slice_index=dados.get("slice_index"))

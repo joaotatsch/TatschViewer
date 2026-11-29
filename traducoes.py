@@ -87,6 +87,14 @@ class Tradutor:
                 "pt": "Seleciona um diretório contendo arquivos DICOM",
                 "en": "Select a directory containing DICOM files"
             },
+            "btn_cd": {
+                "pt": "Carregar CD/DVD",
+                "en": "Load CD/DVD"
+            },
+            "tip_cd": {
+                "pt": "Carregar Exame de CD/DVD",
+                "en": "Load Exam from CD/DVD"
+            },
             "btn_anonimizar": {
                 "pt": "Anonimizar",
                 "en": "Anonymize"
@@ -155,10 +163,6 @@ class Tradutor:
                 "pt": "Pronto",
                 "en": "Ready"
             },
-            "lbl_dicas_btn": {
-                "pt": "ℹ️ Dicas de Navegação",
-                "en": "ℹ️ Navigation Tips"
-            },
             "lbl_series_dock": {
                 "pt": "Séries de Imagens",
                 "en": "Image Series"
@@ -168,20 +172,20 @@ class Tradutor:
                 "en": "View"
             },
             "layout_1up": {
-                "pt": "1-Up (Apenas Axial)",
-                "en": "1-Up (Axial Only)"
+                "pt": "Só Axial",
+                "en": "Axial Only"
             },
             "layout_3up": {
-                "pt": "3-Up (MPR)",
-                "en": "3-Up (MPR)"
+                "pt": "Ax, Sag e Cor (Padrão)",
+                "en": "Ax, Sag & Cor (Default)"
             },
             "layout_3d": {
-                "pt": "Apenas 3D",
+                "pt": "Só 3D",
                 "en": "3D Only"
             },
             "layout_4up": {
-                "pt": "4-Up (Padrão)",
-                "en": "4-Up (Standard)"
+                "pt": "Ax, Sag, Cor + 3D",
+                "en": "Ax, Sag, Cor + 3D"
             },
             
             # --- Submenus (interface.py) ---
@@ -376,6 +380,585 @@ class Tradutor:
             "sobre_contato_val": {
                 "pt": "Dúvidas, sugestões ou parcerias? Entre em contato diretamente com o desenvolvedor:\n\n📧 E-mail: neurologistajoao@gmail.com",
                 "en": "Questions, suggestions, or partnerships? Contact the developer directly:\n\n📧 E-mail: neurologistajoao@gmail.com"
+            },
+            "sobre_atlas_lbl": {
+                "pt": "Atlas e Licenças",
+                "en": "Atlas & Licenses"
+            },
+            "sobre_atlas_val": {
+                "pt": "Atlas Educativo MNI152 (2 mm, offline):\n• Clinical Toolbox CT Template (Rorden et al. — BSD-2-Clause)\n• TemplateFlow MNI152NLin6Asym (CC0-1.0)\n• Harvard-Oxford Cortical & Subcortical (CMA / FMRIB — FSL)\n• JHU-ICBM-DTI-81 White-Matter Labels (Mori et al. — FSL)\n• Probabilistic Cerebellar Atlas (Diedrichsen et al. — FSL)\n• Digital 3D Arterial Territories Atlas (Liu et al., Sci. Data 2023 — CC BY-SA 4.0)",
+                "en": "Educational MNI152 Atlas (2 mm, offline):\n• Clinical Toolbox CT Template (Rorden et al. — BSD-2-Clause)\n• TemplateFlow MNI152NLin6Asym (CC0-1.0)\n• Harvard-Oxford Cortical & Subcortical (CMA / FMRIB — FSL)\n• JHU-ICBM-DTI-81 White-Matter Labels (Mori et al. — FSL)\n• Probabilistic Cerebellar Atlas (Diedrichsen et al. — FSL)\n• Digital 3D Arterial Territories Atlas (Liu et al., Sci. Data 2023 — CC BY-SA 4.0)"
+            },
+
+            # --- Fase 2: Toolbar enxuta, pílulas contextuais e atalhos clínicos ---
+            "btn_abrir_menu": {
+                "pt": "Abrir ▾",
+                "en": "Open ▾"
+            },
+            "menu_abrir_zip": {
+                "pt": "Abrir Arquivo (.zip / .nrrd / .nii.gz)",
+                "en": "Open File (.zip / .nrrd / .nii.gz)"
+            },
+            "btn_layout_menu": {
+                "pt": "Layout ▾",
+                "en": "Layout ▾"
+            },
+            "btn_sync_curto": {
+                "pt": "Sync",
+                "en": "Sync"
+            },
+            "btn_presets_menu": {
+                "pt": "Janela ▾",
+                "en": "W/L ▾"
+            },
+            "btn_mip_menu": {
+                "pt": "MIP ▾",
+                "en": "MIP ▾"
+            },
+            "btn_crosshair_curto": {
+                "pt": "Mira",
+                "en": "Crosshair"
+            },
+            "btn_reslice_curto": {
+                "pt": "Reslice",
+                "en": "Reslice"
+            },
+            "btn_medir": {
+                "pt": "Medir ▾",
+                "en": "Measure ▾"
+            },
+            "menu_limpar_medidas": {
+                "pt": "Limpar Todas as Medidas",
+                "en": "Clear All Measurements"
+            },
+            "btn_vascular": {
+                "pt": "3D/Vasc ▾",
+                "en": "3D/Vasc ▾"
+            },
+            "menu_disseccao_3d": {
+                "pt": "Dissecção 3D (Cubo / Bisturi)...",
+                "en": "3D Dissection (Box / Scalpel)..."
+            },
+            "btn_mais": {
+                "pt": "⋮",
+                "en": "⋮"
+            },
+            "tip_mais": {
+                "pt": "Ajuda, Atalhos Clínicos, Idioma e Sobre",
+                "en": "Help, Clinical Shortcuts, Language and About"
+            },
+            "btn_atalhos": {
+                "pt": "⌨️ Atalhos Clínicos (?)",
+                "en": "⌨️ Clinical Shortcuts (?)"
+            },
+            "menu_diag_hw": {
+                "pt": "🖥️ Diagnóstico de Hardware",
+                "en": "🖥️ Hardware Diagnostics"
+            },
+            "lbl_diag_hw_titulo": {
+                "pt": "Diagnóstico de Hardware & Memória",
+                "en": "Hardware & Memory Diagnostics"
+            },
+            "lbl_atalhos_titulo": {
+                "pt": "Atalhos Clínicos — TatschViewer",
+                "en": "Clinical Shortcuts — TatschViewer"
+            },
+            "layout_1x2": {
+                "pt": "Lado a Lado (1×2)",
+                "en": "Side by Side (1×2)"
+            },
+            "layout_1x3": {
+                "pt": "Tripla (1×3)",
+                "en": "Triple (1×3)"
+            },
+            "layout_2x2": {
+                "pt": "Grade 2×2",
+                "en": "2×2 Grid"
+            },
+            "layout_2x3": {
+                "pt": "Grade 2×3",
+                "en": "2×3 Grid"
+            },
+            "pill_projecao": {
+                "pt": "Projeção:",
+                "en": "Projection:"
+            },
+            "pill_disseccao": {
+                "pt": "Dissecção 3D:",
+                "en": "3D Dissection:"
+            },
+            "pill_reset": {
+                "pt": "Resetar",
+                "en": "Reset"
+            },
+            "banner_semente_vascular": {
+                "pt": "🩸 Semente Vascular: clique no vaso de interesse na visão 2D (Esc para cancelar)",
+                "en": "🩸 Vascular Seed: click the target vessel in a 2D viewport (Esc to cancel)"
+            },
+            "btn_cancelar": {
+                "pt": "Cancelar",
+                "en": "Cancel"
+            },
+            "msg_idioma_aplicado": {
+                "pt": "Idioma alterado para Português em tempo real.",
+                "en": "Language switched to English in real time."
+            },
+            "preset_grupo_neuro": {
+                "pt": "[Neuro]",
+                "en": "[Neuro]"
+            },
+            "preset_grupo_corpo": {
+                "pt": "[Corpo]",
+                "en": "[Body]"
+            },
+            "preset_grupo_outros": {
+                "pt": "[Outros]",
+                "en": "[Other]"
+            },
+            "preset_grupo_mr": {
+                "pt": "[Ressonância Magnética]",
+                "en": "[Magnetic Resonance]"
+            },
+            "preset_mr_auto": {
+                "pt": "Auto RM",
+                "en": "Auto MR"
+            },
+            "preset_mr_alto_contraste": {
+                "pt": "Alto Contraste",
+                "en": "High Contrast"
+            },
+            "preset_mr_parenquima_suave": {
+                "pt": "Parênquima Suave",
+                "en": "Soft Parenchyma"
+            },
+            "preset_mr_dwi": {
+                "pt": "DWI / Destaque",
+                "en": "DWI / Highlight"
+            },
+            "preset_mr_swi": {
+                "pt": "SWI / Suscetibilidade",
+                "en": "SWI / Susceptibility"
+            },
+            "preset_mr_tof": {
+                "pt": "Angio-RM TOF",
+                "en": "TOF MRA"
+            },
+            "preset_customizado": {
+                "pt": "Customizado",
+                "en": "Custom"
+            },
+
+            # --- Configuração de Mouse e Navegação (navigation_settings_dialog.py) ---
+            "menu_config_mouse": {
+                "pt": "🖱️ Configurar Mouse e Navegação...",
+                "en": "🖱️ Configure Mouse & Navigation..."
+            },
+            "nav_dlg_titulo": {
+                "pt": "Configurar Mouse e Navegação",
+                "en": "Configure Mouse & Navigation"
+            },
+            "nav_grupo_perfil": {
+                "pt": "Perfil Rápido",
+                "en": "Quick Profile"
+            },
+            "nav_perfil_ohif": {
+                "pt": "OHIF",
+                "en": "OHIF"
+            },
+            "nav_perfil_radiant": {
+                "pt": "RadiAnt (Padrão)",
+                "en": "RadiAnt (Default)"
+            },
+            "nav_perfil_horos": {
+                "pt": "Horos / OsiriX",
+                "en": "Horos / OsiriX"
+            },
+            "nav_perfil_notebook": {
+                "pt": "Notebook / Trackpad",
+                "en": "Notebook / Trackpad"
+            },
+            "nav_perfil_custom": {
+                "pt": "Personalizado",
+                "en": "Custom"
+            },
+            "nav_desc_ohif": {
+                "pt": "Esq = Ferramenta Ativa · Dir = Zoom · Meio = Pan · Roda = Fatias · Ctrl+Roda = Zoom",
+                "en": "Left = Active Tool · Right = Zoom · Middle = Pan · Wheel = Slices · Ctrl+Wheel = Zoom"
+            },
+            "nav_desc_radiant": {
+                "pt": "Esq = Janelamento (W/L) · Dir = Zoom · Meio = Pan · Shift+Esq = Ferramenta · Roda = Fatias",
+                "en": "Left = Window/Level · Right = Zoom · Middle = Pan · Shift+Left = Active Tool · Wheel = Slices"
+            },
+            "nav_desc_horos": {
+                "pt": "Esq = Ferramenta Ativa · Dir = Pan · Shift+Esq = Janelamento · Ctrl+Esq = Zoom · Roda = Fatias",
+                "en": "Left = Active Tool · Right = Pan · Shift+Left = Window/Level · Ctrl+Left = Zoom · Wheel = Slices"
+            },
+            "nav_desc_notebook": {
+                "pt": "Esq = Ferramenta Ativa · Dir = Janelamento · Shift+Esq = Zoom · Ctrl+Esq = Pan · Roda = Fatias",
+                "en": "Left = Active Tool · Right = Window/Level · Shift+Left = Zoom · Ctrl+Left = Pan · Wheel = Slices"
+            },
+            "nav_desc_custom": {
+                "pt": "Mapeamento personalizado pelo usuário.",
+                "en": "Custom user mouse mapping."
+            },
+            "nav_grupo_botoes": {
+                "pt": "Mapeamento de Botões e Roda (2D)",
+                "en": "Mouse Buttons & Wheel Mapping (2D)"
+            },
+            "nav_trig_left_drag": {
+                "pt": "Botão Esquerdo (Arrastar):",
+                "en": "Left Button (Drag):"
+            },
+            "nav_trig_right_drag": {
+                "pt": "Botão Direito (Arrastar):",
+                "en": "Right Button (Drag):"
+            },
+            "nav_trig_middle_drag": {
+                "pt": "Botão do Meio (Arrastar):",
+                "en": "Middle Button (Drag):"
+            },
+            "nav_trig_shift_left_drag": {
+                "pt": "Shift + Botão Esquerdo:",
+                "en": "Shift + Left Button:"
+            },
+            "nav_trig_ctrl_left_drag": {
+                "pt": "Ctrl + Botão Esquerdo:",
+                "en": "Ctrl + Left Button:"
+            },
+            "nav_trig_wheel": {
+                "pt": "Roda do Mouse (Scroll):",
+                "en": "Mouse Wheel (Scroll):"
+            },
+            "nav_trig_ctrl_wheel": {
+                "pt": "Ctrl + Roda do Mouse:",
+                "en": "Ctrl + Mouse Wheel:"
+            },
+            "nav_act_active_tool": {
+                "pt": "Ferramenta Ativa (Normal / Régua / Elipse / Mira / Bisturi)",
+                "en": "Active Tool (Normal / Ruler / Ellipse / Crosshair / Scalpel)"
+            },
+            "nav_act_window_level": {
+                "pt": "Janelamento Direto (WW/WL)",
+                "en": "Direct Window/Level (WW/WL)"
+            },
+            "nav_act_zoom": {
+                "pt": "Zoom Contínuo",
+                "en": "Continuous Zoom"
+            },
+            "nav_act_pan": {
+                "pt": "Pan (Mover Imagem)",
+                "en": "Pan (Move Viewport)"
+            },
+            "nav_act_stack_scroll": {
+                "pt": "Navegar Fatias (Arrastar Vertical)",
+                "en": "Stack Scroll (Vertical Drag)"
+            },
+            "nav_act_crosshair": {
+                "pt": "Mira 3D (Crosshair)",
+                "en": "3D Crosshair"
+            },
+            "nav_act_reslice": {
+                "pt": "Reslice Oblíquo",
+                "en": "Oblique Reslice"
+            },
+            "nav_act_regua": {
+                "pt": "Régua Linear",
+                "en": "Linear Ruler"
+            },
+            "nav_act_elipse": {
+                "pt": "Elipse (ROI)",
+                "en": "Ellipse (ROI)"
+            },
+            "nav_act_bisturi": {
+                "pt": "Bisturi 3D",
+                "en": "3D Scalpel"
+            },
+            "nav_act_semente": {
+                "pt": "Semente Vascular",
+                "en": "Vascular Seed"
+            },
+            "nav_whl_scroll_slices": {
+                "pt": "Navegar Fatias",
+                "en": "Scroll Slices"
+            },
+            "nav_whl_zoom": {
+                "pt": "Zoom In / Out",
+                "en": "Zoom In / Out"
+            },
+            "nav_whl_slab_thickness": {
+                "pt": "Espessura MIP / Slab",
+                "en": "MIP / Slab Thickness"
+            },
+            "nav_aviso_sem_active_tool": {
+                "pt": "⚠️ Atenção: nenhuma combinação está vinculada a \"Ferramenta Ativa\". Ferramentas da barra (Régua, Elipse, Crosshair, Reslice, Bisturi e Semente) não poderão ser acionadas até que você vincule ao menos um botão.",
+                "en": "⚠️ Warning: no mouse binding is assigned to \"Active Tool\". Toolbar tools (Ruler, Ellipse, Crosshair, Reslice, Scalpel, Seed) cannot be used until at least one button is bound to it."
+            },
+            "nav_grupo_ergonomia": {
+                "pt": "Sensibilidade e Ergonomia",
+                "en": "Sensitivity & Ergonomics"
+            },
+            "nav_lbl_wl_sens": {
+                "pt": "Sensibilidade Janelamento (W/L):",
+                "en": "Window/Level Sensitivity:"
+            },
+            "nav_lbl_zoom_sens": {
+                "pt": "Sensibilidade Zoom:",
+                "en": "Zoom Sensitivity:"
+            },
+            "nav_lbl_drag_thresh": {
+                "pt": "Limiar de Arraste (clique vs arraste):",
+                "en": "Drag Threshold (click vs drag):"
+            },
+            "nav_chk_invert_wheel": {
+                "pt": "Inverter direção da Roda do Mouse",
+                "en": "Invert Mouse Wheel direction"
+            },
+            "nav_chk_invert_zoom": {
+                "pt": "Inverter direção do Zoom",
+                "en": "Invert Zoom direction"
+            },
+            "nav_btn_restaurar": {
+                "pt": "Restaurar Padrão RadiAnt",
+                "en": "Restore RadiAnt Defaults"
+            },
+            "nav_btn_aplicar": {
+                "pt": "Aplicar",
+                "en": "Apply"
+            },
+            "nav_msg_aplicado": {
+                "pt": "Configuração de mouse aplicada ({perfil}).",
+                "en": "Mouse navigation settings applied ({perfil})."
+            },
+
+            # --- Polimento UX/UI: Status bar de navegação, modos da toolbar e ajuda unificada ---
+            "status_perfil_lbl": {
+                "pt": "Perfil",
+                "en": "Profile"
+            },
+            "menu_ajuda_unificada": {
+                "pt": "❓ Ajuda e Atalhos (?)",
+                "en": "❓ Help & Shortcuts (?)"
+            },
+            "tab_atalhos": {
+                "pt": "Atalhos Clínicos (?)",
+                "en": "Clinical Shortcuts (?)"
+            },
+            "tab_guia_ferramentas": {
+                "pt": "Guia das Ferramentas",
+                "en": "Tools Guide"
+            },
+            "boas_vindas_subtitulo": {
+                "pt": "Arraste e solte uma pasta DICOM, arquivo .zip ou volume .nrrd / .nii.gz nesta área",
+                "en": "Drag and drop a DICOM folder, .zip archive or .nrrd / .nii.gz volume here"
+            },
+            "boas_vindas_atalho_hint": {
+                "pt": "Use os ícones de mouse na barra superior para configurar cliques · Pressione ? para Atalhos Clínicos",
+                "en": "Use the mouse icons on the top bar to configure clicks · Press ? for Clinical Shortcuts"
+            },
+            "btn_abrir_config_grafica_win": {
+                "pt": "⚙️ Abrir Configurações Gráficas do Windows",
+                "en": "⚙️ Open Windows Graphics Settings"
+            },
+            "btn_modo_wl": {
+                "pt": "W/L",
+                "en": "W/L"
+            },
+            "tip_modo_wl": {
+                "pt": "Janelamento / Contraste (W)",
+                "en": "Window / Level (W)"
+            },
+            "btn_modo_zoom": {
+                "pt": "Zoom",
+                "en": "Zoom"
+            },
+            "tip_modo_zoom": {
+                "pt": "Zoom Contínuo (Z)",
+                "en": "Continuous Zoom (Z)"
+            },
+            "btn_modo_pan": {
+                "pt": "Pan",
+                "en": "Pan"
+            },
+            "tip_modo_pan": {
+                "pt": "Mover Imagem / Pan (P)",
+                "en": "Pan Viewport (P)"
+            },
+            "btn_reset_vista": {
+                "pt": "Reset",
+                "en": "Reset"
+            },
+            "tip_reset_vista": {
+                "pt": "Resetar Vista Ativa (R) · Shift+R: Reset Geral",
+                "en": "Reset Active View (R) · Shift+R: Full Reset"
+            },
+            "tip_recolher_painel": {
+                "pt": "Recolher Painel de Séries (Tab)",
+                "en": "Collapse Series Panel (Tab)"
+            },
+            "tip_expandir_painel": {
+                "pt": "Expandir Painel de Séries (Tab)",
+                "en": "Expand Series Panel (Tab)"
+            },
+            # --- Grupo de Mouse em Primeira Classe na Toolbar + Popover Rápido ---
+            "nav_popover_titulo": {
+                "pt": "Navegação & Mouse (2D)",
+                "en": "Navigation & Mouse (2D)"
+            },
+            "nav_perfil_curto_ohif": {
+                "pt": "OHIF",
+                "en": "OHIF"
+            },
+            "nav_perfil_curto_radiant": {
+                "pt": "RadiAnt",
+                "en": "RadiAnt"
+            },
+            "nav_perfil_curto_horos": {
+                "pt": "Horos",
+                "en": "Horos"
+            },
+            "nav_perfil_curto_notebook": {
+                "pt": "Notebook",
+                "en": "Notebook"
+            },
+            "nav_perfil_curto_custom": {
+                "pt": "Custom",
+                "en": "Custom"
+            },
+            "nav_opt_wl": {
+                "pt": "Janelamento W/L",
+                "en": "Window / Level"
+            },
+            "nav_opt_zoom": {
+                "pt": "Zoom",
+                "en": "Zoom"
+            },
+            "nav_opt_pan": {
+                "pt": "Pan",
+                "en": "Pan"
+            },
+            "nav_opt_scroll": {
+                "pt": "Navegar Fatias",
+                "en": "Stack Scroll"
+            },
+            "nav_opt_active_tool": {
+                "pt": "Ferramenta Ativa",
+                "en": "Active Tool"
+            },
+            "nav_pop_roda": {
+                "pt": "Roda:",
+                "en": "Wheel:"
+            },
+            "nav_pop_ctrl_roda": {
+                "pt": "Ctrl + Roda:",
+                "en": "Ctrl + Wheel:"
+            },
+            "nav_pop_shift_esq": {
+                "pt": "Shift + Esq:",
+                "en": "Shift + Left:"
+            },
+            "nav_pop_ctrl_esq": {
+                "pt": "Ctrl + Esq:",
+                "en": "Ctrl + Left:"
+            },
+            "nav_pop_sens_wl": {
+                "pt": "Sens. W/L:",
+                "en": "W/L Sens.:"
+            },
+            "nav_pop_sens_zoom": {
+                "pt": "Sens. Zoom:",
+                "en": "Zoom Sens.:"
+            },
+            "nav_pop_inv_roda": {
+                "pt": "Inverter Roda",
+                "en": "Invert Wheel"
+            },
+            "nav_pop_inv_zoom": {
+                "pt": "Inverter Zoom",
+                "en": "Invert Zoom"
+            },
+            "tip_pill_esq": {
+                "pt": "Botão Esquerdo do Mouse: {acao} (clique para alterar)",
+                "en": "Left Mouse Button: {acao} (click to change)"
+            },
+            "tip_pill_dir": {
+                "pt": "Botão Direito do Mouse: {acao} (clique para alterar)",
+                "en": "Right Mouse Button: {acao} (click to change)"
+            },
+            "tip_pill_meio": {
+                "pt": "Botão do Meio do Mouse: {acao} (clique para alterar)",
+                "en": "Middle Mouse Button: {acao} (click to change)"
+            },
+            "tip_pill_popover": {
+                "pt": "Perfis rápidos (RadiAnt/OHIF/Horos/Notebook), Roda e Sensibilidade · Perfil: {perfil}",
+                "en": "Quick profiles (RadiAnt/OHIF/Horos/Notebook), Wheel & Sensitivity · Profile: {perfil}"
+            },
+            "btn_janela_curto": {
+                "pt": "Janela",
+                "en": "W/L"
+            },
+            "btn_regua_curto": {
+                "pt": "Régua",
+                "en": "Ruler"
+            },
+            "btn_elipse_curto": {
+                "pt": "Elipse",
+                "en": "Ellipse"
+            },
+            "mouse_btn_esq_nome": {
+                "pt": "Botão Esquerdo",
+                "en": "Left Button"
+            },
+            "mouse_btn_meio_nome": {
+                "pt": "Botão do Meio",
+                "en": "Middle Button"
+            },
+            "mouse_btn_dir_nome": {
+                "pt": "Botão Direito",
+                "en": "Right Button"
+            },
+            "tip_tool_ativo_em": {
+                "pt": "Ativo em: {botoes}",
+                "en": "Bound to: {botoes}"
+            },
+            "tip_tool_radiant_hint": {
+                "pt": "Clique Esq / Meio / Dir para atribuir ao mouse",
+                "en": "Left / Middle / Right click to bind to mouse"
+            },
+            "tip_tool_radiant_split_hint": {
+                "pt": "Clique Esq / Meio / Dir para atribuir ao mouse · Seta ▾ para Presets",
+                "en": "Left / Middle / Right click to bind to mouse · Arrow ▾ for Presets"
+            },
+            "tab_diag_hw": {
+                "pt": "Hardware & GPU",
+                "en": "Hardware & GPU"
+            },
+            "tab_diag_telemetria": {
+                "pt": "Telemetria de Carregamento (Gargalos)",
+                "en": "Loading Telemetry (Bottlenecks)"
+            },
+            "btn_copiar_relatorio_telemetria": {
+                "pt": "📋 Copiar Relatório (Sem PHI)",
+                "en": "📋 Copy Report (No PHI)"
+            },
+            "btn_relatorio_copiado": {
+                "pt": "✓ Relatório Copiado!",
+                "en": "✓ Report Copied!"
+            },
+            "btn_atlas": {
+                "pt": "Atlas",
+                "en": "Atlas"
+            },
+            "tip_atlas": {
+                "pt": "Atlas Educativo Neuroanatômico (Penfield, ASPECTS e Territórios Arteriais)",
+                "en": "Educational Neuroanatomy Atlas (Penfield, ASPECTS & Arterial Territories)"
+            },
+            "lbl_atlas_dock": {
+                "pt": "Atlas Educativo",
+                "en": "Educational Atlas"
+            },
+            "tip_recolher_atlas": {
+                "pt": "Recolher Painel do Atlas (mantém sobreposição ativa)",
+                "en": "Collapse Atlas Panel (keeps overlay active)"
             }
         }
 
@@ -413,72 +996,51 @@ def tr(chave):
     return _tradutor_global.tr(chave)
 
 
-# Estruturas HTML de Dicas de Navegação para interface.py
-HTML_DICAS_NAVEGACAO_PT = (
-    "<div style='color: #aaaaaa;'>"
-    "<table width='100%' align='center' cellpadding='15' style='border-collapse: collapse;'>"
-    "<tr>"
-    "<td width='50%' valign='top' style='border-right: 1px solid #3d3d3d;'>"
-    "<h3 align='center' style='color: #007acc;'>Navegação 2D (MPR)</h3>"
-    "<ul style='line-height: 1.6;'>"
-    "<li><b>Botão Esquerdo (Fundo):</b> Ajuste de Contraste</li>"
-    "<li><b>Botão Esquerdo (Linhas):</b> Arrastar fatias / Espessura MIP</li>"
-    "<li><b>Scroll (Roda):</b> Navegar entre Fatias</li>"
-    "<li><b>Botão do Meio:</b> Mover a Imagem (Pan)</li>"
-    "<li><b>Botão Direito:</b> Zoom In / Out</li>"
-    "<li><b>Duplo-Clique:</b> Maximizar Tela</li>"
-    "<li><b>Crosshair:</b> Segure a letra <b>\"C\"</b> ou ative o botão para sincronizar as telas</li>"
-    "</ul>"
-    "</td>"
-    "<td width='50%' valign='top'>"
-    "<h3 align='center' style='color: #e74c3c;'>Navegação 3D (Volume)</h3>"
-    "<ul style='line-height: 1.6;'>"
-    "<li><b>Botão Esquerdo:</b> Rotacionar o modelo 3D</li>"
-    "<li><b style='color: #f1c40f;'>Shift + Esquerdo:</b> Janelamento 3D (Transparência)</li>"
-    "<li><b>Botão do Meio:</b> Mover o modelo 3D (Pan)</li>"
-    "<li><b>Botão Direito:</b> Zoom In / Out</li>"
-    "<li><b>Duplo-Clique:</b> Maximizar Tela</li>"
-    "</ul>"
-    "</td>"
-    "</tr>"
-    "</table>"
-    "</div>"
-)
+HTML_ATALHOS_PT = """
+<h2 style="color:#00a8ff; margin-bottom:8px;">Atalhos Clínicos — TatschViewer 2.0</h2>
+<table width="100%" cellpadding="6" style="border-collapse:collapse; font-size:12px;">
+  <tr style="border-bottom:1px solid #2f3848;"><th align="left">Atalho</th><th align="left">Ação</th></tr>
+  <tr><td><b>1 / 2 / 3 / 4 / 5 / 6</b></td><td>Presets: Cérebro · AVC · Hemorragia · Angio-TC · Osso · Pulmão</td></tr>
+  <tr><td><b>W / Z / P</b></td><td>Botão esquerdo: Janelamento (W/L) · Zoom · Pan</td></tr>
+  <tr><td><b>Shift + Arrastar W/L</b></td><td>Ajustar W/L apenas no viewport atual (padrão sincroniza MPR)</td></tr>
+  <tr><td><b>C</b></td><td>Crosshair sincronizado (segurar ou alternar)</td></tr>
+  <tr><td><b>L / E</b></td><td>Régua linear / Elipse ROI (Área, Média, SD, Min/Max em HU ou SI)</td></tr>
+  <tr><td><b>M</b></td><td>Alternar MIP ↔ Normal (lembrando última espessura)</td></tr>
+  <tr><td><b>S</b></td><td>Alternar Sincronização Anatômica entre viewports (🔗)</td></tr>
+  <tr><td><b>O</b></td><td>Ocultar / exibir overlays clínicos nos 4 cantos</td></tr>
+  <tr><td><b>R / Shift+R</b></td><td>Resetar câmera do viewport ativo / Reset geral (câmeras + W/L)</td></tr>
+  <tr><td><b>Espaço</b></td><td>Maximizar / restaurar viewport ativo</td></tr>
+  <tr><td><b>Tab</b></td><td>Recolher / expandir painel lateral (Study Browser)</td></tr>
+  <tr><td><b>↑ ↓ / PgUp PgDn</b></td><td>Navegar 1 fatia (aceleração contínua) ou 10 fatias</td></tr>
+  <tr><td><b>Delete / Backspace</b></td><td>Remover medida selecionada</td></tr>
+  <tr><td><b>Esc</b></td><td>Cancelar ferramenta modal ativa e voltar para navegação normal</td></tr>
+  <tr><td><b>?</b></td><td>Exibir este guia de atalhos clínicos</td></tr>
+</table>
+"""
 
-HTML_DICAS_NAVEGACAO_EN = (
-    "<div style='color: #aaaaaa;'>"
-    "<table width='100%' align='center' cellpadding='15' style='border-collapse: collapse;'>"
-    "<tr>"
-    "<td width='50%' valign='top' style='border-right: 1px solid #3d3d3d;'>"
-    "<h3 align='center' style='color: #007acc;'>2D Navigation (MPR)</h3>"
-    "<ul style='line-height: 1.6;'>"
-    "<li><b>Left Button (Background):</b> Contrast Adjustment</li>"
-    "<li><b>Left Button (Lines):</b> Drag slices / MIP Thickness</li>"
-    "<li><b>Scroll (Wheel):</b> Navigate Slices</li>"
-    "<li><b>Middle Button:</b> Pan Image</li>"
-    "<li><b>Right Button:</b> Zoom In / Out</li>"
-    "<li><b>Double-Click:</b> Maximize Viewport</li>"
-    "<li><b>Crosshair:</b> Hold key <b>\"C\"</b> or enable button to sync viewports</li>"
-    "</ul>"
-    "</td>"
-    "<td width='50%' valign='top'>"
-    "<h3 align='center' style='color: #e74c3c;'>3D Navigation (Volume)</h3>"
-    "<ul style='line-height: 1.6;'>"
-    "<li><b>Left Button:</b> Rotate 3D Model</li>"
-    "<li><b style='color: #f1c40f;'>Shift + Left:</b> 3D Windowing (Transparency)</li>"
-    "<li><b>Middle Button:</b> Pan 3D Model</li>"
-    "<li><b>Right Button:</b> Zoom In / Out</li>"
-    "<li><b>Double-Click:</b> Maximize Viewport</li>"
-    "</ul>"
-    "</td>"
-    "</tr>"
-    "</table>"
-    "</div>"
-)
+HTML_ATALHOS_EN = """
+<h2 style="color:#00a8ff; margin-bottom:8px;">Clinical Shortcuts — TatschViewer 2.0</h2>
+<table width="100%" cellpadding="6" style="border-collapse:collapse; font-size:12px;">
+  <tr style="border-bottom:1px solid #2f3848;"><th align="left">Shortcut</th><th align="left">Action</th></tr>
+  <tr><td><b>1 / 2 / 3 / 4 / 5 / 6</b></td><td>Presets: Brain · Stroke · Hemorrhage · CT Angio · Bone · Lung</td></tr>
+  <tr><td><b>W / Z / P</b></td><td>Left mouse mode: Window/Level · Zoom · Pan</td></tr>
+  <tr><td><b>Shift + Drag W/L</b></td><td>Adjust W/L on active viewport only (default syncs MPR)</td></tr>
+  <tr><td><b>C</b></td><td>Synchronized 2D/3D Crosshair (hold or toggle)</td></tr>
+  <tr><td><b>L / E</b></td><td>Linear Ruler / Ellipse ROI (Area, Mean, SD, Min/Max in HU or SI)</td></tr>
+  <tr><td><b>M</b></td><td>Toggle MIP ↔ Normal (remembers last slab thickness)</td></tr>
+  <tr><td><b>S</b></td><td>Toggle Anatomical Scroll Sync across viewports (🔗)</td></tr>
+  <tr><td><b>O</b></td><td>Toggle 4-corner clinical overlays on/off</td></tr>
+  <tr><td><b>R / Shift+R</b></td><td>Reset active viewport camera / Full reset (cameras + W/L)</td></tr>
+  <tr><td><b>Space</b></td><td>Maximize / restore active viewport</td></tr>
+  <tr><td><b>Tab</b></td><td>Collapse / expand Study Browser panel</td></tr>
+  <tr><td><b>↑ ↓ / PgUp PgDn</b></td><td>Step 1 slice (continuous acceleration) or 10 slices</td></tr>
+  <tr><td><b>Delete / Backspace</b></td><td>Delete selected measurement</td></tr>
+  <tr><td><b>Esc</b></td><td>Cancel active modal tool and return to normal navigation</td></tr>
+  <tr><td><b>?</b></td><td>Show this clinical shortcuts guide</td></tr>
+</table>
+"""
 
-# Mapeia as chaves HTML finais baseadas no idioma
-
-_tradutor_global.dicionario["label_dicas_navegacao"] = {
-    "pt": HTML_DICAS_NAVEGACAO_PT,
-    "en": HTML_DICAS_NAVEGACAO_EN
+_tradutor_global.dicionario["html_atalhos_clinicos"] = {
+    "pt": HTML_ATALHOS_PT,
+    "en": HTML_ATALHOS_EN
 }
