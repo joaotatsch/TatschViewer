@@ -38,6 +38,7 @@ HIDDEN_IMPORTS = [
     'ui',
     'ui.atlas_aspects_panel',
     'ui.atlas_controls_panel',
+    'ui.atlas_reading_view',
     'ui.atlas_sidebar',
     'ui.custom_widgets',
     'ui.dialogs_clinicos',

@@ -137,12 +137,12 @@ QToolBar QToolButton[mouseBound="multi"], QToolBar QToolButton[mouseBound="multi
 QToolBar QToolButton[splitMouseTool="true"] {
     padding-right: 18px;
 }
-QToolBar QToolButton[splitMouseTool="true"][mouseBound="left"],
+QToolBar QToolButton[splitMouseTool="true"][mouseBound="left"], QToolBar QToolButton[splitMouseTool="true"][mouseBound="left"]:checked,
 QToolBar QToolButton[splitMouseTool="true"][mouseBound="right"],
 QToolBar QToolButton[splitMouseTool="true"][mouseBound="middle"] {
     padding-right: 38px;
 }
-QToolBar QToolButton[splitMouseTool="true"][mouseBound="multi"] {
+QToolBar QToolButton[splitMouseTool="true"][mouseBound="multi"], QToolBar QToolButton[splitMouseTool="true"][mouseBound="multi"]:checked {
     padding-right: 56px;
 }
 QToolBar QToolButton[splitMouseTool="true"]::menu-button {

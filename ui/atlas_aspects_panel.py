@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Sub-widget interativo de prática do escore **ASPECTS** (`ui/atlas_aspects_panel.py`).
-Exibido automaticamente quando a camada `Modo Destaque ASPECTS` está ativa.
+Integrado à aba `Leitura` quando a camada `ASPECTS` está ativa, em formato compacto.
 """
 from __future__ import annotations
 
@@ -28,22 +28,22 @@ from core.aspects_score import (
 )
 
 _QSS_HEMI = (
-    "QPushButton { background: #1a2230; color: #b9c6d8; border: 1px solid #2d3a4f; "
+    "QPushButton { background: #18202c; color: #b9c6d8; border: 1px solid #2a364a; "
     "border-radius: 4px; padding: 3px 6px; font-size: 10px; font-weight: 600; }"
-    "QPushButton:hover { background: #232e40; color: #ffffff; border-color: #3f526e; }"
+    "QPushButton:hover { background: #222d3e; color: #ffffff; border-color: #3f526e; }"
     "QPushButton:checked { background: #0c3352; border: 1px solid #38bdf8; color: #ffffff; }"
 )
 
 _QSS_REGIAO = (
-    "QPushButton { background: #18202c; color: #cbd5e1; border: 1px solid #2e3a4d; "
+    "QPushButton { background: #161e2a; color: #cbd5e1; border: 1px solid #2b374a; "
     "border-radius: 4px; padding: 3px 2px; font-size: 10px; font-weight: 700; }"
-    "QPushButton:hover { background: #243042; border-color: #64748b; color: #ffffff; }"
+    "QPushButton:hover { background: #232f42; border-color: #64748b; color: #ffffff; }"
     "QPushButton:checked { background: #7f1d1d; border: 1px solid #ef4444; color: #fee2e2; }"
 )
 
 
 class AtlasAspectsPanel(QFrame):
-    """Painel de pontuação interativa ASPECTS por hemisfério (10 -> 0)."""
+    """Painel compacto de pontuação interativa ASPECTS por hemisfério (10 -> 0)."""
 
     hemisphere_changed = pyqtSignal(str)
     region_toggled = pyqtSignal(str, bool)
@@ -52,14 +52,16 @@ class AtlasAspectsPanel(QFrame):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("atlas_aspects_panel")
-        self.setStyleSheet("QFrame#atlas_aspects_panel { background: #131822; border: 1px solid #263143; border-radius: 6px; }")
+        self.setStyleSheet(
+            "QFrame#atlas_aspects_panel { background: #121824; border: 1px solid #222d3f; border-radius: 6px; }"
+        )
         self.region_buttons: Dict[str, QPushButton] = {}
         self._construir_ui()
 
     def _construir_ui(self) -> None:
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 6, 8, 6)
-        lay.setSpacing(5)
+        lay.setSpacing(4)
 
         row_top = QHBoxLayout()
         row_top.setSpacing(6)
@@ -70,11 +72,11 @@ class AtlasAspectsPanel(QFrame):
         )
         self.btn_limpar_aspects = QPushButton("Limpar", self)
         self.btn_limpar_aspects.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_limpar_aspects.setFixedHeight(22)
+        self.btn_limpar_aspects.setFixedHeight(21)
         self.btn_limpar_aspects.setStyleSheet(
-            "QPushButton { background: #1e2636; color: #cbd5e1; border: 1px solid #354155; "
+            "QPushButton { background: #1b2433; color: #cbd5e1; border: 1px solid #324055; "
             "border-radius: 4px; padding: 1px 8px; font-size: 10px; font-weight: 600; }"
-            "QPushButton:hover { background: #2c384e; border-color: #38bdf8; color: #ffffff; }"
+            "QPushButton:hover { background: #2a374c; border-color: #38bdf8; color: #ffffff; }"
         )
         self.btn_limpar_aspects.clicked.connect(self.clear_requested.emit)
         row_top.addWidget(self.lbl_aspects_score)
@@ -125,7 +127,7 @@ class AtlasAspectsPanel(QFrame):
 
         self.lbl_aspects_nota = QLabel(ASPECTS_EDUCATIONAL_NOTE, self)
         self.lbl_aspects_nota.setWordWrap(True)
-        self.lbl_aspects_nota.setStyleSheet("color: #6b7a90; font-size: 9px; border: none;")
+        self.lbl_aspects_nota.setStyleSheet("color: #64748b; font-size: 9px; border: none;")
         lay.addWidget(self.lbl_aspects_nota)
 
     def sincronizar_estado(self, state: AspectsScoreState) -> None:

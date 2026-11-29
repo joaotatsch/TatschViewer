@@ -187,6 +187,7 @@ def construir_toolbar(main_window: Any) -> None:
     main_window.menu_presets = QMenu(main_window.btn_presets)
     atualizar_menu_presets_modalidade(main_window, "CT")
     main_window.btn_presets.setMenu(main_window.menu_presets)
+    ctrl_mouse.sincronizar_com_estado()
     if hasattr(main_window, "store") and hasattr(main_window.store, "active_series_changed"):
         main_window.store.active_series_changed.connect(
             lambda _sid: atualizar_menu_presets_modalidade(

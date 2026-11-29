@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -153,6 +154,34 @@ class UIBuilder:
             "color: #d8dee9; font-weight: 700; font-size: 12px; border: none;"
         )
         lay_t.addWidget(main_window.lbl_dock_atlas_titulo, 1)
+
+        creditos_atlas = (
+            "Atlas MNI152 2 mm (uso exclusivamente educacional):\n"
+            "• Harvard-Oxford Cortical & Subcortical Atlases (FSL / CMA)\n"
+            "• JHU-ICBM-DTI-81 White-Matter Labels (Mori et al.)\n"
+            "• Probabilistic Cerebellar Atlas (Diedrichsen et al.)\n"
+            "• Clinical Toolbox MNI152 CT (Chris Rorden — BSD-2-Clause)\n"
+            "• Digital Brain Arterial Territories (Liu et al. — CC BY-SA 4.0)"
+        )
+        main_window.btn_info_atlas = QToolButton(title_w)
+        main_window.btn_info_atlas.setObjectName("btn_info_atlas")
+        main_window.btn_info_atlas.setText("ⓘ")
+        main_window.btn_info_atlas.setToolTip(creditos_atlas)
+        main_window.btn_info_atlas.setFixedSize(22, 22)
+        main_window.btn_info_atlas.setCursor(Qt.CursorShape.PointingHandCursor)
+        main_window.btn_info_atlas.setStyleSheet(
+            "QToolButton { background: transparent; color: #8fa6c6; border: 1px solid transparent; "
+            "border-radius: 4px; font-weight: 700; font-size: 12px; }"
+            "QToolButton:hover { background: #222936; color: #7dd3fc; border-color: #3c4b64; }"
+        )
+        main_window.btn_info_atlas.clicked.connect(
+            lambda: QToolTip.showText(
+                main_window.btn_info_atlas.mapToGlobal(main_window.btn_info_atlas.rect().bottomLeft()),
+                creditos_atlas,
+                main_window.btn_info_atlas,
+            )
+        )
+        lay_t.addWidget(main_window.btn_info_atlas)
 
         main_window.btn_recolher_atlas = QToolButton(title_w)
         main_window.btn_recolher_atlas.setText("»")

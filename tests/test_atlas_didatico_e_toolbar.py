@@ -107,12 +107,12 @@ def test_toolbar_icones_20pct_atlas_cerebro_colorido_e_rotulo_fixo(qapp: QApplic
             assert p_anon.x() >= 0 and (p_anon.x() + win.btn_anonimizar.width()) <= win.width()
             assert p_mais.x() >= 0 and (p_mais.x() + win.btn_mais.width()) <= win.width()
     finally:
+        win.close()
         for q in win.coordenador_exibicao.widget_layout_ativo.visoes.values():
             try:
                 q.interactor.Finalize()
             except Exception:
                 pass
-        win.close()
         win.deleteLater()
         qapp.processEvents()
         qInstallMessageHandler(anterior)
@@ -313,11 +313,194 @@ def test_aspects_escore_dinamico_olho_e_atalhos_a_espaco(qapp: QApplication) -> 
         assert ga.layer_id == LAYER_ASPECTS
         assert len(ASPECTS_REGIONS) == 10
     finally:
+        win.close()
         for q in win.coordenador_exibicao.widget_layout_ativo.visoes.values():
             try:
                 q.interactor.Finalize()
             except Exception:
                 pass
+        win.deleteLater()
+        qapp.processEvents()
+
+
+def test_atlas_reading_first_layout_abas_gaveta_sem_scroll_horizontal(qapp: QApplication) -> None:
+    """
+    Valida o redesenho Reading-First do painel Atlas Educativo:
+    - Cabeçalho com botão `ⓘ` (créditos MNI152) e recolher `»`, sem rodapé truncado na base
+    - Seletor segmentado em 1 linha (`Anatomia` | `ASPECTS` | `Artérias`)
+    - Faixa rápida de 1 linha (`Olho`, `Contorno`, `Isolar`, `⚙ Ajustes ▾`) com gaveta recolhida por padrão
+    - 2 abas (`Leitura` | `Estruturas`): estado vazio sem títulos `—`, lista sem scroll horizontal
+      com troca automática para `Leitura` ao selecionar item, e linha discreta `Sob o cursor`
+    """
+    from PyQt6.QtWidgets import QListWidget
+    from interface import MainWindow
+
+    mensagens: List[str] = []
+
+    def _handler(_mt: QtMsgType, _ctx: QMessageLogContext, msg: Optional[str]) -> None:
+        mensagens.append(str(msg or ""))
+
+    anterior = qInstallMessageHandler(_handler)
+    win: Any = MainWindow()
+    try:
+        win.resize(1366, 768)
+        win.btn_atlas.setChecked(True)
+        qapp.processEvents()
+
+        sidebar = win.atlas_sidebar
+        # 1. Cabeçalho compacto com créditos em `ⓘ`
+        assert hasattr(win, "btn_info_atlas") and win.btn_info_atlas.text() == "ⓘ"
+        assert "Harvard-Oxford" in win.btn_info_atlas.toolTip()
+        assert "CC BY-SA 4.0" in win.btn_info_atlas.toolTip()
+        assert hasattr(win, "btn_recolher_atlas") and win.btn_recolher_atlas.text() == "»"
+
+        # 2. Seletor segmentado de 1 linha
+        seg_texts = [sidebar._layer_buttons[lid].text() for lid in (LAYER_NEURO_PENFIELD, LAYER_ASPECTS, LAYER_ARTERIAL)]
+        assert seg_texts == ["Anatomia", "ASPECTS", "Artérias"]
+
+        # 3. Gaveta `⚙ Ajustes ▾` recolhida por padrão; progresso inline apenas durante registro
+        assert sidebar.btn_ajustes.isChecked() is False
+        assert sidebar.drawer_ajustes.isHidden() is True
+        assert sidebar.controls_panel.reg_inline_bar.isHidden() is True
+        sidebar.atualizar_status_registro("Registrando...", em_andamento=True, progresso=35)
+        assert sidebar.controls_panel.reg_inline_bar.isHidden() is False
+        sidebar.atualizar_status_registro("Alinhado", em_andamento=False, progresso=100)
+        assert sidebar.controls_panel.reg_inline_bar.isHidden() is True
+
+        sidebar.btn_ajustes.setChecked(True)
+        assert sidebar.drawer_ajustes.isHidden() is False
+        sidebar.btn_ajustes.setChecked(False)
+        assert sidebar.drawer_ajustes.isHidden() is True
+
+        # 4. Abas Leitura | Estruturas + estado vazio limpo sem títulos '—'
+        assert sidebar.tabs_atlas.count() == 2
+        assert sidebar.tabs_atlas.tabText(0) == "Leitura"
+        assert sidebar.tabs_atlas.tabText(1) == "Estruturas"
+        assert sidebar.tabs_atlas.currentIndex() == 0
+        assert sidebar.empty_state_widget.isHidden() is False
+        assert sidebar.reading_widget.isHidden() is True
+        assert "—" not in sidebar.reading_view.lbl_empty_msg.text()
+
+        # 5. Aba Estruturas sem barra de scroll horizontal e troca automática para Leitura ao clicar
+        lista: QListWidget = sidebar.lista_estruturas
+        assert lista.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert lista.textElideMode() == Qt.TextElideMode.ElideRight
+        sidebar.tabs_atlas.setCurrentIndex(1)
+        assert sidebar.tabs_atlas.currentIndex() == 1
+        item0 = lista.item(0)
+        assert item0 is not None
+        sidebar._on_lista_item_clicked(item0)
+        assert sidebar.tabs_atlas.currentIndex() == 0
+        assert sidebar.reading_widget.isHidden() is False
+        assert sidebar.empty_state_widget.isHidden() is True
+        assert sidebar.lbl_funcao.text().strip() != ""
+        assert sidebar.lbl_deficit.text().strip() != ""
+        assert sidebar.lbl_arteria.text().strip() != ""
+        assert sidebar.lbl_emergencia.text().strip() != ""
+
+        # 6. Linha discreta `Sob o cursor` no rodapé
+        assert sidebar.lbl_hover_cursor.text() == "Sob o cursor: —"
+        sidebar.atualizar_hover_cursor("[M2] ASPECTS — M2 · Hemisfério Esquerdo")
+        assert sidebar.lbl_hover_cursor.text().startswith("Sob o cursor: [M2]")
+    finally:
         win.close()
+        for q in win.coordenador_exibicao.widget_layout_ativo.visoes.values():
+            try:
+                q.interactor.Finalize()
+            except Exception:
+                pass
+        win.deleteLater()
+        qapp.processEvents()
+        qInstallMessageHandler(anterior)
+
+    erros_qss = [m for m in mensagens if "Could not parse stylesheet" in m or "Unknown property" in m]
+    assert erros_qss == []
+
+
+def test_split_button_janela_icones_svg_mouse_sem_sobreposicao(qapp: QApplication) -> None:
+    """
+    Garante que o split-button `Janela` exiba o ícone SVG de mouse azul na inicialização RadiAnt
+    limpa e alterne corretamente para verde/âmbar/multi sem sobreposição com a seta `▾`.
+    """
+    from PyQt6.QtWidgets import QStyle, QStyleOptionToolButton
+    from core.navigation_bindings import preset_config
+    from interface import MainWindow
+
+    win: Any = MainWindow()
+    try:
+        win.store.set_navigation_config(preset_config("radiant"), persist=False)
+        win.resize(1366, 768)
+        win.show()
+        qapp.processEvents()
+
+        btn = win.mouse_tool_controller.btn_window_level
+        st = btn.style()
+        assert st is not None
+        assert btn.menu() is not None
+        assert btn.bound_buttons == ("left",)
+        assert btn.width() >= 95
+
+        def _contar_cores_badge() -> tuple[int, int, int]:
+            opt = QStyleOptionToolButton()
+            btn.initStyleOption(opt)
+            mrect = st.subControlRect(QStyle.ComplexControl.CC_ToolButton, opt, QStyle.SubControl.SC_ToolButtonMenu, btn)
+            assert mrect.isValid()
+            n_b = len(btn.bound_buttons)
+            total_w = n_b * 17.0 + max(0, n_b - 1) * 2.5
+            right_limit = float(mrect.left()) - 3.0
+            start_x = max(1.0, right_limit - total_w - 1.0)
+            assert start_x + total_w <= float(mrect.left())
+
+            img = btn.grab().toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+            ptr = img.constBits()
+            assert ptr is not None
+            arr = np.asarray(ptr.asarray(img.sizeInBytes()), dtype=np.uint8).reshape(img.height(), img.width(), 4)
+            dpr = float(btn.devicePixelRatioF())
+            px0 = max(0, int(start_x * dpr) - 2)
+            px1 = min(img.width(), int(float(mrect.left()) * dpr) + 1)
+            sub = arr[:, px0:px1, :3].astype(int)
+            r, g, b_c = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
+            blue = int(np.count_nonzero((r < 25) & (g > 140) & (g < 195) & (b_c > 220)))
+            green = int(np.count_nonzero((r < 45) & (g > 155) & (b_c > 100) & (b_c < 160)))
+            amber = int(np.count_nonzero((r > 210) & (g > 130) & (g < 185) & (b_c < 45)))
+            return blue, green, amber
+
+        # Inicialização RadiAnt: botão esquerdo azul visível em `Janela`
+        blue0, _, _ = _contar_cores_badge()
+        assert blue0 > 20
+
+        # Meio -> verde
+        win.store.set_navigation_config(
+            preset_config("radiant").with_button_action("left_drag", "pan").with_button_action("middle_drag", "window_level"),
+            persist=False,
+        )
+        qapp.processEvents()
+        _, green1, _ = _contar_cores_badge()
+        assert green1 > 20
+
+        # Direito -> âmbar
+        win.store.set_navigation_config(
+            preset_config("radiant").with_button_action("left_drag", "pan").with_button_action("right_drag", "window_level"),
+            persist=False,
+        )
+        qapp.processEvents()
+        _, _, amber2 = _contar_cores_badge()
+        assert amber2 > 20
+
+        # Multi (Esquerdo + Direito) -> ambos sem colidir com `▾`
+        win.store.set_navigation_config(
+            preset_config("radiant").with_button_action("left_drag", "window_level").with_button_action("right_drag", "window_level"),
+            persist=False,
+        )
+        qapp.processEvents()
+        blue3, _, amber3 = _contar_cores_badge()
+        assert blue3 > 15 and amber3 > 15
+    finally:
+        win.close()
+        for q in win.coordenador_exibicao.widget_layout_ativo.visoes.values():
+            try:
+                q.interactor.Finalize()
+            except Exception:
+                pass
         win.deleteLater()
         qapp.processEvents()

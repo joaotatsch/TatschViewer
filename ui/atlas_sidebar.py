@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
 Barra lateral direita recolhível do **Atlas Educativo e Territórios Arteriais** (`ui/atlas_sidebar.py`).
-Pure PyQt6 (sem imports de VTK, pydicom ou SimpleITK), compondo `AtlasControlsPanel`
-e `AtlasAspectsPanel` abaixo do teto de 450 linhas.
+Layout "Reading-First": seletor segmentado em 1 linha (`Anatomia` | `ASPECTS` | `Artérias`),
+faixa rápida + gaveta `⚙ Ajustes ▾`, 2 abas (`Leitura` | `Estruturas`) e linha discreta `Sob o cursor`.
 """
 from __future__ import annotations
 
@@ -18,30 +18,28 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QScrollArea,
-    QToolButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from core.atlas_catalog import (
     ATLAS_LAYERS,
+    LAYER_ARTERIAL,
     LAYER_ASPECTS,
     LAYER_NEURO_PENFIELD,
     AtlasStructureInfo,
-    get_layer_meta,
     list_layer_structures,
 )
 from core.atlas_engine import AtlasHitResult
-from ui.atlas_aspects_panel import AtlasAspectsPanel
 from ui.atlas_controls_panel import (
     ALIGNMENT_MODE_ANATOMICAL,
     ALIGNMENT_MODE_ELASTIC,
     ALIGNMENT_MODE_FAST,
     AtlasControlsPanel,
 )
+from ui.atlas_reading_view import AtlasReadingView
 from ui.textos_e_estilos import QSS_SCROLLBAR_VIEWPORT
-from ui.toolbar_icons import obter_icone_toolbar
 
 __all__ = [
     "ALIGNMENT_MODE_ANATOMICAL",
@@ -50,8 +48,14 @@ __all__ = [
     "AtlasEducationalSidebar",
 ]
 
+_SEGMENT_TITLES: Dict[str, str] = {
+    LAYER_NEURO_PENFIELD: "Anatomia",
+    LAYER_ASPECTS: "ASPECTS",
+    LAYER_ARTERIAL: "Artérias",
+}
 
-def _icone_cor(rgb: tuple[int, int, int], tamanho: int = 12) -> QIcon:
+
+def _icone_cor(rgb: tuple[int, int, int], tamanho: int = 10) -> QIcon:
     pix = QPixmap(tamanho, tamanho)
     pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)
@@ -64,7 +68,7 @@ def _icone_cor(rgb: tuple[int, int, int], tamanho: int = 12) -> QIcon:
 
 
 class AtlasEducationalSidebar(QWidget):
-    """Painel direito educativo com controles de visualização, ASPECTS interativo e card clínico."""
+    """Painel direito Reading-First do Atlas Educativo."""
 
     layer_changed = pyqtSignal(str)
     opacity_changed = pyqtSignal(float)
@@ -90,217 +94,137 @@ class AtlasEducationalSidebar(QWidget):
 
     def _construir_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
+        root.setContentsMargins(8, 8, 8, 6)
         root.setSpacing(6)
 
-        row_hdr = QHBoxLayout()
-        row_hdr.setSpacing(6)
-        lbl_camada = QLabel("CAMADA DO ATLAS", self)
-        lbl_camada.setStyleSheet("color: #7d8da6; font-size: 10px; font-weight: 700;")
-
-        self.btn_olho_overlay = QToolButton(self)
-        self.btn_olho_overlay.setObjectName("btn_olho_atlas_overlay")
-        self.btn_olho_overlay.setCheckable(True)
-        self.btn_olho_overlay.setChecked(True)
-        self.btn_olho_overlay.setIcon(obter_icone_toolbar("eye"))
-        self.btn_olho_overlay.setIconSize(QSize(18, 18))
-        self.btn_olho_overlay.setFixedSize(26, 22)
-        self.btn_olho_overlay.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_olho_overlay.setToolTip("Ocultar / Mostrar overlay do Atlas (atalho A ou segure Espaço)")
-        self.btn_olho_overlay.setStyleSheet(
-            "QToolButton { background: #161e2b; border: 1px solid #2d3a4f; border-radius: 5px; }"
-            "QToolButton:hover { background: #212c3f; border-color: #38bdf8; }"
-            "QToolButton:checked { background: #0c3352; border-color: #00a8ff; }"
+        # 1. Seletor de camadas em 1 única linha (Segmented Control)
+        seg_box = QFrame(self)
+        seg_box.setObjectName("atlas_layer_segmented")
+        seg_box.setStyleSheet(
+            "QFrame#atlas_layer_segmented { background: #10151f; border: 1px solid #242f42; border-radius: 6px; }"
         )
-        self.btn_olho_overlay.toggled.connect(self._on_olho_toggled)
+        seg_lay = QHBoxLayout(seg_box)
+        seg_lay.setContentsMargins(2, 2, 2, 2)
+        seg_lay.setSpacing(2)
 
-        row_hdr.addWidget(lbl_camada)
-        row_hdr.addStretch(1)
-        row_hdr.addWidget(self.btn_olho_overlay)
-        root.addLayout(row_hdr)
-
-        lay_tabs = QVBoxLayout()
-        lay_tabs.setSpacing(4)
         self._btn_group = QButtonGroup(self)
         self._btn_group.setExclusive(True)
         for layer in ATLAS_LAYERS:
-            btn = QPushButton(layer.title, self)
+            btn = QPushButton(_SEGMENT_TITLES.get(layer.id, layer.short_title), seg_box)
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setToolTip(layer.subtitle)
+            btn.setToolTip(f"{layer.title}\n{layer.subtitle}")
             btn.setStyleSheet(
-                "QPushButton { background: #161c26; color: #c7d2e2; border: 1px solid #2a3444; "
-                "border-radius: 5px; padding: 5px 8px; text-align: left; font-size: 11px; font-weight: 600; }"
-                "QPushButton:hover { background: #1e2736; border-color: #3d4f6a; color: #ffffff; }"
+                "QPushButton { background: transparent; color: #94a3b8; border: 1px solid transparent; "
+                "border-radius: 4px; padding: 4px 6px; font-size: 11px; font-weight: 600; }"
+                "QPushButton:hover { background: #1b2434; color: #e2e8f0; }"
                 "QPushButton:checked { background: #0c3352; border: 1px solid #00a8ff; color: #ffffff; }"
             )
             btn.clicked.connect(lambda _c=False, lid=layer.id: self.definir_camada_ativa(lid, emitir=True))
             self._btn_group.addButton(btn)
             self._layer_buttons[layer.id] = btn
-            lay_tabs.addWidget(btn)
-        root.addLayout(lay_tabs)
+            seg_lay.addWidget(btn, 1)
+        root.addWidget(seg_box)
 
+        # 2. Faixa rápida de 1 linha + barra de progresso inline + gaveta recolhível Ajustes
         self.controls_panel = AtlasControlsPanel(self)
-        self.controls_panel.alignment_mode_changed.connect(self.alignment_mode_changed.emit)
-        self.controls_panel.cancel_registration_requested.connect(self.cancel_registration_requested.emit)
+        self.controls_panel.overlay_visibility_toggled.connect(self.overlay_visibility_toggled.emit)
         self.controls_panel.display_mode_changed.connect(self.display_mode_changed.emit)
         self.controls_panel.isolate_toggled.connect(self.isolate_toggled.emit)
+        self.controls_panel.alignment_mode_changed.connect(self.alignment_mode_changed.emit)
+        self.controls_panel.cancel_registration_requested.connect(self.cancel_registration_requested.emit)
         self.controls_panel.opacity_changed.connect(self.opacity_changed.emit)
         self.controls_panel.offsets_changed.connect(self.offsets_changed.emit)
         self.controls_panel.realign_requested.connect(self.realign_requested.emit)
         root.addWidget(self.controls_panel)
 
-        # Aliases diretos preservando compatibilidade com testes e controladores existentes
-        self.combo_alinhamento = self.controls_panel.combo_alinhamento
-        self.lbl_reg_status = self.controls_panel.lbl_reg_status
-        self.progress_reg = self.controls_panel.progress_reg
-        self.btn_cancelar_reg = self.controls_panel.btn_cancelar_reg
-        self.slider_opacidade = self.controls_panel.slider_opacidade
-        self.lbl_opacidade_val = self.controls_panel.lbl_opacidade_val
-        self.spin_ap = self.controls_panel.spin_ap
-        self.spin_si = self.controls_panel.spin_si
-        self.spin_rl = self.controls_panel.spin_rl
-        self.btn_realinhar = self.controls_panel.btn_realinhar
-        self.btn_modo_preenchido = self.controls_panel.btn_modo_preenchido
-        self.btn_modo_contorno = self.controls_panel.btn_modo_contorno
-        self.btn_isolar_selecionada = self.controls_panel.btn_isolar_selecionada
-        self.btn_ajuste_fino = self.controls_panel.btn_ajuste_fino
-        self.box_ajuste_fino = self.controls_panel.box_ajuste_fino
-        self.lbl_offset_indicador = self.controls_panel.lbl_offset_indicador
+        # 3. Área principal em 2 abas limpas: Leitura | Estruturas
+        self.tabs_atlas = QTabWidget(self)
+        self.tabs_atlas.setObjectName("atlas_content_tabs")
+        self.tabs_atlas.setStyleSheet(
+            "QTabWidget#atlas_content_tabs::pane { border: none; border-top: 1px solid #1f2937; background: transparent; }"
+            "QTabWidget#atlas_content_tabs > QTabBar::tab { "
+            "background: transparent; color: #8fa1b9; border: none; border-bottom: 2px solid transparent; "
+            "padding: 5px 12px; font-size: 11px; font-weight: 700; }"
+            "QTabWidget#atlas_content_tabs > QTabBar::tab:hover { color: #e2e8f0; }"
+            "QTabWidget#atlas_content_tabs > QTabBar::tab:selected { color: #ffffff; border-bottom: 2px solid #38bdf8; }"
+        )
 
-        self.aspects_panel = AtlasAspectsPanel(self)
+        self.reading_view = AtlasReadingView(self)
+        self.aspects_panel = self.reading_view.aspects_panel
         self.aspects_panel.hemisphere_changed.connect(self.aspects_hemisphere_changed.emit)
         self.aspects_panel.region_toggled.connect(self.aspects_region_toggled.emit)
         self.aspects_panel.clear_requested.connect(self.aspects_clear_requested.emit)
-        self.aspects_panel.hide()
-        root.addWidget(self.aspects_panel)
-
-        self.lbl_hover_cursor = QLabel("Sob o cursor: —", self)
-        self.lbl_hover_cursor.setWordWrap(True)
-        self.lbl_hover_cursor.setStyleSheet(
-            "background: #10151e; color: #8fa6c6; border: 1px solid #222c3c; "
-            "border-radius: 5px; padding: 3px 7px; font-size: 10px; font-weight: 600;"
-        )
-        root.addWidget(self.lbl_hover_cursor)
-
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        vbar_s = scroll.verticalScrollBar()
-        if vbar_s is not None:
-            vbar_s.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
-
-        card_wrap = QFrame(scroll)
-        card_wrap.setStyleSheet("QFrame { background: #141a24; border: 1px solid #263143; border-radius: 7px; }")
-        card_lay = QVBoxLayout(card_wrap)
-        card_lay.setContentsMargins(10, 9, 10, 9)
-        card_lay.setSpacing(6)
-
-        hdr_row = QHBoxLayout()
-        hdr_row.setSpacing(7)
-        self.lbl_cor_swatch = QLabel(card_wrap)
-        self.lbl_cor_swatch.setFixedSize(14, 14)
-        self.lbl_cor_swatch.setStyleSheet("background: #00a8ff; border-radius: 3px; border: 1px solid #0b0d11;")
-        self.lbl_estrutura_nome = QLabel("Clique em uma estrutura no 2D ou 3D", card_wrap)
-        self.lbl_estrutura_nome.setWordWrap(True)
-        self.lbl_estrutura_nome.setStyleSheet("color: #f0f5fc; font-size: 13px; font-weight: 700; border: none;")
-        hdr_row.addWidget(self.lbl_cor_swatch, 0, Qt.AlignmentFlag.AlignTop)
-        hdr_row.addWidget(self.lbl_estrutura_nome, 1)
-        card_lay.addLayout(hdr_row)
-
-        meta_row = QHBoxLayout()
-        meta_row.setSpacing(5)
-        self.lbl_badge_hemisferio = QLabel("", card_wrap)
-        self.lbl_badge_hemisferio.setStyleSheet(
-            "background: #1e2a3d; color: #7cc7ff; border: 1px solid #2f4566; border-radius: 4px; "
-            "padding: 1px 6px; font-size: 10px; font-weight: 700;"
-        )
-        self.lbl_badge_codigo = QLabel("", card_wrap)
-        self.lbl_badge_codigo.setStyleSheet(
-            "background: #232c3b; color: #cbd5e1; border: 1px solid #354155; border-radius: 4px; "
-            "padding: 1px 6px; font-size: 10px; font-weight: 700;"
-        )
-        meta_row.addWidget(self.lbl_badge_codigo)
-        meta_row.addWidget(self.lbl_badge_hemisferio)
-        meta_row.addStretch(1)
-        card_lay.addLayout(meta_row)
-
-        self.lbl_subdivisao = QLabel("", card_wrap)
-        self.lbl_subdivisao.setWordWrap(True)
-        self.lbl_subdivisao.setStyleSheet("color: #9cb0c9; font-size: 11px; border: none;")
-        card_lay.addWidget(self.lbl_subdivisao)
-
-        self.lbl_penfield = QLabel("", card_wrap)
-        self.lbl_penfield.setWordWrap(True)
-        self.lbl_penfield.setStyleSheet(
-            "background: rgba(139, 92, 246, 45); color: #ddd6fe; border: 1px solid #7c3aed; "
-            "border-radius: 5px; padding: 4px 7px; font-size: 11px; font-weight: 600;"
-        )
-        self.lbl_penfield.hide()
-        card_lay.addWidget(self.lbl_penfield)
-
-        self.lbl_funcao = self._adicionar_secao_card(card_lay, card_wrap, "⚡ FUNÇÃO PRINCIPAL", "#7cc7ff")
-        self.lbl_deficit = self._adicionar_secao_card(
-            card_lay, card_wrap, "🎯 DÉFICIT / SÍNDROME TÍPICA", "#38bdf8",
-            box_qss="background: rgba(56, 189, 248, 22); color: #e0f2fe; border: 1px solid rgba(56, 189, 248, 95); border-radius: 5px; padding: 6px; font-size: 11px;",
-        )
-        self.lbl_arteria = self._adicionar_secao_card(card_lay, card_wrap, "🩸 IRRIGAÇÃO ARTERIAL", "#f87171")
-        self.lbl_emergencia = self._adicionar_secao_card(
-            card_lay, card_wrap, "🚨 CORRELAÇÃO NA EMERGÊNCIA", "#fbbf24",
-            box_qss="background: rgba(245, 158, 11, 24); color: #fef3c7; border: 1px solid rgba(245, 158, 11, 110); border-radius: 5px; padding: 6px;",
-        )
-
-        self.lbl_mni_coord = QLabel("", card_wrap)
-        self.lbl_mni_coord.setStyleSheet("color: #6b7a90; font-size: 10px; border: none;")
-        card_lay.addWidget(self.lbl_mni_coord)
-        card_lay.addStretch(1)
-        scroll.setWidget(card_wrap)
-        root.addWidget(scroll, stretch=3)
-
-        lbl_idx = QLabel("ESTRUTURAS DA CAMADA (CLIQUE PARA FOCAR)", self)
-        lbl_idx.setStyleSheet("color: #7d8da6; font-size: 10px; font-weight: 700;")
-        root.addWidget(lbl_idx)
 
         self.lista_estruturas = QListWidget(self)
-        self.lista_estruturas.setIconSize(QSize(12, 12))
-        self.lista_estruturas.setMaximumHeight(165)
+        self.lista_estruturas.setIconSize(QSize(10, 10))
+        self.lista_estruturas.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.lista_estruturas.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.lista_estruturas.setWordWrap(False)
         vbar_l = self.lista_estruturas.verticalScrollBar()
         if vbar_l is not None:
             vbar_l.setStyleSheet(QSS_SCROLLBAR_VIEWPORT)
         self.lista_estruturas.setStyleSheet(
-            "QListWidget { background: #11161f; border: 1px solid #242d3b; border-radius: 6px; font-size: 11px; color: #dbe4f0; }"
-            "QListWidget::item { padding: 4px 6px; border-radius: 4px; }"
+            "QListWidget { background: transparent; border: none; font-size: 11px; color: #dbe4f0; padding-top: 4px; }"
+            "QListWidget::item { padding: 5px 6px; border-radius: 4px; }"
             "QListWidget::item:selected { background: #0c3352; color: #ffffff; }"
-            "QListWidget::item:hover { background: #1b2432; }"
+            "QListWidget::item:hover { background: #1a2332; }"
         )
         self.lista_estruturas.itemClicked.connect(self._on_lista_item_clicked)
-        root.addWidget(self.lista_estruturas, stretch=2)
-        lbl_ref = QLabel("Atlas MNI152 real (Harvard-Oxford · JHU-DTI · Diedrichsen · Rorden CT BSD-2 · Liu Arterial CC BY-SA 4.0) — uso educacional.", self)
-        lbl_ref.setWordWrap(True)
-        lbl_ref.setStyleSheet("color: #607089; font-size: 9px;")
-        root.addWidget(lbl_ref)
 
-    def _adicionar_secao_card(
-        self, lay: QVBoxLayout, parent: QWidget, titulo: str, cor_titulo: str, box_qss: str = ""
-    ) -> QLabel:
-        lbl_t = QLabel(titulo, parent)
-        lbl_t.setStyleSheet(f"color: {cor_titulo}; font-size: 10px; font-weight: 700; border: none; margin-top: 2px;")
-        lay.addWidget(lbl_t)
-        lbl_v = QLabel("", parent)
-        lbl_v.setWordWrap(True)
-        lbl_v.setStyleSheet(box_qss or "color: #dbe4f0; font-size: 11px; border: none;")
-        lay.addWidget(lbl_v)
-        return lbl_v
+        self.tabs_atlas.addTab(self.reading_view, "Leitura")
+        self.tabs_atlas.addTab(self.lista_estruturas, "Estruturas")
+        root.addWidget(self.tabs_atlas, stretch=1)
 
-    def _on_olho_toggled(self, visivel: bool) -> None:
-        self.btn_olho_overlay.setIcon(obter_icone_toolbar("eye" if visivel else "eye_off"))
-        self.overlay_visibility_toggled.emit(bool(visivel))
+        # 4. Linha discreta de status sob o cursor (1 linha fina no rodapé)
+        self.lbl_hover_cursor = QLabel("Sob o cursor: —", self)
+        self.lbl_hover_cursor.setWordWrap(False)
+        self.lbl_hover_cursor.setStyleSheet(
+            "background: transparent; color: #64748b; border: none; border-top: 1px solid #1f2937; "
+            "padding: 4px 2px 0px 2px; font-size: 10px; font-weight: 600;"
+        )
+        root.addWidget(self.lbl_hover_cursor)
+
+        self._vincular_aliases_compat()
+
+    def _vincular_aliases_compat(self) -> None:
+        c = self.controls_panel
+        self.btn_olho_overlay = c.btn_olho_overlay
+        self.combo_alinhamento = c.combo_alinhamento
+        self.lbl_reg_status = c.lbl_reg_status
+        self.progress_reg = c.progress_reg
+        self.btn_cancelar_reg = c.btn_cancelar_reg
+        self.slider_opacidade = c.slider_opacidade
+        self.lbl_opacidade_val = c.lbl_opacidade_val
+        self.spin_ap = c.spin_ap
+        self.spin_si = c.spin_si
+        self.spin_rl = c.spin_rl
+        self.btn_realinhar = c.btn_realinhar
+        self.btn_modo_contorno = c.btn_modo_contorno
+        self.btn_isolar_selecionada = c.btn_isolar_selecionada
+        self.btn_ajustes = c.btn_ajustes
+        self.drawer_ajustes = c.drawer_ajustes
+        self.btn_ajuste_fino = c.btn_ajuste_fino
+        self.box_ajuste_fino = c.box_ajuste_fino
+        self.lbl_offset_indicador = c.lbl_offset_indicador
+
+        rv = self.reading_view
+        self.empty_state_widget = rv.empty_state_widget
+        self.reading_widget = rv.reading_widget
+        self.lbl_cor_swatch = rv.lbl_cor_swatch
+        self.lbl_estrutura_nome = rv.lbl_estrutura_nome
+        self.lbl_badge_codigo = rv.lbl_badge_codigo
+        self.lbl_badge_hemisferio = rv.lbl_badge_hemisferio
+        self.lbl_subdivisao = rv.lbl_subdivisao
+        self.lbl_penfield = rv.lbl_penfield
+        self.lbl_funcao = rv.lbl_funcao
+        self.lbl_deficit = rv.lbl_deficit
+        self.lbl_arteria = rv.lbl_arteria
+        self.lbl_emergencia = rv.lbl_emergencia
+        self.lbl_mni_coord = rv.lbl_mni_coord
 
     def definir_visibilidade_overlay_ui(self, visivel: bool) -> None:
-        self.btn_olho_overlay.blockSignals(True)
-        self.btn_olho_overlay.setChecked(bool(visivel))
-        self.btn_olho_overlay.setIcon(obter_icone_toolbar("eye" if visivel else "eye_off"))
-        self.btn_olho_overlay.blockSignals(False)
+        self.controls_panel.definir_visibilidade_overlay_ui(visivel)
 
     def definir_modo_alinhamento(self, modo: str, *, emitir: bool = False) -> None:
         self.controls_panel.definir_modo_alinhamento(modo, emitir=emitir)
@@ -312,49 +236,39 @@ class AtlasEducationalSidebar(QWidget):
         lid = item.data(Qt.ItemDataRole.UserRole)
         if isinstance(lid, int):
             self.structure_clicked.emit(self._layer_id, lid)
+            self.tabs_atlas.setCurrentIndex(0)
 
     def definir_camada_ativa(self, layer_id: str, *, emitir: bool = False) -> None:
         self._layer_id = layer_id
         btn = self._layer_buttons.get(layer_id)
         if btn is not None:
             btn.setChecked(True)
-        self.aspects_panel.setVisible(layer_id == LAYER_ASPECTS)
+        self.reading_view.definir_aspects_visivel(layer_id == LAYER_ASPECTS)
         self.lista_estruturas.clear()
         for st in list_layer_structures(layer_id):
             txt = f"[{st.code}] {st.name}"
             if st.penfield_zone and st.code.startswith(("M1-", "CI-")):
                 txt = f"[{st.code}] {st.name} · {st.penfield_zone.replace('Homúnculo de Penfield: ', '')}"
             it = QListWidgetItem(_icone_cor(st.color_rgb), txt)
+            it.setToolTip(txt)
             it.setData(Qt.ItemDataRole.UserRole, st.label_id)
             self.lista_estruturas.addItem(it)
         if emitir:
             self.layer_changed.emit(layer_id)
 
-    def exibir_estrutura(self, info: AtlasStructureInfo, hemisphere: str = "Hemisfério Esquerdo", mni_mm: Optional[tuple[float, float, float]] = None) -> None:
-        r, g, b = info.color_rgb
-        self.lbl_cor_swatch.setStyleSheet(f"background: rgb({r},{g},{b}); border-radius: 3px; border: 1px solid #0b0d11;")
-        self.lbl_estrutura_nome.setText(info.name)
-        self.lbl_badge_codigo.setText(info.code)
-        self.lbl_badge_codigo.show()
-        self.lbl_badge_hemisferio.setText(hemisphere)
-        self.lbl_badge_hemisferio.show()
-        self.lbl_subdivisao.setText(f"{get_layer_meta(info.layer_id).short_title} · {info.subdivision}")
-        if info.penfield_zone:
-            self.lbl_penfield.setText(f"🧠 {info.penfield_zone}")
-            self.lbl_penfield.show()
-        else:
-            self.lbl_penfield.hide()
-        self.lbl_funcao.setText(info.primary_function)
-        self.lbl_deficit.setText(info.typical_deficit or "—")
-        self.lbl_arteria.setText(info.arterial_supply)
-        self.lbl_emergencia.setText(info.emergency_note)
-        coords = mni_mm if mni_mm is not None else info.mni_centroid_mm
-        self.lbl_mni_coord.setText(f"MNI152 aprox.: X={coords[0]:+.0f} · Y={coords[1]:+.0f} · Z={coords[2]:+.0f} mm")
+    def exibir_estrutura(
+        self,
+        info: AtlasStructureInfo,
+        hemisphere: str = "Hemisfério Esquerdo",
+        mni_mm: Optional[tuple[float, float, float]] = None,
+    ) -> None:
+        self.reading_view.exibir_estrutura(info, hemisphere=hemisphere, mni_mm=mni_mm)
         for i in range(self.lista_estruturas.count()):
             it = self.lista_estruturas.item(i)
             if it is not None and it.data(Qt.ItemDataRole.UserRole) == info.label_id:
                 self.lista_estruturas.setCurrentItem(it)
                 break
+        self.tabs_atlas.setCurrentIndex(0)
 
     def exibir_hit(self, hit: AtlasHitResult) -> None:
         self.exibir_estrutura(hit.structure, hemisphere=hit.hemisphere, mni_mm=hit.mni_mm)
@@ -362,21 +276,12 @@ class AtlasEducationalSidebar(QWidget):
     def atualizar_hover_cursor(self, texto: str = "") -> None:
         limpo = str(texto or "").strip()
         self.lbl_hover_cursor.setText(f"Sob o cursor: {limpo}" if limpo else "Sob o cursor: —")
-        fg, bg, bd = ("#93c5fd", "#121c2b", "#2b4466") if limpo else ("#8fa6c6", "#10151e", "#222c3c")
+        fg = "#93c5fd" if limpo else "#64748b"
         self.lbl_hover_cursor.setStyleSheet(
-            f"background: {bg}; color: {fg}; border: 1px solid {bd}; border-radius: 5px; padding: 3px 7px; font-size: 10px; font-weight: 600;"
+            f"background: transparent; color: {fg}; border: none; border-top: 1px solid #1f2937; "
+            "padding: 4px 2px 0px 2px; font-size: 10px; font-weight: 600;"
         )
 
     def limpar_selecao(self, mensagem_hint: Optional[str] = None) -> None:
         self.atualizar_hover_cursor("")
-        self.lbl_cor_swatch.setStyleSheet("background: #334155; border-radius: 3px; border: 1px solid #0b0d11;")
-        self.lbl_estrutura_nome.setText("Selecione uma estrutura")
-        self.lbl_badge_codigo.hide()
-        self.lbl_badge_hemisferio.hide()
-        self.lbl_penfield.hide()
-        self.lbl_subdivisao.setText(mensagem_hint or "Clique sobre o parênquima encefálico no 2D/3D ou escolha uma estrutura na lista abaixo.")
-        self.lbl_funcao.setText("—")
-        self.lbl_deficit.setText("—")
-        self.lbl_arteria.setText("—")
-        self.lbl_emergencia.setText("Dica: alterne entre Anatomia + Penfield, ASPECTS e Territórios Arteriais nos botões acima.")
-        self.lbl_mni_coord.setText("")
+        self.reading_view.limpar_selecao(mensagem_hint)

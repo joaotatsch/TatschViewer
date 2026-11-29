@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPaintEvent, QPen, QPolygonF
-from PyQt6.QtWidgets import QStyle, QStyleOptionToolButton, QToolButton, QWidget
+from PyQt6.QtWidgets import QMenu, QStyle, QStyleOptionToolButton, QToolButton, QWidget
 
 from core.navigation_bindings import TOOL_NAME_TO_ACTION, MouseNavigationConfig
 from core.viewer_store import ViewerStore
@@ -135,6 +135,12 @@ class MultiButtonToolButton(QToolButton):
             self.blockSignals(False)
 
         self._atualizar_tooltip()
+        self.updateGeometry()
+        self.update()
+
+    def setMenu(self, menu: Optional[QMenu]) -> None:
+        super().setMenu(menu)
+        self.updateGeometry()
         self.update()
 
     def retraduzir(self) -> None:
@@ -146,12 +152,12 @@ class MultiButtonToolButton(QToolButton):
     def sizeHint(self) -> QSize:
         sz = super().sizeHint()
         n = len(self._bound_buttons)
-        extra_badges = (n * 18 + max(0, n - 1) * 2 + 3) if n > 0 else 0
-        extra_menu = 15 if (self._split_menu and self.menu() is not None) else 0
+        extra_badges = (n * 19 + max(0, n - 1) * 3 + 4) if n > 0 else 0
+        extra_menu = 16 if (self._split_menu and self.menu() is not None) else 0
         min_text = 0
         if self.toolButtonStyle() != Qt.ToolButtonStyle.ToolButtonIconOnly and self.text():
-            min_text = self.fontMetrics().horizontalAdvance(self.text()) + 5
-        base_min = 31 + min_text + extra_badges + extra_menu
+            min_text = self.fontMetrics().horizontalAdvance(self.text()) + 6
+        base_min = 32 + min_text + extra_badges + extra_menu
         return QSize(max(sz.width(), base_min), max(sz.height(), 36))
 
     def minimumSizeHint(self) -> QSize:
@@ -209,6 +215,7 @@ class MultiButtonToolButton(QToolButton):
 
             right_limit = float(self.width()) - 3.0
             if self._split_menu and self.menu() is not None:
+                right_limit = float(self.width()) - 18.0
                 opt = QStyleOptionToolButton()
                 self.initStyleOption(opt)
                 st = self.style()
