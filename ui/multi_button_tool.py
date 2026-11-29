@@ -13,7 +13,7 @@ from PyQt6.QtCore import QObject, QPointF, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPaintEvent, QPen, QPolygonF
 from PyQt6.QtWidgets import QMenu, QStyle, QStyleOptionToolButton, QToolButton, QWidget
 
-from core.navigation_bindings import TOOL_NAME_TO_ACTION, MouseNavigationConfig
+from core.navigation_bindings import MOUSE_BUTTON_FIELDS, NONE_ACTION, TOOL_NAME_TO_ACTION, MouseNavigationConfig
 from core.viewer_store import ViewerStore
 from traducoes import tr
 from ui.mouse_quick_popover import MouseQuickPopover
@@ -363,6 +363,21 @@ class RadiAntMouseToolbarController(QObject):
 
     def atribuir_botao_mouse(self, campo: str, action_id: str) -> None:
         atual = self.store.get_navigation_config()
+        valor = str(getattr(atual, campo, "") or "")
+        efetiva = self._acao_efetiva_active_tool()
+        ja_vinculado = valor == action_id or (valor == "active_tool" and efetiva == action_id)
+        if campo in MOUSE_BUTTON_FIELDS and ja_vinculado:
+            if valor == "active_tool" and TOOL_NAME_TO_ACTION.get(str(self.store.active_tool)) == action_id:
+                self.store.set_active_tool("Normal")
+            self.store.set_navigation_config(
+                atual.with_button_action(campo, NONE_ACTION),
+                persist=self._persist_changes,
+                config_path=self._config_path,
+            )
+            if self._on_binding_applied is not None:
+                self._on_binding_applied(campo, NONE_ACTION)
+            return
+
         novo = atual.with_button_action(campo, action_id)
         if campo == "left_drag":
             modo = _ACTION_TO_MODE.get(action_id)

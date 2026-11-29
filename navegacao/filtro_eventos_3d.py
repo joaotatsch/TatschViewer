@@ -14,6 +14,7 @@ from vtkmodules.vtkCommonCore import vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkCellArray
 from vtkmodules.vtkRenderingCore import vtkPointPicker
 
+from core.navigation_bindings import NONE_ACTION
 from core.protocols import CoordenadorNavegacaoProtocol
 from navegacao.disseccao_3d import criar_overlay_bisturi_2d
 
@@ -52,6 +53,7 @@ class FiltroEventosDicom3D(QObject):
         self.arrastando_janelamento = False
         self.arrastando_bisturi = False
         self._atlas_press_xy: Optional[Tuple[float, float]] = None
+        self._botao_desativado_3d: Optional[Qt.MouseButton] = None
 
         self._ferramenta_ativa = "Normal"
         from .ferramentas import FerramentaBisturi
@@ -105,12 +107,24 @@ class FiltroEventosDicom3D(QObject):
                         self.ultimo_pos_x = float(ev.position().x())
                         self.ultimo_pos_y = float(ev.position().y())
                         return True
+                    coord_3d = self.coordenador or self.parent()
+                    win_3d = getattr(coord_3d, "viewer_host", None)
+                    store_3d = getattr(win_3d, "store", None)
+                    cfg_3d = store_3d.get_navigation_config() if store_3d is not None and hasattr(store_3d, "get_navigation_config") else None
+                    mods_3d = ev.modifiers() if hasattr(ev, "modifiers") else Qt.KeyboardModifier.NoModifier
+                    if cfg_3d is not None and cfg_3d.resolve_drag_action(ev.button(), mods_3d) == NONE_ACTION:
+                        self._botao_desativado_3d = ev.button()
+                        if ev.button() == Qt.MouseButton.LeftButton and self.ferramenta_ativa == "Normal":
+                            self._atlas_press_xy = (float(ev.position().x()), float(ev.position().y()))
+                        return True
                     if ev.button() == Qt.MouseButton.LeftButton and self.ferramenta_ativa == "Normal":
                         self._atlas_press_xy = (float(ev.position().x()), float(ev.position().y()))
                 elif ev.type() == QEvent.Type.MouseButtonDblClick:
                     return False
                 elif ev.type() == QEvent.Type.MouseMove:
                     if hasattr(self, "ferramenta_atual") and self.ferramenta_atual.on_mouse_move(event, self):
+                        return True
+                    if self._botao_desativado_3d is not None:
                         return True
                     if self.arrastando_janelamento and ev.buttons() & Qt.MouseButton.LeftButton:
                         dx = float(ev.position().x()) - self.ultimo_pos_x
@@ -141,6 +155,8 @@ class FiltroEventosDicom3D(QObject):
                     if getattr(self, "arrastando_bisturi", False):
                         self.arrastando_bisturi = False
                         return True
+                    era_desativado = self._botao_desativado_3d is not None
+                    self._botao_desativado_3d = None
                     if ev.button() == Qt.MouseButton.LeftButton and self._atlas_press_xy is not None:
                         from navegacao.interacao_atlas_2d import limiar_tap_atlas_px, qt_para_vtk_display_xy
 
@@ -167,6 +183,8 @@ class FiltroEventosDicom3D(QObject):
                                     hit_w = pick_world_3d(self.interactor, disp[0], disp[1], fallback_bounds=fb_t)
                                     if hit_w is not None:
                                         ga.on_clique_mundo(hit_w[0], hit_w[1], hit_w[2], visao="3D")
+                    if era_desativado:
+                        return True
         except Exception:
             logger.exception("Erro no filtro de eventos 3D")
             return False

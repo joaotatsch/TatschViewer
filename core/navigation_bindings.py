@@ -53,6 +53,10 @@ DRAG_ACTIONS: Tuple[str, ...] = (
     *DIRECT_TOOL_ACTIONS,
 )
 
+# Estado transitório de botão desvinculado via 2º clique (não persistido como ação no load)
+NONE_ACTION: str = "none"
+MOUSE_BUTTON_FIELDS: Tuple[str, ...] = ("left_drag", "right_drag", "middle_drag")
+
 # Ações válidas para gatilhos da roda do mouse
 WHEEL_ACTIONS: Tuple[str, ...] = (
     "scroll_slices",
@@ -155,10 +159,13 @@ class MouseNavigationConfig:
         return tuple(res)
 
     def with_button_action(self, field_name: str, action: str) -> "MouseNavigationConfig":
-        """Retorna nova configuração com `field_name` atribuído a `action` e perfil re-detectado."""
+        """Retorna nova configuração com `field_name` atribuído a `action` (ou `'none'`) e perfil re-detectado."""
         if field_name not in ("left_drag", "right_drag", "middle_drag", "shift_left_drag", "ctrl_left_drag"):
             return self
-        if action not in DRAG_ACTIONS:
+        if action == NONE_ACTION:
+            if field_name not in MOUSE_BUTTON_FIELDS:
+                return self
+        elif action not in DRAG_ACTIONS:
             return self
         dados = self.to_dict()
         dados[field_name] = action

@@ -17,10 +17,7 @@ from vtkmodules.vtkInteractionStyle import vtkInteractorStyleImage
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 from core.navigation_bindings import (
-    ACTION_TO_TOOL_NAME,
-    DIRECT_NAV_ACTIONS,
-    MouseNavigationConfig,
-    preset_config,
+    ACTION_TO_TOOL_NAME, DIRECT_NAV_ACTIONS, NONE_ACTION, MouseNavigationConfig, preset_config,
 )
 from core.protocols import CoordenadorNavegacaoProtocol, InteractorProtocol, ScrollSyncHostProtocol
 from navegacao.acoes_diretas_2d import (
@@ -30,7 +27,8 @@ from navegacao.acoes_diretas_2d import (
 from navegacao.disseccao_3d import criar_overlay_bisturi_2d as _criar_overlay_bisturi_2d
 from navegacao.filtro_eventos_3d import FiltroEventosDicom3D  # noqa: F401 (re-export)
 from navegacao.interacao_atlas_2d import (
-    atualizar_hover_atlas_2d, limpar_hover_atlas_2d, tratar_press_alt_atlas, tratar_release_alt_atlas,
+    atualizar_hover_atlas_2d, finalizar_botao_desativado, iniciar_botao_desativado,
+    limpar_hover_atlas_2d, tratar_press_alt_atlas, tratar_release_alt_atlas,
 )
 
 if TYPE_CHECKING:
@@ -121,6 +119,7 @@ class FiltroEventosDicom(QObject):
         self._ultimo_hover_hud_ts: float = 0.0
         self._ultimo_hover_atlas_ts: float = 0.0
         self._atlas_alt_click_ativo: bool = False
+        self._botao_desativado_ativo: Optional[Qt.MouseButton] = None
 
         self._acao_direta_ativa: Optional[str] = None
         self._botao_acao_direta: Optional[Qt.MouseButton] = None
@@ -207,6 +206,7 @@ class FiltroEventosDicom(QObject):
         self._ferramenta_botao_ativa = None
         self._arraste_confirmado = False
         self._atlas_alt_click_ativo = False
+        self._botao_desativado_ativo = None
         self._stack_scroll_acum_px = 0.0
 
     def _cursor_padrao_ferramenta(self) -> Qt.CursorShape:
@@ -353,6 +353,9 @@ class FiltroEventosDicom(QObject):
                         return True
                     mods = ev.modifiers() if hasattr(ev, "modifiers") else Qt.KeyboardModifier.NoModifier
                     acao = cfg.resolve_drag_action(ev.button(), mods)
+                    if acao == NONE_ACTION:
+                        iniciar_botao_desativado(self, ev)
+                        return True
                     if acao in DIRECT_NAV_ACTIONS:
                         iniciar_acao_direta_2d(self, ev, cfg, acao)
                         return True
@@ -373,6 +376,8 @@ class FiltroEventosDicom(QObject):
                         return True
                     if ev.buttons() == Qt.MouseButton.NoButton:
                         atualizar_hover_atlas_2d(self, float(ev.position().x()), float(ev.position().y()))
+                    if self._botao_desativado_ativo is not None:
+                        return True
                     if self._acao_direta_ativa is not None:
                         mover_acao_direta_2d(self, ev, cfg)
                         return True
@@ -388,6 +393,8 @@ class FiltroEventosDicom(QObject):
 
                 elif ev_type == QEvent.Type.MouseButtonRelease:
                     if tratar_release_alt_atlas(self, ev):
+                        return True
+                    if finalizar_botao_desativado(self, ev):
                         return True
                     if self._acao_direta_ativa is not None and (ev.button() == self._botao_acao_direta or ev.buttons() == Qt.MouseButton.NoButton):
                         finalizar_acao_direta_2d(self, ev)

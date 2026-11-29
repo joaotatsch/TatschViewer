@@ -45,6 +45,7 @@ _CURTO_DRAG_PT: Dict[str, str] = {
     "elipse": "Elipse",
     "bisturi": "Bisturi",
     "semente": "Semente",
+    "none": "Nenhum",
 }
 
 _CURTO_DRAG_EN: Dict[str, str] = {
@@ -59,6 +60,7 @@ _CURTO_DRAG_EN: Dict[str, str] = {
     "elipse": "Ellipse",
     "bisturi": "Scalpel",
     "semente": "Seed",
+    "none": "None",
 }
 
 _QSS_POPOVER_MOUSE = """

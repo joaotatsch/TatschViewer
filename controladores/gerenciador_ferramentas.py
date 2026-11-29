@@ -21,6 +21,7 @@ from controladores.presets_e_camera import (
 )
 from core.navigation_bindings import (
     DIRECT_TOOL_ACTIONS,
+    NONE_ACTION,
     TOOL_NAME_TO_ACTION,
     MouseNavigationConfig,
 )
@@ -49,6 +50,29 @@ def _atualizar_left_drag_sem_persistir(store: ViewerStore, acao: str) -> None:
     atual = store.get_navigation_config()
     if atual.left_drag != acao:
         store.set_navigation_config(atual.with_button_action("left_drag", acao), persist=False)
+
+
+def _ferramenta_permanece_vinculada(cfg: MouseNavigationConfig, active_tool: str, tool_name: str) -> bool:
+    acao = TOOL_NAME_TO_ACTION.get(tool_name, "")
+    if not acao:
+        return False
+    return cfg.has_direct_tool_action(acao) or (cfg.has_active_tool_binding() and active_tool == tool_name)
+
+
+def _desativar_modos_sem_vinculo(gf: "GerenciadorFerramentas") -> None:
+    """Desliga Mira/Reslice/Régua/Elipse cujo último botão foi desvinculado (preserva medições concluídas)."""
+    cfg = gf.store.get_navigation_config()
+    if gf.store.active_tool in TOOL_NAME_TO_ACTION and not _ferramenta_permanece_vinculada(cfg, gf.store.active_tool, gf.store.active_tool):
+        gf.store.set_active_tool("Normal")
+    coord_nav = getattr(gf.main_window, "coordenador_navegacao", None)
+    if coord_nav is not None:
+        for filtro in (getattr(coord_nav, "filtros_eventos", {}) or {}).values():
+            if hasattr(filtro, "modo_crosshair") and filtro.modo_crosshair and not _ferramenta_permanece_vinculada(cfg, gf.store.active_tool, "Crosshair"):
+                filtro.modo_crosshair = False
+            ferr = getattr(filtro, "ferramenta_ativa", "Normal")
+            if ferr in TOOL_NAME_TO_ACTION and not _ferramenta_permanece_vinculada(cfg, gf.store.active_tool, ferr):
+                filtro.ferramenta_ativa = "Normal"
+    gf._on_store_navigation_config_changed(cfg)
 
 
 class GerenciadorFerramentas:
@@ -143,7 +167,12 @@ class GerenciadorFerramentas:
                 _atualizar_left_drag_sem_persistir(self.store, alvo)
 
     def on_radiant_binding_applied(self, campo: str, action_id: str) -> None:
-        """Sincroniza estado de ferramentas ao atribuir ação diretamente em um botão da toolbar."""
+        """Sincroniza estado de ferramentas ao atribuir ou desvincular ação na toolbar."""
+        if action_id == NONE_ACTION:
+            if campo == "left_drag":
+                self._left_drag_salvo_antes_ferramenta = None
+            _desativar_modos_sem_vinculo(self)
+            return
         if campo != "left_drag":
             return
         self._left_drag_salvo_antes_ferramenta = None

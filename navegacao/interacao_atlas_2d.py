@@ -160,3 +160,30 @@ def tratar_release_alt_atlas(filtro: Any, ev: Any) -> bool:
     if math.hypot(rx - px, ry - py) <= _LIMIAR_ALT_TAP_PX:
         tentar_clique_atlas_2d(filtro, rx, ry)
     return True
+
+
+def iniciar_botao_desativado(filtro: Any, ev: Any) -> None:
+    """Captura botão em `'none'` com cursor neutro (sem iniciar W/L, Zoom, Pan ou medição)."""
+    filtro._botao_desativado_ativo = ev.button()
+    filtro._press_pos_xy = (float(ev.position().x()), float(ev.position().y()))
+    inter = getattr(filtro, "interactor", None)
+    if inter is not None:
+        inter.setCursor(Qt.CursorShape.ArrowCursor)
+
+
+def finalizar_botao_desativado(filtro: Any, ev: Any) -> bool:
+    """Consome release de botão em `'none'`, preservando `atlas_pick` no clique curto esquerdo."""
+    btn_ativo = getattr(filtro, "_botao_desativado_ativo", None)
+    if btn_ativo is None:
+        return False
+    if ev.button() != btn_ativo and ev.buttons() != Qt.MouseButton.NoButton:
+        return False
+    filtro._botao_desativado_ativo = None
+    rx, ry = float(ev.position().x()), float(ev.position().y())
+    px, py = getattr(filtro, "_press_pos_xy", (rx, ry))
+    if btn_ativo == Qt.MouseButton.LeftButton and math.hypot(rx - px, ry - py) <= _LIMIAR_TAP_ATLAS_PX:
+        tentar_clique_atlas_2d(filtro, rx, ry)
+    inter = getattr(filtro, "interactor", None)
+    if inter is not None:
+        inter.setCursor(filtro._cursor_padrao_ferramenta() if hasattr(filtro, "_cursor_padrao_ferramenta") else Qt.CursorShape.ArrowCursor)
+    return True
