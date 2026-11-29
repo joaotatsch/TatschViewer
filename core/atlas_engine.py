@@ -28,6 +28,7 @@ from core.atlas_mni_builder import (
     MNI_SPACING_MM,
     carregar_mascaras_mni152,
 )
+from core.atlas_picking import amostrar_mascara_grade_ras, volume_geometry_para_vtk_ras
 from core.atlas_visual import filtrar_hemisferio_mni
 
 
@@ -376,16 +377,52 @@ class AtlasEngine:
         self,
         world_ras: Sequence[float],
         layer_id: str = LAYER_NEURO_PENFIELD,
+        *,
+        plane_normal: Optional[Sequence[float]] = None,
+        tolerance_mm: float = 2.5,
     ) -> Optional[AtlasHitResult]:
         w_t = (float(world_ras[0]), float(world_ras[1]), float(world_ras[2]))
-        if self._anatomical_reg is not None and hasattr(self._anatomical_reg, "transform_patient_ras_to_mni_ras"):
-            rl, ap, si = self._manual_offsets_ras
-            mni_xyz = self._anatomical_reg.transform_patient_ras_to_mni_ras(
-                w_t, offset_rl_mm=rl, offset_ap_mm=ap, offset_si_mm=si,
+        reg_anat = self._anatomical_reg
+        if reg_anat is not None and hasattr(reg_anat, "get_or_project_mask") and getattr(reg_anat, "patient_geometry", None) is not None:
+            proj_mask = reg_anat.get_or_project_mask(layer_id, self.obter_mascara_camada(layer_id))
+            orig_ras, spacing, dir_vtk = volume_geometry_para_vtk_ras(reg_anat.patient_geometry)
+            label_id, matched_w = amostrar_mascara_grade_ras(
+                proj_mask, w_t, origin_ras=orig_ras, spacing=spacing, direction_vtk=dir_vtk,
+                manual_offsets_ras=self._manual_offsets_ras, tolerance_mm=tolerance_mm, plane_normal=plane_normal,
             )
+            if label_id == 0:
+                return None
+            rl, ap, si = self._manual_offsets_ras
+            mni_xyz = reg_anat.transform_patient_ras_to_mni_ras(matched_w, offset_rl_mm=rl, offset_ap_mm=ap, offset_si_mm=si)
+        elif reg_anat is not None and hasattr(reg_anat, "transform_patient_ras_to_mni_ras"):
+            rl, ap, si = self._manual_offsets_ras
+            mni_raw = reg_anat.transform_patient_ras_to_mni_ras(w_t, offset_rl_mm=rl, offset_ap_mm=ap, offset_si_mm=si)
+            label_id, mni_xyz = amostrar_mascara_grade_ras(
+                self.obter_mascara_camada(layer_id), mni_raw, origin_ras=MNI_ORIGIN_RAS, spacing=MNI_SPACING_MM,
+                tolerance_mm=tolerance_mm, plane_normal=plane_normal,
+            )
+            if label_id == 0:
+                return None
         else:
-            mni_xyz = self._registration.world_to_mni(w_t)
-        return self.consultar_mni(mni_xyz, layer_id=layer_id, world_ras_mm=w_t)
+            orig_ras, spacing = self._registration.overlay_origin_and_spacing_ras()
+            label_id, matched_w = amostrar_mascara_grade_ras(
+                self.obter_mascara_camada(layer_id), w_t, origin_ras=orig_ras, spacing=spacing,
+                tolerance_mm=tolerance_mm, plane_normal=plane_normal,
+            )
+            if label_id == 0:
+                return None
+            mni_xyz = self._registration.world_to_mni(matched_w)
+
+        info = get_structure_info(layer_id, label_id)
+        if info is None:
+            return None
+        mx, my, mz = float(mni_xyz[0]), float(mni_xyz[1]), float(mni_xyz[2])
+        return AtlasHitResult(
+            structure=info,
+            hemisphere=_rotulo_hemisferio(mx, info.bilateral),
+            mni_mm=(round(mx, 1), round(my, 1), round(mz, 1)),
+            world_ras_mm=w_t,
+        )
 
     def obter_centro_mundo_estrutura(
         self,

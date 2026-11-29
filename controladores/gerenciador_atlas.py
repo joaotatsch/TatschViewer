@@ -27,6 +27,7 @@ from controladores.atlas_controller_helpers import (
     focar_planos_no_centro,
     garantir_motor_atlas,
     iniciar_registro_anatomico_async,
+    obter_normal_plano_visao,
     renderizar_visiveis,
 )
 from core.atlas_catalog import (
@@ -292,7 +293,8 @@ class GerenciadorAtlas(QObject):
             return None
         txt = ""
         if wx is not None and wy is not None and wz is not None:
-            hit = self._engine.consultar_ponto_mundo((wx, wy, wz), layer_id=self.layer_id)
+            normal = obter_normal_plano_visao(self.main_window, visao)
+            hit = self._engine.consultar_ponto_mundo((wx, wy, wz), layer_id=self.layer_id, plane_normal=normal)
             if hit is not None:
                 txt = f"[{hit.structure.code}] {hit.structure.name} · {hit.hemisphere}"
         if txt != self._ultimo_hover_txt:
@@ -304,7 +306,8 @@ class GerenciadorAtlas(QObject):
         if not self.ativo:
             return False
         eng = garantir_motor_atlas(self)
-        hit = eng.consultar_ponto_mundo((wx, wy, wz), layer_id=self.layer_id)
+        normal = obter_normal_plano_visao(self.main_window, visao)
+        hit = eng.consultar_ponto_mundo((wx, wy, wz), layer_id=self.layer_id, plane_normal=normal)
         sidebar = getattr(self.main_window, "atlas_sidebar", None)
         dock = getattr(self.main_window, "dock_atlas", None)
         if hit is None:

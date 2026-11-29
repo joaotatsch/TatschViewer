@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
 Testes automatizados do conflito de clique esquerdo vs navegação e hover do Atlas Educativo:
-1. Clique curto (`<= 4 px`) com `left_drag == "window_level"` (ou `"zoom"`) dispara `atlas_pick`
+1. Clique curto (`<= 6 px`) com `left_drag == "window_level"` (ou `"zoom"`) dispara `atlas_pick`
    e NÃO modifica W/L nem ParallelScale da câmera.
-2. Arraste (`> 4 px`) com `left_drag == "window_level"` modifica W/L normalmente e NÃO dispara `atlas_pick`.
+2. Arraste (`> 6 px`) com `left_drag == "window_level"` modifica W/L normalmente e NÃO dispara `atlas_pick`.
 3. `Alt + Clique Esquerdo` com `left_drag == "regua"` dispara `atlas_pick` sem acionar régua;
    clique normal sem `Alt` aciona régua sem disparar `atlas_pick`.
 4. Hover (`NoButton`) atualiza `lbl_hover_cursor` na sidebar sem alterar a estrutura fixada e limpa no `Leave`.
@@ -168,27 +168,27 @@ def _criar_cenario(qapp: QApplication) -> tuple[Any, CoordenadorNavegacao, Filtr
 
 
 def test_clique_curto_vs_arraste_wl_e_zoom_com_atlas_ativo(qapp: QApplication) -> None:
-    """Clique curto (`<= 4 px`) em W/L ou Zoom dispara `atlas_pick` sem alterar W/L nem Zoom; arraste (`> 4 px`) altera W/L e NÃO dispara pick."""
+    """Clique curto (`<= 6 px`) em W/L ou Zoom dispara `atlas_pick` sem alterar W/L nem Zoom; arraste (`> 6 px`) altera W/L e NÃO dispara pick."""
     host, coord, filtro, inter, picks = _criar_cenario(qapp)
     try:
-        # 1. left_drag == "window_level": tap de 3 px -> atlas_pick SIM, W/L intocado
+        # 1. left_drag == "window_level": tap de 5 px <= 6 px -> atlas_pick SIM, W/L intocado
         host.store.set_navigation_config(preset_config("radiant"), persist=False)
         prop = coord.navegador_2d.atores["Axial"].GetProperty()
         ww0, wl0 = float(prop.GetColorWindow()), float(prop.GetColorLevel())
 
         filtro.eventFilter(inter, _StubMouseEvent(QEvent.Type.MouseButtonPress, 200, 200))
-        filtro.eventFilter(inter, _StubMouseEvent(QEvent.Type.MouseMove, 202, 202))  # ~2.8 px <= 4 px
+        filtro.eventFilter(inter, _StubMouseEvent(QEvent.Type.MouseMove, 203, 204))  # 5.0 px <= 6 px
         assert float(prop.GetColorWindow()) == pytest.approx(ww0)
         assert float(prop.GetColorLevel()) == pytest.approx(wl0)
         filtro.eventFilter(
             inter,
-            _StubMouseEvent(QEvent.Type.MouseButtonRelease, 202, 202, Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton),
+            _StubMouseEvent(QEvent.Type.MouseButtonRelease, 203, 204, Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton),
         )
         assert len(picks) == 1
         assert float(prop.GetColorWindow()) == pytest.approx(ww0)
         assert float(prop.GetColorLevel()) == pytest.approx(wl0)
 
-        # 2. left_drag == "window_level": arraste > 4 px -> modifica W/L e NÃO dispara atlas_pick
+        # 2. left_drag == "window_level": arraste > 6 px -> modifica W/L e NÃO dispara atlas_pick
         picks.clear()
         filtro.eventFilter(inter, _StubMouseEvent(QEvent.Type.MouseButtonPress, 200, 200))
         filtro.eventFilter(inter, _StubMouseEvent(QEvent.Type.MouseMove, 224, 210))
@@ -262,7 +262,8 @@ def test_alt_clique_esquerdo_com_regua_e_hover_throttled(qapp: QApplication) -> 
         coord.navegador_2d.planos["Axial"].SetOrigin(0.0, 0.0, 8.0)
         disp = world_to_display_xy(inter.renderer, (-13.0, 12.0, 8.0))
         assert disp is not None
-        x_qt, y_qt = float(disp[0]), float(inter.height()) - float(disp[1])
+        rw_h = int(inter.render_window.GetSize()[1])
+        x_qt, y_qt = float(disp[0]), float(rw_h - 1) - float(disp[1])
         filtro._ultimo_hover_atlas_ts = 0.0
         filtro.eventFilter(
             inter,

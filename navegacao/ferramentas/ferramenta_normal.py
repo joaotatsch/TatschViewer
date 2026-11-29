@@ -19,7 +19,12 @@ from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 from ..ferramentas_base import FerramentaBase
 from ..hit_test_2d import display_to_plane_world, hit_test_medidas_2d, world_to_display_xy
-from ..interacao_atlas_2d import atlas_ativo_no_filtro, tentar_clique_atlas_2d
+from ..interacao_atlas_2d import (
+    atlas_ativo_no_filtro,
+    limiar_tap_atlas_px,
+    qt_para_vtk_display_xy,
+    tentar_clique_atlas_2d,
+)
 
 _VISOES_MPR = frozenset({"Axial", "Coronal", "Sagital"})
 
@@ -37,20 +42,19 @@ def _agendar_ou_renderizar(filtro: Any, render_window: Any) -> None:
 
 class FerramentaNormal(FerramentaBase):
     def _pos_mundo_no_plano(self, event: Any, filtro: Any, renderer: Any) -> Optional[tuple[float, float, float]]:
-        dpr = filtro.interactor.devicePixelRatioF()
-        x_vtk = event.position().x() * dpr
-        y_vtk = (filtro.interactor.height() - event.position().y()) * dpr
+        disp = qt_para_vtk_display_xy(filtro.interactor, event.position().x(), event.position().y())
         plano = filtro.navegador_2d.planos.get(filtro.nome_visao)
-        if plano is None:
+        if disp is None or plano is None:
             return None
-        return display_to_plane_world(renderer, x_vtk, y_vtk, plano.GetOrigin(), plano.GetNormal())
+        return display_to_plane_world(renderer, disp[0], disp[1], plano.GetOrigin(), plano.GetNormal())
 
     def on_mouse_press(self, event: Any, filtro: Any) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
             coord = getattr(filtro, "coordenador", None) or filtro.parent()
-            dpr = filtro.interactor.devicePixelRatioF()
-            x_vtk = event.position().x() * dpr
-            y_vtk = (filtro.interactor.height() - event.position().y()) * dpr
+            disp = qt_para_vtk_display_xy(filtro.interactor, event.position().x(), event.position().y())
+            if disp is None:
+                return False
+            x_vtk, y_vtk = disp
             renderer = filtro.interactor.GetRenderWindow().GetRenderers().GetFirstRenderer()
 
             # 1. Seleção analítica de medidas existentes (zero OpenGL PickProp!)
@@ -273,11 +277,11 @@ class FerramentaNormal(FerramentaBase):
                     filtro._renderizar_seguro()
             return True
 
-        # Guarda clique curto (<= 4 px) quando o Atlas está ativo: não altera W/L, Zoom nem Pan antes do arraste
+        # Guarda clique curto (<= 6 px) quando o Atlas está ativo: não altera W/L, Zoom nem Pan antes do arraste
         if any(getattr(filtro, f, False) for f in ("arrastando_janelamento", "arrastando_zoom", "arrastando_pan")):
             if not getattr(filtro, "_normal_drag_confirmado", True):
                 px, py = getattr(filtro, "_normal_press_xy", (0.0, 0.0))
-                if math.hypot(float(event.position().x()) - px, float(event.position().y()) - py) <= 4.0:
+                if math.hypot(float(event.position().x()) - px, float(event.position().y()) - py) <= limiar_tap_atlas_px():
                     return True
                 filtro._normal_drag_confirmado = True
                 filtro.ultimo_pos_x, filtro.ultimo_pos_y = px, py
@@ -402,7 +406,7 @@ class FerramentaNormal(FerramentaBase):
             px, py = getattr(filtro, "_normal_press_xy", (-1e9, -1e9))
             rx, ry = float(event.position().x()), float(event.position().y())
             drag_confirmado = getattr(filtro, "_normal_drag_confirmado", True)
-            if (not drag_confirmado or math.hypot(rx - px, ry - py) <= 4.0) and not getattr(filtro, "alvo_arraste", None):
+            if (not drag_confirmado or math.hypot(rx - px, ry - py) <= limiar_tap_atlas_px()) and not getattr(filtro, "alvo_arraste", None):
                 tentar_clique_atlas_2d(filtro, rx, ry)
             filtro._normal_drag_confirmado = False
             filtro.arrastando_janelamento = False

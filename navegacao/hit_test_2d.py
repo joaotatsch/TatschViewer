@@ -67,11 +67,19 @@ def display_to_plane_world(
             return None
         renderer.SetDisplayPoint(float(x_vtk), float(y_vtk), 0.0)
         renderer.DisplayToWorld()
-        wp = renderer.GetWorldPoint()
-        w = float(wp[3]) if len(wp) >= 4 and abs(float(wp[3])) > 1e-12 else 1.0
-        p0x, p0y, p0z = float(wp[0]) / w, float(wp[1]) / w, float(wp[2]) / w
+        wp0 = renderer.GetWorldPoint()
+        w0 = float(wp0[3]) if len(wp0) >= 4 and abs(float(wp0[3])) > 1e-12 else 1.0
+        p0x, p0y, p0z = float(wp0[0]) / w0, float(wp0[1]) / w0, float(wp0[2]) / w0
 
-        dx, dy, dz = cam.GetDirectionOfProjection()
+        renderer.SetDisplayPoint(float(x_vtk), float(y_vtk), 1.0)
+        renderer.DisplayToWorld()
+        wp1 = renderer.GetWorldPoint()
+        w1 = float(wp1[3]) if len(wp1) >= 4 and abs(float(wp1[3])) > 1e-12 else 1.0
+        p1x, p1y, p1z = float(wp1[0]) / w1, float(wp1[1]) / w1, float(wp1[2]) / w1
+
+        dx, dy, dz = p1x - p0x, p1y - p0y, p1z - p0z
+        if (dx * dx + dy * dy + dz * dz) < 1e-18:
+            dx, dy, dz = cam.GetDirectionOfProjection()
         nx, ny, nz = float(plane_normal[0]), float(plane_normal[1]), float(plane_normal[2])
         denom = dx * nx + dy * ny + dz * nz
         if abs(denom) < 1e-9:

@@ -39,6 +39,25 @@ def renderizar_visiveis(main_window: Any) -> None:
                 pass
 
 
+def obter_normal_plano_visao(main_window: Any, visao: str) -> Optional[Tuple[float, float, float]]:
+    """Retorna o vetor normal do plano da fatia exibida (Axial/Coronal/Sagital) para fallback no plano."""
+    coord_nav = getattr(main_window, "coordenador_navegacao", None)
+    nav2d = getattr(coord_nav, "navegador_2d", None) if coord_nav is not None else None
+    planos = getattr(nav2d, "planos", None) if nav2d is not None else None
+    if isinstance(planos, dict):
+        plano = planos.get(visao)
+        if plano is not None and hasattr(plano, "GetNormal"):
+            n = plano.GetNormal()
+            return (float(n[0]), float(n[1]), float(n[2]))
+    if visao == "Axial":
+        return (0.0, 0.0, 1.0)
+    if visao == "Coronal":
+        return (0.0, 1.0, 0.0)
+    if visao == "Sagital":
+        return (1.0, 0.0, 0.0)
+    return None
+
+
 def atualizar_hover_sidebar(main_window: Any, texto: str) -> None:
     sidebar = getattr(main_window, "atlas_sidebar", None)
     if sidebar is not None and hasattr(sidebar, "atualizar_hover_cursor"):
@@ -250,10 +269,9 @@ class AtlasAspectsCoordinator:
     def tratar_clique_hit(self, hit: Any) -> None:
         if hit.structure.layer_id != LAYER_ASPECTS:
             return
-        if hit.hemisphere != self.state.hemisphere_label:
-            return
-        self.state.toggle_region(hit.structure.code)
-        self.sincronizar_sidebar()
+        if hit.hemisphere == self.state.hemisphere_label:
+            self.state.toggle_region(hit.structure.code)
+            self.sincronizar_sidebar()
         if self._ga._overlay is not None:
             self._ga._overlay.atualizar_aparencia(
                 selected_label=self._ga._selected_label,

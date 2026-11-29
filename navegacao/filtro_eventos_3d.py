@@ -142,25 +142,31 @@ class FiltroEventosDicom3D(QObject):
                         self.arrastando_bisturi = False
                         return True
                     if ev.button() == Qt.MouseButton.LeftButton and self._atlas_press_xy is not None:
+                        from navegacao.interacao_atlas_2d import limiar_tap_atlas_px, qt_para_vtk_display_xy
+
                         px, py = self._atlas_press_xy
                         self._atlas_press_xy = None
                         rx, ry = float(ev.position().x()), float(ev.position().y())
-                        if math.hypot(rx - px, ry - py) < 4.0:
+                        if math.hypot(rx - px, ry - py) <= limiar_tap_atlas_px():
                             coord_3d = self.coordenador or self.parent()
                             win = getattr(coord_3d, "viewer_host", None)
                             ga = getattr(win, "gerenciador_atlas", None)
-                            if ga is not None and getattr(ga, "ativo", False):
+                            if (
+                                ga is not None
+                                and getattr(ga, "ativo", False) is True
+                                and getattr(ga, "overlay_visivel", True) is not False
+                                and getattr(ga, "_piscar_oculto", False) is not True
+                            ):
                                 from navegacao.atlas_overlay import pick_world_3d
 
-                                dpr = float(self.interactor.devicePixelRatioF())
-                                x_vtk = rx * dpr
-                                y_vtk = (float(self.interactor.height()) - ry) * dpr
-                                vol = getattr(self.navegador_3d, "volume_ativo", None)
-                                fb = tuple(float(v) for v in vol.GetBounds()) if (vol is not None and hasattr(vol, "GetBounds")) else None
-                                fb_t = (fb[0], fb[1], fb[2], fb[3], fb[4], fb[5]) if (fb is not None and len(fb) == 6) else None
-                                hit_w = pick_world_3d(self.interactor, x_vtk, y_vtk, fallback_bounds=fb_t)
-                                if hit_w is not None:
-                                    ga.on_clique_mundo(hit_w[0], hit_w[1], hit_w[2], visao="3D")
+                                disp = qt_para_vtk_display_xy(self.interactor, rx, ry)
+                                if disp is not None:
+                                    vol = getattr(self.navegador_3d, "volume_ativo", None)
+                                    fb = tuple(float(v) for v in vol.GetBounds()) if (vol is not None and hasattr(vol, "GetBounds")) else None
+                                    fb_t = (fb[0], fb[1], fb[2], fb[3], fb[4], fb[5]) if (fb is not None and len(fb) == 6) else None
+                                    hit_w = pick_world_3d(self.interactor, disp[0], disp[1], fallback_bounds=fb_t)
+                                    if hit_w is not None:
+                                        ga.on_clique_mundo(hit_w[0], hit_w[1], hit_w[2], visao="3D")
         except Exception:
             logger.exception("Erro no filtro de eventos 3D")
             return False

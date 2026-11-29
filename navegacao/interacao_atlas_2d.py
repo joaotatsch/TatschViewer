@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """
 Helpers de interação 2D para o Atlas Educativo (`navegacao/interacao_atlas_2d.py`):
-- Distinção limpa entre clique curto (`<= 4 px`) e arraste (`> 4 px`) no botão esquerdo.
+- Distinção limpa entre clique curto (`<= 6 px`) e arraste (`> 6 px`) no botão esquerdo.
+- Conversão unificada HiDPI (`Qt -> VTK display`) compartilhada por clique e hover.
 - Suporte a `Alt + Clique Esquerdo` quando ferramentas geométricas/pontuais estiverem ativas.
 - Hover throttled puramente em CPU (`display_to_plane_world`, sem render VTK).
 """
@@ -16,19 +17,51 @@ from PyQt6.QtCore import Qt
 from core.navigation_bindings import MouseNavigationConfig
 from navegacao.hit_test_2d import display_to_plane_world
 
-_LIMIAR_TAP_ATLAS_PX: float = 4.0
+_LIMIAR_TAP_ATLAS_PX: float = 6.0
 _LIMIAR_ALT_TAP_PX: float = 6.0
 
 
+def limiar_tap_atlas_px() -> float:
+    """Retorna o deslocamento máximo em pixels lógicos considerado clique curto (*tap*)."""
+    return _LIMIAR_TAP_ATLAS_PX
+
+
+def qt_para_vtk_display_xy(interactor: Any, x_qt: float, y_qt: float) -> Optional[Tuple[float, float]]:
+    """Converte posição Qt `(x_qt, y_qt)` para coordenadas físicas de display VTK `(vtk_x, vtk_y)`."""
+    if interactor is None:
+        return None
+    dpr_raw = float(interactor.devicePixelRatioF()) if hasattr(interactor, "devicePixelRatioF") else 1.0
+    dpr = dpr_raw if dpr_raw > 0.0 else 1.0
+    rw = interactor.GetRenderWindow() if hasattr(interactor, "GetRenderWindow") else None
+    rw_h = 0
+    if rw is not None and hasattr(rw, "GetSize"):
+        try:
+            sz = rw.GetSize()
+            if sz and int(sz[1]) > 0:
+                rw_h = int(sz[1])
+        except Exception:
+            rw_h = 0
+    if rw_h <= 0 and hasattr(interactor, "height"):
+        rw_h = int(round(float(interactor.height()) * dpr))
+    if rw_h <= 0:
+        return None
+    return (float(x_qt) * dpr, float(rw_h - 1) - float(y_qt) * dpr)
+
+
 def atlas_ativo_no_filtro(filtro: Any) -> bool:
-    """Retorna `True` quando o modo Atlas Educativo está ativo na janela principal."""
+    """Retorna `True` quando o Atlas Educativo está ativo e o overlay está visível na tela."""
     win = filtro._obter_viewer_host() if hasattr(filtro, "_obter_viewer_host") else None
     ga = getattr(win, "gerenciador_atlas", None)
-    return bool(ga is not None and getattr(ga, "ativo", False) is True)
+    return bool(
+        ga is not None
+        and getattr(ga, "ativo", False) is True
+        and getattr(ga, "overlay_visivel", True) is not False
+        and getattr(ga, "_piscar_oculto", False) is not True
+    )
 
 
 def limiar_arraste_atlas_px(filtro: Any, cfg: MouseNavigationConfig) -> float:
-    """Garante limiar mínimo de 4 px para distinguir clique curto vs arraste com Atlas ativo."""
+    """Garante limiar mínimo de 6 px para distinguir clique curto vs arraste com Atlas visível."""
     base = float(getattr(cfg, "drag_threshold_px", 4))
     return max(_LIMIAR_TAP_ATLAS_PX, base) if atlas_ativo_no_filtro(filtro) else base
 
@@ -47,10 +80,10 @@ def resolver_mundo_no_plano_2d(
     plano = filtro.navegador_2d.planos.get(filtro.nome_visao) if getattr(filtro, "navegador_2d", None) else None
     if renderer is None or plano is None:
         return None
-    dpr = float(inter.devicePixelRatioF())
-    x_vtk = float(x_qt) * dpr
-    y_vtk = (float(inter.height()) - float(y_qt)) * dpr
-    return display_to_plane_world(renderer, x_vtk, y_vtk, plano.GetOrigin(), plano.GetNormal())
+    disp = qt_para_vtk_display_xy(inter, x_qt, y_qt)
+    if disp is None:
+        return None
+    return display_to_plane_world(renderer, disp[0], disp[1], plano.GetOrigin(), plano.GetNormal())
 
 
 def tentar_clique_atlas_2d(filtro: Any, x_qt: float, y_qt: float) -> bool:

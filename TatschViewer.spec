@@ -122,6 +122,7 @@ HIDDEN_IMPORTS = [
     'core.atlas_catalog_deficits',
     'core.atlas_engine',
     'core.atlas_mni_builder',
+    'core.atlas_picking',
     'core.atlas_visual',
     'core.auto_windowing',
     'core.gpu_probe',
