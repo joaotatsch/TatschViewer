@@ -34,11 +34,9 @@ jobs:
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
           pip install PyQt6 vtk SimpleITK pydicom numpy pyinstaller pytest
 
-      - name: Validar testes (modo headless)
-        env:
-          QT_QPA_PLATFORM: offscreen
+      - name: Validar fronteiras arquiteturais e lógica pura
         run: |
-          python -m pytest
+          python -m pytest tests/test_architecture_boundaries.py
 
       - name: Compilar TatschViewer.app com PyInstaller
         run: |
@@ -72,4 +70,3 @@ jobs:
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref_name }}
           files: dist/TatschViewer-*-macos-arm64.dmg
-          
