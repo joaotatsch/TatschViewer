@@ -28,6 +28,7 @@ from core.atlas_mni_builder import (
     MNI_SPACING_MM,
     carregar_mascaras_mni152,
 )
+from core.atlas_visual import filtrar_hemisferio_mni
 
 
 @dataclass(frozen=True)
@@ -274,12 +275,20 @@ class AtlasEngine:
         masks = self._garantir_mascaras()
         return masks.get(layer_id, masks[LAYER_NEURO_PENFIELD])
 
-    def obter_mascara_e_geometria_overlay(self, layer_id: str) -> Tuple[np.ndarray, Optional[Any], Tuple[float, float, float]]:
+    def obter_mascara_e_geometria_overlay(
+        self, layer_id: str, *, hemisphere_filter: Optional[str] = None,
+    ) -> Tuple[np.ndarray, Optional[Any], Tuple[float, float, float]]:
         """Devolve `(mask_uint8, patient_geometry_ou_None, (rl, ap, si))` conforme o modo ativo."""
         mni_mask = self.obter_mascara_camada(layer_id)
         if self._anatomical_reg is not None and hasattr(self._anatomical_reg, "get_or_project_mask"):
-            proj = self._anatomical_reg.get_or_project_mask(layer_id, mni_mask)
-            return proj, self._anatomical_reg.patient_geometry, self._manual_offsets_ras
+            full_proj = self._anatomical_reg.get_or_project_mask(layer_id, mni_mask)
+            if hemisphere_filter in ("left", "right"):
+                hemi_mask = filtrar_hemisferio_mni(mni_mask, hemisphere_filter)
+                proj_hemi = self._anatomical_reg.get_or_project_mask(f"{layer_id}_hemi_{hemisphere_filter}", hemi_mask)
+                return proj_hemi, self._anatomical_reg.patient_geometry, self._manual_offsets_ras
+            return full_proj, self._anatomical_reg.patient_geometry, self._manual_offsets_ras
+        if hemisphere_filter in ("left", "right"):
+            return filtrar_hemisferio_mni(mni_mask, hemisphere_filter), None, (0.0, 0.0, 0.0)
         return mni_mask, None, (0.0, 0.0, 0.0)
 
     def registrar_volume(

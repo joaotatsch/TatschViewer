@@ -59,6 +59,7 @@ class FiltroTeclado(QObject):
         self.store: ViewerStore = store if store is not None else (
             store_attr if isinstance(store_attr, ViewerStore) else ViewerStore()
         )
+        self._atlas_space_peek: bool = False
 
     def _navegar_fatias_teclado(self, incremento: int, step: int) -> bool:
         try:
@@ -167,7 +168,16 @@ class FiltroTeclado(QObject):
                             except Exception:
                                 pass
 
-        # 3. Atalhos clínicos de teclado (com guarda de foco em widgets de texto)
+        # 3. Soltar Espaço restaura overlay do Atlas após piscar imagem pura
+        if ev.type() == QEvent.Type.KeyRelease:
+            if self._atlas_space_peek and ev.key() == Qt.Key.Key_Space and not ev.isAutoRepeat():
+                self._atlas_space_peek = False
+                ga = getattr(self.main_window, "gerenciador_atlas", None)
+                if ga is not None and hasattr(ga, "definir_piscar_temporario"):
+                    ga.definir_piscar_temporario(False)
+                return True
+
+        # 4. Atalhos clínicos de teclado (com guarda de foco em widgets de texto)
         if ev.type() == QEvent.Type.KeyPress:
             if _widget_em_edicao_texto():
                 return False
@@ -180,6 +190,9 @@ class FiltroTeclado(QObject):
             key = ev.key()
             mods = ev.modifiers()
             sem_ctrl_alt = not (mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier))
+
+            if key == Qt.Key.Key_Space and self._atlas_space_peek:
+                return True
 
             # Navegação de fatias: ↑/↓ (1 ou 3 fatias) e PageUp/PageDown (10 fatias)
             if key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
@@ -200,6 +213,8 @@ class FiltroTeclado(QObject):
 
             gf = getattr(self.main_window, "gerenciador_ferramentas", None)
             gl = getattr(self.main_window, "gerenciador_layouts", None)
+            ga = getattr(self.main_window, "gerenciador_atlas", None)
+            atlas_ativo = ga is not None and getattr(ga, "ativo", False) is True
 
             # Esc: cancelar ferramenta modal ativa
             if key == Qt.Key.Key_Escape:
@@ -277,15 +292,24 @@ class FiltroTeclado(QObject):
                 gl.aplicar_visibilidade_overlays(not atual)
                 return True
 
+            # A: Alternar visibilidade do overlay do Atlas quando aberto
+            if key == Qt.Key.Key_A and atlas_ativo and ga is not None and hasattr(ga, "definir_visibilidade_overlay"):
+                ga.definir_visibilidade_overlay(None)
+                return True
+
             # R / Shift+R: Reset câmera do viewport ativo / Reset geral
             if key == Qt.Key.Key_R and gf is not None:
                 reset_geral = bool(mods & Qt.KeyboardModifier.ShiftModifier)
                 gf.resetar_camera_ativo(reset_geral=reset_geral)
                 return True
 
-            # Space: Maximizar / restaurar viewport ativo
-            if key == Qt.Key.Key_Space and gl is not None:
-                if gl.alternar_maximizacao_ativo():
+            # Space: Segurar para piscar imagem pura quando Atlas está aberto, senão maximizar viewport
+            if key == Qt.Key.Key_Space:
+                if atlas_ativo and ga is not None and hasattr(ga, "definir_piscar_temporario"):
+                    self._atlas_space_peek = True
+                    ga.definir_piscar_temporario(True)
+                    return True
+                if gl is not None and gl.alternar_maximizacao_ativo():
                     return True
 
             # Tab: Recolher / expandir painel lateral (Study Browser)

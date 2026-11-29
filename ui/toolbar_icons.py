@@ -33,7 +33,7 @@ def _resolver_caminho_icone(nome_arquivo: str) -> Optional[str]:
     return None
 
 
-def _render_svg_file(svg_filename: str, size: int = 40) -> Optional[QIcon]:
+def _render_svg_file(svg_filename: str, size: int = 44) -> Optional[QIcon]:
     """Renderiza um ícone SVG real em pixmap HiDPI 2x via `QtSvg`, com fallback seguro."""
     caminho = _resolver_caminho_icone(svg_filename)
     if not caminho:
@@ -55,7 +55,7 @@ def _render_svg_file(svg_filename: str, size: int = 40) -> Optional[QIcon]:
         return None
 
 
-def _render_icon(draw_fn: Callable[[QPainter, QColor, QColor], None], size: int = 40) -> QIcon:
+def _render_icon(draw_fn: Callable[[QPainter, QColor, QColor], None], size: int = 44) -> QIcon:
     pix = QPixmap(size, size)
     pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)
@@ -322,36 +322,53 @@ def _draw_mouse_right(p: QPainter, fg: QColor, _accent: QColor) -> None:
     _draw_mouse_button(p, fg, QColor("#f59e0b"), "right")
 
 
-def _draw_atlas(p: QPainter, fg: QColor, accent: QColor) -> None:
-    # Encéfalo estilizado em 2 hemisférios com sulcos + destaque de território vascular
-    p.setPen(_pen(fg, 1.7))
-    p.setBrush(QBrush(QColor(0, 168, 255, 42)))
-    left_hemi = QPainterPath()
-    left_hemi.moveTo(11.4, 4.4)
-    left_hemi.cubicTo(6.2, 4.0, 3.8, 7.6, 4.4, 12.2)
-    left_hemi.cubicTo(4.0, 16.6, 6.8, 19.8, 11.4, 19.2)
-    left_hemi.closeSubpath()
-    p.drawPath(left_hemi)
+def _draw_atlas(p: QPainter, _fg: QColor, _accent: QColor) -> None:
+    # Fallback colorido multi-lobo em caso de ausência do SVG
+    lobos = [
+        ("#38bdf8", QRectF(4.0, 5.0, 8.0, 8.5)),
+        ("#a855f7", QRectF(11.5, 4.5, 8.5, 7.5)),
+        ("#f59e0b", QRectF(4.8, 12.2, 8.8, 6.2)),
+        ("#10b981", QRectF(13.0, 11.2, 7.2, 6.4)),
+        ("#f43f5e", QRectF(11.8, 16.6, 6.2, 4.4)),
+    ]
+    p.setPen(_pen(QColor("#0f172a"), 1.2))
+    for cor, rect in lobos:
+        p.setBrush(QBrush(QColor(cor)))
+        p.drawRoundedRect(rect, 3.0, 3.0)
 
+
+def _draw_eye(p: QPainter, fg: QColor, accent: QColor) -> None:
+    p.setPen(_pen(fg, 1.8))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    right_hemi = QPainterPath()
-    right_hemi.moveTo(12.6, 4.4)
-    right_hemi.cubicTo(17.8, 4.0, 20.2, 7.6, 19.6, 12.2)
-    right_hemi.cubicTo(20.0, 16.6, 17.2, 19.8, 12.6, 19.2)
-    right_hemi.closeSubpath()
-    p.drawPath(right_hemi)
+    path = QPainterPath()
+    path.moveTo(2.8, 12.0)
+    path.quadTo(12.0, 4.2, 21.2, 12.0)
+    path.quadTo(12.0, 19.8, 2.8, 12.0)
+    p.drawPath(path)
+    p.setPen(_pen(accent, 1.8))
+    p.setBrush(QBrush(accent))
+    p.drawEllipse(QPointF(12.0, 12.0), 2.8, 2.8)
 
-    p.setPen(_pen(accent, 1.5))
-    p.drawArc(QRectF(5.8, 7.2, 4.4, 4.2), 20 * 16, 180 * 16)
-    p.drawArc(QRectF(13.8, 11.8, 4.2, 4.2), 190 * 16, 160 * 16)
-    p.drawPoint(QPointF(8.2, 14.5))
+
+def _draw_eye_off(p: QPainter, fg: QColor, _accent: QColor) -> None:
+    p.setPen(_pen(QColor("#94a3b8"), 1.8))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    path = QPainterPath()
+    path.moveTo(2.8, 12.0)
+    path.quadTo(12.0, 4.2, 21.2, 12.0)
+    path.quadTo(12.0, 19.8, 2.8, 12.0)
+    p.drawPath(path)
+    p.setPen(_pen(QColor("#f43f5e"), 2.0))
+    p.drawLine(QPointF(4.2, 19.5), QPointF(19.8, 4.5))
 
 
 _SVG_FILES: Dict[str, str] = {
     "mouse_left": "mouse_left.svg",
     "mouse_middle": "mouse_middle.svg",
     "mouse_right": "mouse_right.svg",
+    "atlas": "atlas_brain.svg",
 }
+_SVG_SIZES: Dict[str, int] = {"atlas": 64}
 
 _DRAWERS: Dict[str, Callable[[QPainter, QColor, QColor], None]] = {
     "open": _draw_open,
@@ -374,6 +391,8 @@ _DRAWERS: Dict[str, Callable[[QPainter, QColor, QColor], None]] = {
     "mouse_middle": _draw_mouse_middle,
     "mouse_right": _draw_mouse_right,
     "atlas": _draw_atlas,
+    "eye": _draw_eye,
+    "eye_off": _draw_eye_off,
 }
 
 
@@ -411,14 +430,15 @@ def obter_svg_renderer_toolbar(nome: str) -> Optional[Any]:
 def obter_icone_toolbar(nome: str) -> QIcon:
     """Retorna um `QIcon` vetorial nítido e cacheado (SVG quando disponível, com fallback QPainter)."""
     if nome not in _ICON_CACHE:
+        sz = _SVG_SIZES.get(nome, 44)
         svg_name = _SVG_FILES.get(nome)
         if svg_name is not None:
-            svg_icon = _render_svg_file(svg_name)
+            svg_icon = _render_svg_file(svg_name, size=sz)
             if svg_icon is not None and not svg_icon.isNull():
                 _ICON_CACHE[nome] = svg_icon
                 return _ICON_CACHE[nome]
         drawer = _DRAWERS.get(nome)
         if drawer is None:
             return QIcon()
-        _ICON_CACHE[nome] = _render_icon(drawer)
+        _ICON_CACHE[nome] = _render_icon(drawer, size=sz)
     return _ICON_CACHE[nome]

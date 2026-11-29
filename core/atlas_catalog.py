@@ -13,12 +13,17 @@ Camadas incluídas:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
+
+from core.atlas_catalog_deficits import TYPICAL_DEFICITS
 
 LAYER_NEURO_PENFIELD: str = "neuro_penfield"
 LAYER_ASPECTS: str = "aspects"
 LAYER_ARTERIAL: str = "arterial"
+
+DISPLAY_MODE_FILLED: str = "filled"
+DISPLAY_MODE_CONTOUR: str = "contour"
 
 
 @dataclass(frozen=True)
@@ -43,6 +48,7 @@ class AtlasStructureInfo:
     mni_centroid_mm: Tuple[float, float, float]
     penfield_zone: str = ""
     bilateral: bool = True
+    typical_deficit: str = ""
 
 
 ATLAS_LAYERS: Tuple[AtlasLayerMeta, ...] = (
@@ -330,6 +336,17 @@ _ARTERIAL_ITEMS: Tuple[AtlasStructureInfo, ...] = (
        "Infarto em 'colar de contas' ou faixa parasagital sugere hipoperfusão sistêmica (choque/PCR) ou estenose crítica da artéria carótida interna ipsilateral!",
        (251, 146, 60), (-24.0, -22.0, 34.0)),
 )
+
+def _anexar_deficits(items: Tuple[AtlasStructureInfo, ...]) -> Tuple[AtlasStructureInfo, ...]:
+    return tuple(
+        replace(item, typical_deficit=TYPICAL_DEFICITS.get((item.layer_id, item.code), item.typical_deficit))
+        for item in items
+    )
+
+
+_NEURO_PENFIELD_ITEMS = _anexar_deficits(_NEURO_PENFIELD_ITEMS)
+_ASPECTS_ITEMS = _anexar_deficits(_ASPECTS_ITEMS)
+_ARTERIAL_ITEMS = _anexar_deficits(_ARTERIAL_ITEMS)
 
 CATALOG_BY_LAYER: Dict[str, Dict[int, AtlasStructureInfo]] = {
     LAYER_NEURO_PENFIELD: {item.label_id: item for item in _NEURO_PENFIELD_ITEMS},

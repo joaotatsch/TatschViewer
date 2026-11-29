@@ -85,10 +85,10 @@ QToolBar QToolButton, QToolBar QPushButton {
     color: #dbe2ec;
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 3px 5px;
+    padding: 2px 4px;
     font-size: 11px;
     font-weight: 600;
-    min-height: 28px;
+    min-height: 34px;
 }
 QToolBar QToolButton:hover, QToolBar QPushButton:hover {
     background-color: #222936;
@@ -114,28 +114,28 @@ QToolBar QToolButton[mouseBound="left"], QToolBar QToolButton[mouseBound="left"]
     background-color: rgba(0, 168, 255, 36);
     border: 1px solid #00a8ff;
     color: #ffffff;
-    padding-right: 22px;
+    padding-right: 23px;
 }
 QToolBar QToolButton[mouseBound="right"] {
     background-color: rgba(245, 158, 11, 24);
     border: 1px solid #d97706;
     color: #fffbeb;
-    padding-right: 22px;
+    padding-right: 23px;
 }
 QToolBar QToolButton[mouseBound="middle"] {
     background-color: rgba(16, 185, 129, 24);
     border: 1px solid #10b981;
     color: #ecfdf5;
-    padding-right: 22px;
+    padding-right: 23px;
 }
 QToolBar QToolButton[mouseBound="multi"], QToolBar QToolButton[mouseBound="multi"]:checked {
     background-color: rgba(0, 168, 255, 38);
     border: 1px solid #38bdf8;
     color: #ffffff;
-    padding-right: 36px;
+    padding-right: 41px;
 }
 QToolBar QToolButton[splitMouseTool="true"] {
-    padding-right: 20px;
+    padding-right: 18px;
 }
 QToolBar QToolButton[splitMouseTool="true"][mouseBound="left"],
 QToolBar QToolButton[splitMouseTool="true"][mouseBound="right"],
@@ -143,7 +143,7 @@ QToolBar QToolButton[splitMouseTool="true"][mouseBound="middle"] {
     padding-right: 38px;
 }
 QToolBar QToolButton[splitMouseTool="true"][mouseBound="multi"] {
-    padding-right: 54px;
+    padding-right: 56px;
 }
 QToolBar QToolButton[splitMouseTool="true"]::menu-button {
     width: 14px;
@@ -175,8 +175,8 @@ QToolBar QToolButton#btn_mais_overflow {
     padding: 0px 4px;
     font-size: 16px;
     font-weight: 700;
-    min-width: 32px;
-    min-height: 28px;
+    min-width: 36px;
+    min-height: 34px;
 }
 QToolBar QToolButton#btn_mais_overflow:hover {
     background-color: #273245;
@@ -437,9 +437,9 @@ HTML_ATALHOS_CLINICOS = """
   <tr><td><b>L / E</b></td><td>Régua linear / Elipse ROI (com Área, Média, SD, Min/Max)</td></tr>
   <tr><td><b>M</b></td><td>Alternar MIP ↔ Normal (lembrando última espessura)</td></tr>
   <tr><td><b>S</b></td><td>Alternar Sincronização Anatômica entre viewports (🔗)</td></tr>
-  <tr><td><b>O</b></td><td>Ocultar / exibir overlays clínicos nos 4 cantos</td></tr>
+  <tr><td><b>O / A</b></td><td>Ocultar overlays 4 cantos / Alternar visibilidade do overlay Atlas</td></tr>
   <tr><td><b>R / Shift+R</b></td><td>Resetar câmera do viewport ativo / Reset geral (câmeras + W/L)</td></tr>
-  <tr><td><b>Espaço</b></td><td>Maximizar / restaurar viewport ativo</td></tr>
+  <tr><td><b>Espaço</b></td><td>Maximizar viewport (ou segurar com Atlas aberto para piscar imagem pura)</td></tr>
   <tr><td><b>Tab</b></td><td>Recolher / expandir painel lateral (Study Browser)</td></tr>
   <tr><td><b>↑ ↓ / PgUp PgDn</b></td><td>Avançar/voltar 1 fatia (aceleração contínua) ou 10 fatias</td></tr>
   <tr><td><b>Delete / Backspace</b></td><td>Remover medida selecionada</td></tr>

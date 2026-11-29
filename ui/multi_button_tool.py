@@ -17,6 +17,7 @@ from core.navigation_bindings import TOOL_NAME_TO_ACTION, MouseNavigationConfig
 from core.viewer_store import ViewerStore
 from traducoes import tr
 from ui.mouse_quick_popover import MouseQuickPopover
+from ui.responsive_top_bar import ICON_SIZE
 from ui.toolbar_icons import obter_icone_toolbar, obter_svg_renderer_toolbar
 
 _MOUSE_SVG_KEYS: Dict[str, str] = {
@@ -83,7 +84,7 @@ class MultiButtonToolButton(QToolButton):
         self.setObjectName(f"btn_tool_{action_id}")
         self.setText(tr(label_key))
         self.setIcon(obter_icone_toolbar(icon_name))
-        self.setIconSize(QSize(18, 18))
+        self.setIconSize(ICON_SIZE)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
@@ -145,13 +146,13 @@ class MultiButtonToolButton(QToolButton):
     def sizeHint(self) -> QSize:
         sz = super().sizeHint()
         n = len(self._bound_buttons)
-        extra_badges = (n * 15 + max(0, n - 1) * 2 + 4) if n > 0 else 0
-        extra_menu = 16 if (self._split_menu and self.menu() is not None) else 0
+        extra_badges = (n * 18 + max(0, n - 1) * 2 + 3) if n > 0 else 0
+        extra_menu = 15 if (self._split_menu and self.menu() is not None) else 0
         min_text = 0
         if self.toolButtonStyle() != Qt.ToolButtonStyle.ToolButtonIconOnly and self.text():
-            min_text = self.fontMetrics().horizontalAdvance(self.text()) + 6
-        base_min = 28 + min_text + extra_badges + extra_menu
-        return QSize(max(sz.width(), base_min), max(sz.height(), 30))
+            min_text = self.fontMetrics().horizontalAdvance(self.text()) + 5
+        base_min = 31 + min_text + extra_badges + extra_menu
+        return QSize(max(sz.width(), base_min), max(sz.height(), 36))
 
     def minimumSizeHint(self) -> QSize:
         return self.sizeHint()
@@ -234,9 +235,9 @@ class MultiButtonToolButton(QToolButton):
                         painter.drawPolygon(tri)
 
             if self._bound_buttons:
-                badge_w = 14.0
-                badge_h = 18.0
-                gap = 2.0
+                badge_w = 17.0
+                badge_h = 22.0
+                gap = 2.5
                 n = len(self._bound_buttons)
                 total_w = n * badge_w + max(0, n - 1) * gap
                 start_x = max(1.0, right_limit - total_w - 1.0)
@@ -246,10 +247,10 @@ class MultiButtonToolButton(QToolButton):
                 for idx, b_id in enumerate(self._bound_buttons):
                     svg_key = _MOUSE_SVG_KEYS.get(b_id, "mouse_left")
                     rect = QRectF(start_x + idx * (badge_w + gap), y, badge_w, badge_h)
-                    painter.setPen(QPen(QColor(border_cols.get(b_id, "#334155")), 0.85))
+                    painter.setPen(QPen(QColor(border_cols.get(b_id, "#334155")), 0.9))
                     painter.setBrush(QBrush(QColor(11, 15, 23, 235)))
-                    painter.drawRoundedRect(rect, 3.5, 3.5)
-                    svg_rect = rect.adjusted(1.0, 0.8, -1.0, -0.8)
+                    painter.drawRoundedRect(rect, 4.0, 4.0)
+                    svg_rect = rect.adjusted(1.2, 1.0, -1.2, -1.0)
                     svg_renderer = obter_svg_renderer_toolbar(svg_key)
                     if svg_renderer is not None:
                         svg_renderer.render(painter, svg_rect)
@@ -325,11 +326,11 @@ class RadiAntMouseToolbarController(QObject):
         self.btn_popover = QToolButton(parent)
         self.btn_popover.setObjectName("btn_mouse_popover")
         self.btn_popover.setIcon(obter_icone_toolbar("mouse"))
-        self.btn_popover.setIconSize(QSize(18, 18))
+        self.btn_popover.setIconSize(ICON_SIZE)
         self.btn_popover.setText("▾")
         self.btn_popover.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.btn_popover.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_popover.setFixedHeight(28)
+        self.btn_popover.setFixedHeight(34)
         self.btn_popover.clicked.connect(self._toggle_popover)
 
         self.popover = MouseQuickPopover(

@@ -20,6 +20,7 @@ from ui.responsive_top_bar import (
     ResponsiveTopBar,
     criar_icone_cd,
     criar_separador_barra,
+    estilizar_botao_atlas,
     novo_botao_acao,
     novo_botao_menu,
 )
@@ -212,7 +213,7 @@ def construir_toolbar(main_window: Any) -> None:
     main_window.btn_reset_vista.setIcon(obter_icone_toolbar("reset"))
     main_window.btn_reset_vista.setIconSize(ICON_SIZE)
     main_window.btn_reset_vista.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-    main_window.btn_reset_vista.setFixedSize(30, 28)
+    main_window.btn_reset_vista.setFixedSize(30, 32)
     main_window.btn_reset_vista.setToolTip(tr("tip_reset_vista"))
     main_window.btn_reset_vista.setCursor(Qt.CursorShape.PointingHandCursor)
     main_window.btn_reset_vista.clicked.connect(
@@ -252,7 +253,7 @@ def construir_toolbar(main_window: Any) -> None:
     main_window.btn_atlas = novo_botao_acao(
         top_bar.left_container, tr("btn_atlas"), obter_icone_toolbar("atlas"), tr("tip_atlas"), checkable=True
     )
-    main_window.btn_atlas.setObjectName("btn_atlas")
+    estilizar_botao_atlas(main_window.btn_atlas)
     main_window.btn_atlas.toggled.connect(main_window.gerenciador_atlas.alternar_modo_atlas)
 
     main_window.action_caixa_recorte = QAction(tr("disseccao_caixa"), main_window)
@@ -284,7 +285,7 @@ def construir_toolbar(main_window: Any) -> None:
     main_window.btn_mais.setObjectName("btn_mais_overflow")
     main_window.btn_mais.setText(tr("btn_mais"))
     main_window.btn_mais.setToolTip(tr("tip_mais"))
-    main_window.btn_mais.setFixedSize(34, 30)
+    main_window.btn_mais.setFixedSize(34, 34)
     main_window.btn_mais.setCursor(Qt.CursorShape.PointingHandCursor)
     main_window.btn_mais.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     main_window.menu_mais = QMenu(main_window.btn_mais)
@@ -348,7 +349,6 @@ def construir_toolbar(main_window: Any) -> None:
             main_window.btn_reslice,
             main_window.btn_regua,
             main_window.btn_elipse,
-            main_window.btn_atlas,
         ],
         nivel2=[
             main_window.btn_abrir_menu,
@@ -358,6 +358,7 @@ def construir_toolbar(main_window: Any) -> None:
             main_window.btn_subtracao_ossea,
             main_window.btn_anonimizar,
         ],
+        protegidos=[main_window.btn_atlas],
     )
 
 

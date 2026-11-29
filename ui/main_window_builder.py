@@ -178,6 +178,12 @@ class UIBuilder:
             sidebar.structure_clicked.connect(ga.on_estrutura_selecionada_painel)
             sidebar.alignment_mode_changed.connect(ga.definir_modo_alinhamento)
             sidebar.cancel_registration_requested.connect(ga.cancelar_registro)
+            sidebar.display_mode_changed.connect(ga.definir_modo_exibicao)
+            sidebar.isolate_toggled.connect(ga.definir_isolar_selecionada)
+            sidebar.overlay_visibility_toggled.connect(ga.definir_visibilidade_overlay)
+            sidebar.aspects_hemisphere_changed.connect(ga.aspects.definir_hemisferio)
+            sidebar.aspects_region_toggled.connect(ga.aspects.definir_regiao)
+            sidebar.aspects_clear_requested.connect(ga.aspects.limpar)
 
         dock.setWidget(sidebar)
         main_window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
@@ -187,6 +193,7 @@ class UIBuilder:
         )
         main_window.dock_atlas = dock
         main_window.atlas_sidebar = sidebar
+        main_window.btn_olho_atlas = sidebar.btn_olho_overlay
 
     @staticmethod
     def _conectar_barra_contextual(main_window: Any) -> None:

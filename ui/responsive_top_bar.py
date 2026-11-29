@@ -27,15 +27,33 @@ from PyQt6.QtWidgets import (
 from traducoes import tr
 from ui.toolbar_icons import obter_icone_toolbar
 
-ICON_SIZE = QSize(18, 18)
+ICON_SIZE = QSize(22, 22)
+ATLAS_ICON_SIZE = QSize(32, 32)
 
 
 def criar_separador_barra(parent: QWidget) -> QFrame:
     sep = QFrame(parent)
     sep.setObjectName("toolbar_vsep")
-    sep.setFixedSize(1, 22)
+    sep.setFixedSize(1, 28)
     sep.setStyleSheet("QFrame#toolbar_vsep { background-color: #2b3342; border: none; }")
     return sep
+
+
+def estilizar_botao_atlas(btn: QToolButton) -> None:
+    """Destaca o botão `Atlas` (+50% ícone, rótulo fixo em negrito e borda vibrante quando ativo)."""
+    btn.setObjectName("btn_atlas")
+    btn.setIconSize(ATLAS_ICON_SIZE)
+    btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    btn.setStyleSheet(
+        "QToolButton#btn_atlas { "
+        "background-color: rgba(56, 189, 248, 22); color: #f1f5f9; "
+        "border: 1px solid rgba(56, 189, 248, 125); border-radius: 7px; "
+        "padding: 2px 7px 2px 5px; font-size: 12px; font-weight: 700; min-height: 38px; }"
+        "QToolButton#btn_atlas:hover { "
+        "background-color: rgba(56, 189, 248, 45); border: 1px solid #38bdf8; color: #ffffff; }"
+        "QToolButton#btn_atlas:checked { "
+        "background-color: #0e4a73; border: 2px solid #38bdf8; color: #ffffff; }"
+    )
 
 
 def resolver_recurso_icone(nome_arquivo: str) -> Optional[str]:
@@ -138,20 +156,22 @@ class ResponsiveTopBar(QWidget):
         self.setObjectName("responsive_top_bar")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(200)
+        self.setFixedHeight(46)
 
         self._nivel_compacto: int = -1
         self._botoes_nivel1: List[QToolButton] = []
         self._botoes_nivel2: List[QToolButton] = []
+        self._botoes_protegidos: List[QToolButton] = []
 
         self._root_layout = QHBoxLayout(self)
         self._root_layout.setContentsMargins(4, 2, 4, 2)
-        self._root_layout.setSpacing(3)
+        self._root_layout.setSpacing(2)
 
         self.left_container = QWidget(self)
         self.left_container.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.left_layout = QHBoxLayout(self.left_container)
         self.left_layout.setContentsMargins(0, 0, 0, 0)
-        self.left_layout.setSpacing(2)
+        self.left_layout.setSpacing(1)
         self._root_layout.addWidget(self.left_container, 0)
 
         self._root_layout.addStretch(1)
@@ -160,33 +180,24 @@ class ResponsiveTopBar(QWidget):
         self.right_container.setObjectName("toolbar_right_fixed")
         self.right_container.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.right_layout = QHBoxLayout(self.right_container)
-        self.right_layout.setContentsMargins(4, 0, 0, 0)
-        self.right_layout.setSpacing(3)
+        self.right_layout.setContentsMargins(2, 0, 0, 0)
+        self.right_layout.setSpacing(2)
         self._root_layout.addWidget(self.right_container, 0, Qt.AlignmentFlag.AlignRight)
 
     def registrar_botoes_responsaveis(
         self,
         nivel1: List[QToolButton],
         nivel2: List[QToolButton],
+        protegidos: Optional[List[QToolButton]] = None,
     ) -> None:
-        self._botoes_nivel1 = list(nivel1)
-        self._botoes_nivel2 = list(nivel2)
+        self._botoes_protegidos = list(protegidos or [])
+        protegidos_ids = {id(b) for b in self._botoes_protegidos}
+        self._botoes_nivel1 = [b for b in nivel1 if id(b) not in protegidos_ids]
+        self._botoes_nivel2 = [b for b in nivel2 if id(b) not in protegidos_ids]
+        self._nivel_compacto = -1
         self.atualizar_densidade(self.width() if self.width() > 200 else 1200)
 
-    def atualizar_densidade(self, largura_px: int) -> None:
-        if largura_px <= 0:
-            return
-        if largura_px < 960:
-            nivel = 2
-        elif largura_px < 1260:
-            nivel = 1
-        else:
-            nivel = 0
-
-        if nivel == self._nivel_compacto:
-            return
-        self._nivel_compacto = nivel
-
+    def _aplicar_estilo_nivel(self, nivel: int) -> None:
         estilo_n1 = (
             Qt.ToolButtonStyle.ToolButtonIconOnly
             if nivel >= 1
@@ -197,13 +208,42 @@ class ResponsiveTopBar(QWidget):
             if nivel >= 2
             else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
         )
+        protegidos_ids = {id(b) for b in self._botoes_protegidos}
 
         for btn in self._botoes_nivel1:
+            if id(btn) in protegidos_ids or btn.objectName() == "btn_atlas":
+                continue
             if not btn.icon().isNull():
                 btn.setToolButtonStyle(estilo_n1)
         for btn in self._botoes_nivel2:
+            if id(btn) in protegidos_ids or btn.objectName() == "btn_atlas":
+                continue
             if not btn.icon().isNull():
                 btn.setToolButtonStyle(estilo_n2)
+        for btn in self._botoes_protegidos:
+            if not btn.icon().isNull():
+                btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+
+    def atualizar_densidade(self, largura_px: int) -> None:
+        if largura_px <= 0:
+            return
+        if largura_px < 1080:
+            nivel = 2
+        elif largura_px < 1320:
+            nivel = 1
+        else:
+            nivel = 0
+
+        self._aplicar_estilo_nivel(nivel)
+        if nivel == 1:
+            self.left_layout.activate()
+            self.right_layout.activate()
+            largura_necessaria = self.left_container.sizeHint().width() + self.right_container.sizeHint().width() + 18
+            if largura_necessaria > largura_px:
+                nivel = 2
+                self._aplicar_estilo_nivel(nivel)
+
+        self._nivel_compacto = nivel
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)

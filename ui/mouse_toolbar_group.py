@@ -22,6 +22,7 @@ from ui.mouse_quick_popover import (
     rotulo_curto_drag,
     rotulo_menu_drag,
 )
+from ui.responsive_top_bar import ICON_SIZE
 from ui.toolbar_icons import obter_icone_toolbar
 
 _CURTO_FERRAMENTA_PT: Dict[str, str] = {
@@ -57,7 +58,7 @@ QToolButton#btn_mouse_esq {
     padding: 2px 6px;
     font-size: 11px;
     font-weight: 700;
-    min-height: 28px;
+    min-height: 34px;
 }
 QToolButton#btn_mouse_esq:hover {
     background-color: rgba(0, 168, 255, 58);
@@ -77,7 +78,7 @@ QToolButton#btn_mouse_dir {
     padding: 2px 6px;
     font-size: 11px;
     font-weight: 600;
-    min-height: 28px;
+    min-height: 34px;
 }
 QToolButton#btn_mouse_dir:hover {
     background-color: rgba(245, 158, 11, 48);
@@ -92,7 +93,7 @@ QToolButton#btn_mouse_meio {
     padding: 2px 6px;
     font-size: 11px;
     font-weight: 600;
-    min-height: 28px;
+    min-height: 34px;
 }
 QToolButton#btn_mouse_meio:hover {
     background-color: rgba(16, 185, 129, 48);
@@ -107,7 +108,7 @@ QToolButton#btn_mouse_popover {
     padding: 2px 5px;
     font-size: 11px;
     font-weight: 700;
-    min-height: 28px;
+    min-height: 34px;
 }
 QToolButton#btn_mouse_popover:hover {
     background-color: #263144;
@@ -162,7 +163,7 @@ class MouseToolbarGroup(QWidget):
         self.btn_popover = QToolButton(self)
         self.btn_popover.setObjectName("btn_mouse_popover")
         self.btn_popover.setIcon(obter_icone_toolbar("mouse"))
-        self.btn_popover.setIconSize(QSize(18, 18))
+        self.btn_popover.setIconSize(ICON_SIZE)
         self.btn_popover.setText("▾")
         self.btn_popover.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.btn_popover.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -191,7 +192,7 @@ class MouseToolbarGroup(QWidget):
         btn = QToolButton(self)
         btn.setObjectName(object_name)
         btn.setIcon(obter_icone_toolbar(icone_nome))
-        btn.setIconSize(QSize(18, 18))
+        btn.setIconSize(ICON_SIZE)
         btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
